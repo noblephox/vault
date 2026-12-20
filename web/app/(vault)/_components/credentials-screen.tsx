@@ -126,20 +126,6 @@ function CredentialCard({
                 icon: PencilIcon,
                 onSelect: () => onEdit(entry),
               },
-              {
-                label: "Copy password",
-                icon: CopyIcon,
-                onSelect: () => onCopy(entry.password, "password"),
-              },
-              ...(entry.username
-                ? [
-                    {
-                      label: "Copy username",
-                      icon: CopyIcon,
-                      onSelect: () => onCopy(entry.username, "username"),
-                    },
-                  ]
-                : []),
               ...(entry.url
                 ? [
                     {

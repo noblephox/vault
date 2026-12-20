@@ -124,14 +124,6 @@ function TotpCard({
             label={`Actions for ${labelWithAccount}`}
             items={[
               {
-                label: "Copy code",
-                icon: CopyIcon,
-                disabled: !live,
-                onSelect: () => {
-                  if (live) return onCopy(live.code, `${entry.issuer} code`)
-                },
-              },
-              {
                 label: "Edit",
                 icon: PencilIcon,
                 onSelect: () => onEdit(entry),
