@@ -1,26 +1,14 @@
 "use client"
 
 import * as React from "react"
-import {
-  DicesIcon,
-  EyeIcon,
-  EyeOffIcon,
-  ExternalLinkIcon,
-  PencilIcon,
-} from "lucide-react"
+import { DicesIcon, EyeIcon, EyeOffIcon, Trash2Icon } from "lucide-react"
 
-import { CopyButton } from "@/components/kit/copy-button"
-import { Definition, DefinitionList } from "@/components/kit/definition"
+import { ConfirmDialog } from "@/components/kit/confirm-dialog"
 import { DialogError } from "@/components/kit/form-errors"
 import { FormField } from "@/components/kit/form-layout"
 import { type FormSpec, useFormState } from "@/components/kit/form-state"
 import { LeaveGuardDialog, useCloseGuard } from "@/components/kit/leave-guard"
-import { LinkButton } from "@/components/kit/link-button"
 import { NumberField } from "@/components/kit/number-field"
-import { OverflowList } from "@/components/kit/overflow-list"
-import { SecretField } from "@/components/kit/secret-field"
-import { Tag } from "@/components/kit/tag"
-import { Time } from "@/components/kit/time"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -48,7 +36,6 @@ import {
   generatePassword,
 } from "@/lib/crypto/password"
 import type { CredentialEntry } from "@/lib/crypto/vault-schema"
-import { safeHref } from "@/lib/safe-href"
 import { TOUCH_FIELD } from "@/lib/touch-field"
 
 type CredentialDraft = {
@@ -58,7 +45,6 @@ type CredentialDraft = {
   url: string
   tags: string
   notes: string
-  favorite: boolean
 }
 
 const SPEC: FormSpec<CredentialDraft> = {
@@ -70,7 +56,8 @@ const SPEC: FormSpec<CredentialDraft> = {
   password: {
     label: "Password",
     check: (v) => (!v ? "Password is required." : null),
-    show: (_v, role) => (role === "from" ? "current password" : "updated password"),
+    show: (_v, role) =>
+      role === "from" ? "current password" : "updated password",
   },
   url: {
     label: "URL",
@@ -89,7 +76,6 @@ const SPEC: FormSpec<CredentialDraft> = {
   },
   tags: { label: "Tags" },
   notes: { label: "Notes" },
-  favorite: { label: "Pin to favorites" },
 }
 
 function draftFromEntry(entry: CredentialEntry | null): CredentialDraft {
@@ -101,7 +87,6 @@ function draftFromEntry(entry: CredentialEntry | null): CredentialDraft {
       url: "",
       tags: "",
       notes: "",
-      favorite: false,
     }
   }
   return {
@@ -111,7 +96,6 @@ function draftFromEntry(entry: CredentialEntry | null): CredentialDraft {
     url: entry.url,
     tags: entry.tags.join(", "),
     notes: entry.notes,
-    favorite: entry.favorite,
   }
 }
 
@@ -121,6 +105,7 @@ export function CredentialEditorDialog({
   entry,
   onOpenChange,
   onSave,
+  onDelete,
 }: {
   open: boolean
   session: number
@@ -131,6 +116,7 @@ export function CredentialEditorDialog({
       id?: string
     }
   ) => Promise<void>
+  onDelete?: (entry: CredentialEntry) => Promise<void>
 }) {
   const id = React.useId()
   const { form, formRef } = useFormState<CredentialDraft>(
@@ -146,6 +132,7 @@ export function CredentialEditorDialog({
     DEFAULT_PASSWORD_GEN_OPTIONS.symbols
   )
   const [saving, setSaving] = React.useState(false)
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = React.useState(false)
 
   const [lastSession, setLastSession] = React.useState(session)
   if (lastSession !== session) {
@@ -188,7 +175,7 @@ export function CredentialEditorDialog({
         url: draft.url.trim(),
         notes: draft.notes.trim(),
         tags,
-        favorite: draft.favorite,
+        favorite: false,
       })
       form.saveAs(draft)
       toast.add({
@@ -212,6 +199,7 @@ export function CredentialEditorDialog({
         if (!isOpen) {
           form.discard()
           setShowPassword(false)
+          setConfirmDeleteOpen(false)
         }
       }}
     >
@@ -369,25 +357,22 @@ export function CredentialEditorDialog({
                   />
                 )}
               </FormField>
-
-              <FormField
-                form={form}
-                name="favorite"
-                id={`${id}-fav`}
-                layout="switch"
-              >
-                {({ id: fieldId, value, onChange }) => (
-                  <Switch
-                    id={fieldId}
-                    checked={value}
-                    onCheckedChange={onChange}
-                  />
-                )}
-              </FormField>
             </div>
           </DialogBody>
 
           <DialogFooter>
+            {entry && onDelete ? (
+              <Button
+                type="button"
+                variant="destructive"
+                disabled={saving}
+                className="mr-auto"
+                onClick={() => setConfirmDeleteOpen(true)}
+              >
+                <Trash2Icon aria-hidden />
+                Delete
+              </Button>
+            ) : null}
             <Button
               type="button"
               variant="outline"
@@ -411,126 +396,26 @@ export function CredentialEditorDialog({
           </DialogFooter>
         </form>
         <LeaveGuardDialog guard={closeGuard} />
-      </DialogContent>
-    </Dialog>
-  )
-}
-
-export function CredentialInspectDialog({
-  open,
-  entry,
-  onOpenChange,
-  onEdit,
-}: {
-  open: boolean
-  entry: CredentialEntry | null
-  onOpenChange: (open: boolean) => void
-  onEdit: (entry: CredentialEntry) => void
-}) {
-  const id = React.useId()
-  const externalUrl = entry?.url ? safeHref(entry.url) : undefined
-
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>{entry?.title ?? "Credential"}</DialogTitle>
-        </DialogHeader>
-        <DialogBody>
-          {entry ? (
-            <div className="flex flex-col gap-4">
-              <div className="flex flex-col gap-2">
-                <span className="text-xs font-medium text-muted-foreground">
-                  Password
-                </span>
-                <SecretField
-                  id={`${id}-inspect-pass`}
-                  value={entry.password}
-                  label="password"
-                />
-              </div>
-
-              <DefinitionList columns={2}>
-                <Definition label="Username">
-                  {entry.username ? (
-                    <div className="flex items-center gap-1.5">
-                      <span
-                        className="min-w-0 truncate font-mono text-xs"
-                        translate="no"
-                      >
-                        {entry.username}
-                      </span>
-                      <CopyButton
-                        value={entry.username}
-                        label="username"
-                        size="icon-xs"
-                      />
-                    </div>
-                  ) : (
-                    "None"
-                  )}
-                </Definition>
-                <Definition label="Updated">
-                  <Time iso={entry.updated_at} mode="stamp" />
-                </Definition>
-                {entry.url ? (
-                  <Definition label="URL" span>
-                    {externalUrl ? (
-                      <LinkButton href={externalUrl} size="sm">
-                        {entry.url}
-                        <ExternalLinkIcon aria-hidden />
-                      </LinkButton>
-                    ) : (
-                      <span
-                        className="font-mono text-xs break-all"
-                        translate="no"
-                      >
-                        {entry.url}
-                      </span>
-                    )}
-                  </Definition>
-                ) : null}
-                {entry.tags.length > 0 ? (
-                  <Definition label="Tags" span>
-                    <OverflowList max={6}>
-                      {entry.tags.map((tag) => (
-                        <Tag key={tag}>{tag}</Tag>
-                      ))}
-                    </OverflowList>
-                  </Definition>
-                ) : null}
-                {entry.notes ? (
-                  <Definition label="Notes" span>
-                    <p className="text-sm whitespace-pre-wrap text-foreground">
-                      {entry.notes}
-                    </p>
-                  </Definition>
-                ) : null}
-              </DefinitionList>
-            </div>
-          ) : null}
-        </DialogBody>
-        <DialogFooter>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => onOpenChange(false)}
-          >
-            Close
-          </Button>
-          {entry ? (
-            <Button
-              type="button"
-              onClick={() => {
-                onOpenChange(false)
-                onEdit(entry)
-              }}
-            >
-              <PencilIcon aria-hidden />
-              Edit
-            </Button>
-          ) : null}
-        </DialogFooter>
+        {entry && onDelete ? (
+          <ConfirmDialog
+            open={confirmDeleteOpen}
+            onOpenChange={setConfirmDeleteOpen}
+            title={`Delete "${entry.title}"?`}
+            description="Removed credentials can still be recovered from an encrypted server revision snapshot."
+            action="Delete credential"
+            destructive
+            onConfirm={async () => {
+              await onDelete(entry)
+              form.saveAs(draftFromEntry(null))
+              setConfirmDeleteOpen(false)
+              onOpenChange(false)
+              toast.add({
+                title: `Deleted "${entry.title}"`,
+                type: "success",
+              })
+            }}
+          />
+        ) : null}
       </DialogContent>
     </Dialog>
   )

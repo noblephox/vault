@@ -1,21 +1,17 @@
 "use client"
 
 import * as React from "react"
-import { PencilIcon, QrCodeIcon } from "lucide-react"
+import { QrCodeIcon, Trash2Icon } from "lucide-react"
 
-import { CopyButton } from "@/components/kit/copy-button"
-import { Definition, DefinitionList } from "@/components/kit/definition"
+import { ConfirmDialog } from "@/components/kit/confirm-dialog"
 import { DialogError } from "@/components/kit/form-errors"
 import { FieldRow, FormField } from "@/components/kit/form-layout"
 import { type FormSpec, useFormState } from "@/components/kit/form-state"
 import { LeaveGuardDialog, useCloseGuard } from "@/components/kit/leave-guard"
 import { Meter } from "@/components/kit/meter"
 import { NumberField } from "@/components/kit/number-field"
-import { OverflowList } from "@/components/kit/overflow-list"
 import { SecretField } from "@/components/kit/secret-field"
 import { SelectField } from "@/components/kit/select-field"
-import { Tag } from "@/components/kit/tag"
-import { Time } from "@/components/kit/time"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -33,7 +29,6 @@ import {
 } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
-import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/ui/toast"
 import { describeError } from "@/lib/api"
@@ -58,7 +53,6 @@ type TotpDraft = {
   period: number
   tags: string
   notes: string
-  favorite: boolean
 }
 
 const SPEC: FormSpec<TotpDraft> = {
@@ -76,7 +70,8 @@ const SPEC: FormSpec<TotpDraft> = {
       }
       return null
     },
-    show: (_v, role) => (role === "from" ? "current secret" : "updated secret"),
+    show: (_v, role) =>
+      role === "from" ? "current secret" : "updated secret",
   },
   algorithm: { label: "Algorithm" },
   digits: { label: "Digits" },
@@ -87,7 +82,6 @@ const SPEC: FormSpec<TotpDraft> = {
   },
   tags: { label: "Tags" },
   notes: { label: "Notes" },
-  favorite: { label: "Pin to overview" },
 }
 
 function draftFromTotp(entry: TotpEntry | null): TotpDraft {
@@ -101,7 +95,6 @@ function draftFromTotp(entry: TotpEntry | null): TotpDraft {
       period: 30,
       tags: "",
       notes: "",
-      favorite: false,
     }
   }
   return {
@@ -113,7 +106,6 @@ function draftFromTotp(entry: TotpEntry | null): TotpDraft {
     period: entry.period,
     tags: entry.tags.join(", "),
     notes: entry.notes,
-    favorite: entry.favorite,
   }
 }
 
@@ -123,6 +115,7 @@ export function TotpEditorDialog({
   entry,
   onOpenChange,
   onSave,
+  onDelete,
 }: {
   open: boolean
   session: number
@@ -131,6 +124,7 @@ export function TotpEditorDialog({
   onSave: (
     data: Omit<TotpEntry, "id" | "created_at" | "updated_at"> & { id?: string }
   ) => Promise<void>
+  onDelete?: (entry: TotpEntry) => Promise<void>
 }) {
   const id = React.useId()
   const { form, formRef } = useFormState<TotpDraft>(draftFromTotp(entry), SPEC, {
@@ -141,6 +135,7 @@ export function TotpEditorDialog({
   const [uriError, setUriError] = React.useState<string | null>(null)
   const [preview, setPreview] = React.useState<TotpCodeResult | null>(null)
   const [saving, setSaving] = React.useState(false)
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = React.useState(false)
 
   const [lastSession, setLastSession] = React.useState(session)
   if (lastSession !== session) {
@@ -190,6 +185,7 @@ export function TotpEditorDialog({
   }, [validPreviewInput, secretVal, algVal, digitsVal, periodVal])
 
   const activePreview = validPreviewInput ? preview : null
+  const exportUri = entry ? buildOtpAuthUri(entry) : ""
 
   function handleParseUri() {
     setUriError(null)
@@ -236,7 +232,7 @@ export function TotpEditorDialog({
         period: draft.period,
         tags,
         notes: draft.notes.trim(),
-        favorite: draft.favorite,
+        favorite: false,
       })
       form.saveAs(draft)
       toast.add({
@@ -262,6 +258,7 @@ export function TotpEditorDialog({
           setUriInput("")
           setUriError(null)
           setPreview(null)
+          setConfirmDeleteOpen(false)
         }
       }}
     >
@@ -370,7 +367,7 @@ export function TotpEditorDialog({
                       {activePreview.formatted}
                     </span>
                   </div>
-                  <div className="w-28">
+                  <div className="w-32 shrink-0">
                     <Meter
                       label="Preview code expiry"
                       value={
@@ -400,7 +397,11 @@ export function TotpEditorDialog({
                         { value: "SHA512", label: "SHA-512" },
                       ]}
                       onValueChange={(val) => {
-                        if (val === "SHA1" || val === "SHA256" || val === "SHA512") {
+                        if (
+                          val === "SHA1" ||
+                          val === "SHA256" ||
+                          val === "SHA512"
+                        ) {
                           onChange(val)
                         }
                       }}
@@ -468,24 +469,34 @@ export function TotpEditorDialog({
                 )}
               </FormField>
 
-              <FormField
-                form={form}
-                name="favorite"
-                id={`${id}-fav`}
-                layout="switch"
-              >
-                {({ id: fieldId, value, onChange }) => (
-                  <Switch
-                    id={fieldId}
-                    checked={value}
-                    onCheckedChange={onChange}
+              {entry ? (
+                <Field>
+                  <FieldLabel htmlFor={`${id}-export-uri`}>
+                    Export URI (otpauth)
+                  </FieldLabel>
+                  <SecretField
+                    id={`${id}-export-uri`}
+                    value={exportUri}
+                    label="otpauth URI"
                   />
-                )}
-              </FormField>
+                </Field>
+              ) : null}
             </div>
           </DialogBody>
 
           <DialogFooter>
+            {entry && onDelete ? (
+              <Button
+                type="button"
+                variant="destructive"
+                disabled={saving}
+                className="mr-auto"
+                onClick={() => setConfirmDeleteOpen(true)}
+              >
+                <Trash2Icon aria-hidden />
+                Delete
+              </Button>
+            ) : null}
             <Button
               type="button"
               variant="outline"
@@ -509,147 +520,26 @@ export function TotpEditorDialog({
           </DialogFooter>
         </form>
         <LeaveGuardDialog guard={closeGuard} />
-      </DialogContent>
-    </Dialog>
-  )
-}
-
-export function TotpInspectDialog({
-  open,
-  entry,
-  liveCode,
-  onOpenChange,
-  onEdit,
-}: {
-  open: boolean
-  entry: TotpEntry | null
-  liveCode: TotpCodeResult | undefined
-  onOpenChange: (open: boolean) => void
-  onEdit: (entry: TotpEntry) => void
-}) {
-  const id = React.useId()
-  const otpUri = entry ? buildOtpAuthUri(entry) : ""
-
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>{entry?.issuer ?? "TOTP Key"}</DialogTitle>
-        </DialogHeader>
-        <DialogBody>
-          {entry ? (
-            <div className="flex flex-col gap-4">
-              {liveCode ? (
-                <div className="flex items-center justify-between gap-4 rounded-md border border-border bg-muted px-4 py-3">
-                  <div className="flex flex-col gap-0.5">
-                    <span className="text-xs text-muted-foreground">
-                      Current code
-                    </span>
-                    <span
-                      className="font-mono text-2xl font-medium text-foreground tabular-nums"
-                      translate="no"
-                    >
-                      {liveCode.formatted}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-3">
-                    <div className="w-28">
-                      <Meter
-                        label="Code expiry"
-                        value={liveCode.periodSec - liveCode.remainingSec}
-                        max={liveCode.periodSec}
-                        warnAt={(liveCode.periodSec - 5) / liveCode.periodSec}
-                        variant="inline"
-                        hideLabel
-                        format={() => `${liveCode.remainingSec}s`}
-                      />
-                    </div>
-                    <CopyButton
-                      value={liveCode.code}
-                      label="TOTP code"
-                      size="icon-sm"
-                    />
-                  </div>
-                </div>
-              ) : null}
-
-              <div className="flex flex-col gap-2">
-                <span className="text-xs font-medium text-muted-foreground">
-                  Base32 secret
-                </span>
-                <SecretField
-                  id={`${id}-secret`}
-                  value={entry.secret}
-                  label="Base32 secret"
-                />
-              </div>
-
-              <div className="flex flex-col gap-2">
-                <span className="text-xs font-medium text-muted-foreground">
-                  Export URI (otpauth)
-                </span>
-                <SecretField
-                  id={`${id}-uri`}
-                  value={otpUri}
-                  label="otpauth URI"
-                />
-              </div>
-
-              <DefinitionList columns={2}>
-                <Definition label="Account">
-                  <span className="font-mono text-xs" translate="no">
-                    {entry.account || "None"}
-                  </span>
-                </Definition>
-                <Definition label="Parameters">
-                  <span className="font-mono text-xs" translate="no">
-                    {entry.algorithm} · {entry.digits} digits · {entry.period}s
-                  </span>
-                </Definition>
-                <Definition label="Updated" span>
-                  <Time iso={entry.updated_at} mode="stamp" />
-                </Definition>
-                {entry.tags.length > 0 ? (
-                  <Definition label="Tags" span>
-                    <OverflowList max={6}>
-                      {entry.tags.map((tag) => (
-                        <Tag key={tag}>{tag}</Tag>
-                      ))}
-                    </OverflowList>
-                  </Definition>
-                ) : null}
-                {entry.notes ? (
-                  <Definition label="Notes" span>
-                    <p className="text-sm whitespace-pre-wrap text-foreground">
-                      {entry.notes}
-                    </p>
-                  </Definition>
-                ) : null}
-              </DefinitionList>
-            </div>
-          ) : null}
-        </DialogBody>
-        <DialogFooter>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => onOpenChange(false)}
-          >
-            Close
-          </Button>
-          {entry ? (
-            <Button
-              type="button"
-              onClick={() => {
-                onOpenChange(false)
-                onEdit(entry)
-              }}
-            >
-              <PencilIcon aria-hidden />
-              Edit
-            </Button>
-          ) : null}
-        </DialogFooter>
+        {entry && onDelete ? (
+          <ConfirmDialog
+            open={confirmDeleteOpen}
+            onOpenChange={setConfirmDeleteOpen}
+            title={`Delete "${entry.issuer}"?`}
+            description="Removed TOTP keys can still be recovered from an encrypted server revision snapshot."
+            action="Delete TOTP key"
+            destructive
+            onConfirm={async () => {
+              await onDelete(entry)
+              form.saveAs(draftFromTotp(null))
+              setConfirmDeleteOpen(false)
+              onOpenChange(false)
+              toast.add({
+                title: `Deleted "${entry.issuer}"`,
+                type: "success",
+              })
+            }}
+          />
+        ) : null}
       </DialogContent>
     </Dialog>
   )

@@ -3,40 +3,192 @@
 import * as React from "react"
 import { useSearchParams } from "next/navigation"
 import {
+  CheckIcon,
   CopyIcon,
   EyeIcon,
+  EyeOffIcon,
+  GlobeIcon,
   KeyRoundIcon,
-  PencilIcon,
   PlusIcon,
-  StarIcon,
-  Trash2Icon,
 } from "lucide-react"
 
-import { BulkButton } from "@/components/kit/bulk-bar"
-import { ConfirmDialog } from "@/components/kit/confirm-dialog"
 import { CutText } from "@/components/kit/cut-text"
-import { DataTable, type Columns } from "@/components/kit/data-table"
-import { FilterBar, FilterField, FilterToggle } from "@/components/kit/filter-bar"
-import { NameLine } from "@/components/kit/name-line"
+import { FilterBar, FilterField } from "@/components/kit/filter-bar"
+import { CardGrid } from "@/components/kit/layout"
 import { OverflowList } from "@/components/kit/overflow-list"
 import { PageHeader } from "@/components/kit/page-header"
-import { RowMenu, rowMenuOpeners } from "@/components/kit/row-menu"
 import { SearchInput } from "@/components/kit/search-input"
 import { SelectField } from "@/components/kit/select-field"
 import { EmptyState, NoMatches } from "@/components/kit/states"
 import { Tag } from "@/components/kit/tag"
 import { Time } from "@/components/kit/time"
 import { Button } from "@/components/ui/button"
-import { toast } from "@/components/ui/toast"
-import { useRowSelection } from "@/hooks/use-row-selection"
+import {
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card"
 import type { CredentialEntry } from "@/lib/crypto/vault-schema"
 import { useSecretCopy } from "@/lib/use-clipboard-clear"
 import { useVault } from "@/lib/vault-store"
 
-import {
-  CredentialEditorDialog,
-  CredentialInspectDialog,
-} from "./credential-dialog"
+import { CredentialEditorDialog } from "./credential-dialog"
+
+function hostOf(raw: string): string | null {
+  if (!raw) return null
+  try {
+    return new URL(raw).hostname
+  } catch {
+    return raw
+  }
+}
+
+function CredentialCard({
+  entry,
+  onEdit,
+  onCopy,
+}: {
+  entry: CredentialEntry
+  onEdit: (entry: CredentialEntry) => void
+  onCopy: (value: string, label: string) => Promise<void>
+}) {
+  const [revealed, setRevealed] = React.useState(false)
+  const [copiedField, setCopiedField] = React.useState<"user" | "pass" | null>(
+    null
+  )
+
+  const host = hostOf(entry.url)
+
+  async function handleCopy(field: "user" | "pass", value: string, label: string) {
+    await onCopy(value, label)
+    setCopiedField(field)
+    window.setTimeout(() => {
+      setCopiedField((cur) => (cur === field ? null : cur))
+    }, 1500)
+  }
+
+  return (
+    <Card className="relative overflow-clip transition-colors hover:bg-table-hover">
+      <button
+        type="button"
+        aria-label={`Edit ${entry.title}`}
+        onClick={() => onEdit(entry)}
+        className="absolute inset-0 cursor-pointer rounded-[inherit] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      />
+      <CardHeader>
+        <div className="flex min-w-0 items-start justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <CardTitle className="truncate">{entry.title}</CardTitle>
+            {host ? (
+              <div className="mt-0.5 flex items-center gap-1 text-xs text-muted-foreground">
+                <GlobeIcon className="size-3 shrink-0" aria-hidden />
+                <CutText className="text-xs text-muted-foreground">
+                  {host}
+                </CutText>
+              </div>
+            ) : null}
+          </div>
+          <Time
+            iso={entry.updated_at}
+            mode="ago"
+            className="shrink-0 text-xs text-muted-foreground"
+          />
+        </div>
+      </CardHeader>
+
+      <CardContent>
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-col gap-1.5">
+            {entry.username ? (
+              <div className="relative z-10 flex items-center justify-between gap-2 rounded-md border border-border bg-muted px-2.5 py-1.5">
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs text-muted-foreground">Username</div>
+                  <CutText
+                    className="font-mono text-xs text-foreground"
+                    translate="no"
+                  >
+                    {entry.username}
+                  </CutText>
+                </div>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label={`Copy ${entry.title} username`}
+                  onClick={() =>
+                    void handleCopy("user", entry.username, "username")
+                  }
+                >
+                  {copiedField === "user" ? (
+                    <CheckIcon className="text-ok-icon" aria-hidden />
+                  ) : (
+                    <CopyIcon aria-hidden />
+                  )}
+                </Button>
+              </div>
+            ) : null}
+
+            <div className="relative z-10 flex items-center justify-between gap-2 rounded-md border border-border bg-muted px-2.5 py-1.5">
+              <div className="min-w-0 flex-1">
+                <div className="text-xs text-muted-foreground">Password</div>
+                <CutText
+                  className="font-mono text-xs text-foreground"
+                  translate="no"
+                >
+                  {revealed ? entry.password : "••••••••••••"}
+                </CutText>
+              </div>
+              <div className="flex shrink-0 items-center gap-0.5">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label={
+                    revealed
+                      ? `Hide ${entry.title} password`
+                      : `Show ${entry.title} password`
+                  }
+                  aria-pressed={revealed}
+                  onClick={() => setRevealed((v) => !v)}
+                >
+                  {revealed ? (
+                    <EyeOffIcon aria-hidden />
+                  ) : (
+                    <EyeIcon aria-hidden />
+                  )}
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label={`Copy ${entry.title} password`}
+                  onClick={() =>
+                    void handleCopy("pass", entry.password, "password")
+                  }
+                >
+                  {copiedField === "pass" ? (
+                    <CheckIcon className="text-ok-icon" aria-hidden />
+                  ) : (
+                    <CopyIcon aria-hidden />
+                  )}
+                </Button>
+              </div>
+            </div>
+          </div>
+
+          {entry.tags.length > 0 ? (
+            <OverflowList max={3}>
+              {entry.tags.map((tag) => (
+                <Tag key={tag}>{tag}</Tag>
+              ))}
+            </OverflowList>
+          ) : null}
+        </div>
+      </CardContent>
+    </Card>
+  )
+}
 
 export function CredentialsScreen() {
   const searchParams = useSearchParams()
@@ -44,16 +196,17 @@ export function CredentialsScreen() {
   const copySecret = useSecretCopy()
 
   const credentials = React.useMemo(
-    () => payload?.credentials ?? [],
+    () =>
+      [...(payload?.credentials ?? [])].sort((a, b) =>
+        a.title.localeCompare(b.title)
+      ),
     [payload]
   )
 
   const [queryText, setQueryText] = React.useState(
     () => searchParams.get("q") ?? ""
   )
-  const [tagFilter, setTagFilter] = React.useState<string>("")
-  const [onlyFavorites, setOnlyFavorites] = React.useState(false)
-  const [menuRowId, setMenuRowId] = React.useState<string | null>(null)
+  const [tagFilter, setTagFilter] = React.useState("")
 
   const [editorOpen, setEditorOpen] = React.useState(
     () => searchParams.get("new") === "1"
@@ -61,12 +214,6 @@ export function CredentialsScreen() {
   const [editorSession, setEditorSession] = React.useState(1)
   const [editingEntry, setEditingEntry] =
     React.useState<CredentialEntry | null>(null)
-
-  const [inspectOpen, setInspectOpen] = React.useState(false)
-  const [inspectEntry, setInspectEntry] =
-    React.useState<CredentialEntry | null>(null)
-
-  const [bulkDeleteIds, setBulkDeleteIds] = React.useState<string[]>([])
 
   const allTags = React.useMemo(() => {
     const set = new Set<string>()
@@ -79,7 +226,6 @@ export function CredentialsScreen() {
   const filtered = React.useMemo(() => {
     const needle = queryText.trim().toLowerCase()
     return credentials.filter((c) => {
-      if (onlyFavorites && !c.favorite) return false
       if (tagFilter && !c.tags.includes(tagFilter)) return false
       if (!needle) return true
       return (
@@ -89,15 +235,9 @@ export function CredentialsScreen() {
         c.tags.some((t) => t.toLowerCase().includes(needle))
       )
     })
-  }, [credentials, queryText, tagFilter, onlyFavorites])
+  }, [credentials, queryText, tagFilter])
 
-  const activeFilters =
-    (queryText.trim() ? 1 : 0) + (tagFilter ? 1 : 0) + (onlyFavorites ? 1 : 0)
-  const rowIds = React.useMemo(() => filtered.map((r) => r.id), [filtered])
-  const selection = useRowSelection({
-    resetKey: `${queryText}|${tagFilter}|${onlyFavorites}`,
-    rowIds,
-  })
+  const activeFilters = (queryText.trim() ? 1 : 0) + (tagFilter ? 1 : 0)
 
   function openCreate() {
     setEditingEntry(null)
@@ -111,150 +251,6 @@ export function CredentialsScreen() {
     setEditorOpen(true)
   }
 
-  function openInspect(entry: CredentialEntry) {
-    setInspectEntry(entry)
-    setInspectOpen(true)
-  }
-
-  const columns = React.useMemo<Columns<CredentialEntry>>(
-    () => [
-      {
-        accessorKey: "title",
-        header: "Title",
-        meta: { priority: 1, minWidth: 220, grow: 1.5 },
-        cell: ({ row }) => {
-          const item = row.original
-          return (
-            <NameLine secondary={item.favorite ? "Pinned" : undefined}>
-              {item.title}
-            </NameLine>
-          )
-        },
-      },
-      {
-        accessorKey: "username",
-        header: "Username",
-        meta: { priority: 1, minWidth: 180, grow: 1 },
-        cell: ({ row }) => (
-          <CutText
-            className="font-mono text-xs text-muted-foreground"
-            translate="no"
-          >
-            {row.original.username || "-"}
-          </CutText>
-        ),
-      },
-      {
-        accessorKey: "url",
-        header: "URL",
-        meta: { priority: 3, minWidth: 160, grow: 1 },
-        cell: ({ row }) => {
-          const raw = row.original.url
-          if (!raw)
-            return <span className="text-xs text-muted-foreground">-</span>
-          let display = raw
-          try {
-            display = new URL(raw).hostname
-          } catch {
-            // keep raw string
-          }
-          return (
-            <CutText className="text-xs text-muted-foreground" text={raw}>
-              {display}
-            </CutText>
-          )
-        },
-      },
-      {
-        id: "tags",
-        header: "Tags",
-        enableSorting: false,
-        meta: { priority: 2, minWidth: 180, grow: 1 },
-        cell: ({ row }) =>
-          row.original.tags.length > 0 ? (
-            <OverflowList max={3}>
-              {row.original.tags.map((tag) => (
-                <Tag key={tag}>{tag}</Tag>
-              ))}
-            </OverflowList>
-          ) : (
-            <span className="text-xs text-muted-foreground">-</span>
-          ),
-      },
-      {
-        accessorKey: "updated_at",
-        header: "Updated",
-        meta: { priority: 2, width: "w-32", align: "end" },
-        cell: ({ row }) => <Time iso={row.original.updated_at} mode="ago" />,
-      },
-      {
-        id: "actions",
-        header: "",
-        enableSorting: false,
-        meta: { cellKind: "menu", priority: 1, hideable: false },
-        cell: ({ row }) => {
-          const item = row.original
-          return (
-            <RowMenu
-              open={menuRowId === item.id}
-              onOpenChange={(open) => setMenuRowId(open ? item.id : null)}
-              label={`Actions for ${item.title}`}
-              items={[
-                {
-                  label: "Inspect",
-                  icon: EyeIcon,
-                  onSelect: () => openInspect(item),
-                },
-                {
-                  label: "Copy password",
-                  icon: CopyIcon,
-                  onSelect: () => copySecret(item.password, "password"),
-                },
-                ...(item.username
-                  ? [
-                      {
-                        label: "Copy username",
-                        icon: CopyIcon,
-                        onSelect: () => copySecret(item.username, "username"),
-                      },
-                    ]
-                  : []),
-                {
-                  label: "Edit",
-                  icon: PencilIcon,
-                  separatorBefore: true,
-                  onSelect: () => openEdit(item),
-                },
-                {
-                  label: item.favorite ? "Unpin favorite" : "Pin favorite",
-                  icon: StarIcon,
-                  onSelect: async () => {
-                    await upsertCredential({
-                      ...item,
-                      favorite: !item.favorite,
-                    })
-                  },
-                },
-                {
-                  label: "Delete",
-                  icon: Trash2Icon,
-                  destructive: {
-                    title: `Deleted "${item.title}"`,
-                    onUndo: () => {
-                      void upsertCredential(item)
-                    },
-                  },
-                  onSelect: () => deleteCredentials([item.id]),
-                },
-              ]}
-            />
-          )
-        },
-      },
-    ],
-    [menuRowId, copySecret, upsertCredential, deleteCredentials]
-  )
-
   return (
     <>
       <PageHeader
@@ -267,86 +263,67 @@ export function CredentialsScreen() {
         }
       />
 
-      <DataTable
-        data={filtered}
-        columns={columns}
-        getRowId={(row) => row.id}
-        pageSizeKey="vault-credentials"
-        urlState
-        initialSorting={[{ id: "title", desc: false }]}
-        selection={selection}
-        selectionNoun={{ one: "credential", other: "credentials" }}
-        rowEvents={(row) =>
-          rowMenuOpeners((open) => setMenuRowId(open ? row.id : null))
+      <FilterBar
+        active={activeFilters}
+        onClear={() => {
+          setQueryText("")
+          setTagFilter("")
+        }}
+        search={
+          <SearchInput
+            aria-label="Search credentials"
+            placeholder="Search title, username, URL, tag..."
+            value={queryText}
+            onChange={setQueryText}
+          />
         }
-        bulkActions={(ids) => (
-          <BulkButton
-            destructive
-            icon={<Trash2Icon aria-hidden />}
-            onClick={() => setBulkDeleteIds([...ids])}
+      >
+        {allTags.length > 0 ? (
+          <FilterField
+            id="cred-tag"
+            label="Tag"
+            active={Boolean(tagFilter)}
+            onClear={() => setTagFilter("")}
           >
-            Delete ({ids.length})
-          </BulkButton>
-        )}
-        filters={
-          <FilterBar
-            active={activeFilters}
-            onClear={() => {
-              setQueryText("")
-              setTagFilter("")
-              setOnlyFavorites(false)
-            }}
-            search={
-              <SearchInput
-                aria-label="Search credentials"
-                placeholder="Search title, username, URL, tag..."
-                value={queryText}
-                onChange={setQueryText}
-              />
-            }
-          >
-            {allTags.length > 0 ? (
-              <FilterField
-                id="cred-tag"
-                label="Tag"
-                active={Boolean(tagFilter)}
-                onClear={() => setTagFilter("")}
-              >
-                <SelectField
-                  id="cred-tag"
-                  labelledBy="cred-tag-label"
-                  value={tagFilter || null}
-                  options={allTags.map((t) => ({ value: t, label: t }))}
-                  onValueChange={(val) => setTagFilter(val ?? "")}
-                />
-              </FilterField>
-            ) : null}
-            <FilterToggle
-              checked={onlyFavorites}
-              onCheckedChange={setOnlyFavorites}
-            >
-              Pinned
-            </FilterToggle>
-          </FilterBar>
-        }
-        empty={
-          activeFilters > 0 ? (
-            <NoMatches what="credentials" />
-          ) : (
-            <EmptyState
-              icon={KeyRoundIcon}
-              title="No credentials yet"
-              description="Add your first encrypted login or secret to the vault."
-              action={
-                <Button onClick={openCreate}>
-                  <PlusIcon aria-hidden />
-                  New credential
-                </Button>
-              }
+            <SelectField
+              id="cred-tag"
+              labelledBy="cred-tag-label"
+              value={tagFilter || null}
+              options={allTags.map((t) => ({ value: t, label: t }))}
+              onValueChange={(val) => setTagFilter(val ?? "")}
             />
-          )
-        }
-      />
+          </FilterField>
+        ) : null}
+      </FilterBar>
+
+      {filtered.length === 0 ? (
+        activeFilters > 0 ? (
+          <NoMatches what="credentials" />
+        ) : (
+          <EmptyState
+            icon={KeyRoundIcon}
+            title="No credentials yet"
+            description="Add your first encrypted login or secret to the vault."
+            action={
+              <Button onClick={openCreate}>
+                <PlusIcon aria-hidden />
+                New credential
+              </Button>
+            }
+          />
+        )
+      ) : (
+        <CardGrid density="entries" cols={3}>
+          {filtered.map((entry) => (
+            <CredentialCard
+              key={entry.id}
+              entry={entry}
+              onEdit={openEdit}
+              onCopy={copySecret}
+            />
+          ))}
+        </CardGrid>
+      )}
 
       <CredentialEditorDialog
         open={editorOpen}
@@ -356,33 +333,8 @@ export function CredentialsScreen() {
         onSave={async (data) => {
           await upsertCredential(data)
         }}
-      />
-
-      <CredentialInspectDialog
-        open={inspectOpen}
-        entry={inspectEntry}
-        onOpenChange={setInspectOpen}
-        onEdit={(item) => openEdit(item)}
-      />
-
-      <ConfirmDialog
-        open={bulkDeleteIds.length > 0}
-        onOpenChange={(open) => {
-          if (!open) setBulkDeleteIds([])
-        }}
-        title={`Delete ${bulkDeleteIds.length} credentials?`}
-        description="Removed credentials can still be recovered from an encrypted server revision snapshot."
-        action="Delete credentials"
-        destructive
-        onConfirm={async () => {
-          const ids = [...bulkDeleteIds]
-          await deleteCredentials(ids)
-          selection.set(selection.ids.filter((id) => !ids.includes(id)))
-          setBulkDeleteIds([])
-          toast.add({
-            title: `Deleted ${ids.length} credentials`,
-            type: "success",
-          })
+        onDelete={async (target) => {
+          await deleteCredentials([target.id])
         }}
       />
     </>

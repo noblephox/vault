@@ -2,65 +2,158 @@
 
 import * as React from "react"
 import { useSearchParams } from "next/navigation"
-import {
-  ClockIcon,
-  CopyIcon,
-  EyeIcon,
-  PencilIcon,
-  PlusIcon,
-  StarIcon,
-  Trash2Icon,
-} from "lucide-react"
+import { CheckIcon, ClockIcon, CopyIcon, PlusIcon } from "lucide-react"
 
-import { BulkButton } from "@/components/kit/bulk-bar"
-import { ConfirmDialog } from "@/components/kit/confirm-dialog"
-import { CopyButton } from "@/components/kit/copy-button"
-import { DataTable, type Columns } from "@/components/kit/data-table"
-import { FilterBar, FilterField, FilterToggle } from "@/components/kit/filter-bar"
+import { CutText } from "@/components/kit/cut-text"
+import { FilterBar, FilterField } from "@/components/kit/filter-bar"
+import { CardGrid } from "@/components/kit/layout"
 import { Meter } from "@/components/kit/meter"
-import { NameLine } from "@/components/kit/name-line"
 import { OverflowList } from "@/components/kit/overflow-list"
 import { PageHeader } from "@/components/kit/page-header"
-import { RowMenu, rowMenuOpeners } from "@/components/kit/row-menu"
 import { SearchInput } from "@/components/kit/search-input"
 import { SelectField } from "@/components/kit/select-field"
 import { EmptyState, NoMatches } from "@/components/kit/states"
 import { Tag } from "@/components/kit/tag"
 import { Button } from "@/components/ui/button"
-import { toast } from "@/components/ui/toast"
-import { useRowSelection } from "@/hooks/use-row-selection"
+import {
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card"
+import type { TotpCodeResult } from "@/lib/crypto/totp"
 import type { TotpEntry } from "@/lib/crypto/vault-schema"
 import { useSecretCopy } from "@/lib/use-clipboard-clear"
 import { useTotpCodes } from "@/lib/use-totp-codes"
 import { useVault } from "@/lib/vault-store"
 
-import { TotpEditorDialog, TotpInspectDialog } from "./totp-dialog"
+import { TotpEditorDialog } from "./totp-dialog"
+
+function TotpCard({
+  entry,
+  live,
+  onEdit,
+  onCopy,
+}: {
+  entry: TotpEntry
+  live: TotpCodeResult | undefined
+  onEdit: (entry: TotpEntry) => void
+  onCopy: (value: string, label: string) => Promise<void>
+}) {
+  const [copied, setCopied] = React.useState(false)
+  const remaining = live?.remainingSec ?? entry.period
+  const warnAt = (entry.period - 5) / entry.period
+
+  async function handleCopyCode() {
+    if (!live) return
+    await onCopy(live.code, `${entry.issuer} code`)
+    setCopied(true)
+    window.setTimeout(() => setCopied(false), 1500)
+  }
+
+  return (
+    <Card className="relative overflow-clip transition-colors hover:bg-table-hover">
+      <button
+        type="button"
+        aria-label={`Edit ${entry.issuer}`}
+        onClick={() => onEdit(entry)}
+        className="absolute inset-0 cursor-pointer rounded-[inherit] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      />
+      <CardHeader>
+        <div className="flex min-w-0 items-start justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <CardTitle className="truncate">{entry.issuer}</CardTitle>
+            {entry.account ? (
+              <CutText
+                className="mt-0.5 text-xs text-muted-foreground"
+                translate="no"
+              >
+                {entry.account}
+              </CutText>
+            ) : null}
+          </div>
+          <span
+            className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums"
+            translate="no"
+          >
+            {entry.algorithm} · {entry.digits}d
+          </span>
+        </div>
+      </CardHeader>
+
+      <CardContent>
+        <div className="flex flex-col gap-3">
+          <div className="relative z-10 flex items-center justify-between gap-3 rounded-md border border-border bg-muted px-3 py-2.5">
+            <span
+              className="font-mono text-2xl font-medium tracking-tight text-foreground tabular-nums"
+              translate="no"
+            >
+              {live?.formatted ?? "..."}
+            </span>
+            <Button
+              type="button"
+              variant="outline"
+              size="icon-sm"
+              disabled={!live}
+              aria-label={`Copy ${entry.issuer} code`}
+              onClick={() => void handleCopyCode()}
+            >
+              {copied ? (
+                <CheckIcon className="text-ok-icon" aria-hidden />
+              ) : (
+                <CopyIcon aria-hidden />
+              )}
+            </Button>
+          </div>
+
+          <Meter
+            label={`${entry.issuer} expiry`}
+            value={entry.period - remaining}
+            max={entry.period}
+            warnAt={warnAt}
+            variant="inline"
+            hideLabel
+            className="max-w-none"
+            format={() => `${remaining}s`}
+          />
+
+          {entry.tags.length > 0 ? (
+            <OverflowList max={3}>
+              {entry.tags.map((tag) => (
+                <Tag key={tag}>{tag}</Tag>
+              ))}
+            </OverflowList>
+          ) : null}
+        </div>
+      </CardContent>
+    </Card>
+  )
+}
 
 export function AuthenticatorScreen() {
   const searchParams = useSearchParams()
   const { payload, upsertTotp, deleteTotps } = useVault()
   const copySecret = useSecretCopy()
 
-  const totps = React.useMemo(() => payload?.totps ?? [], [payload])
+  const totps = React.useMemo(
+    () =>
+      [...(payload?.totps ?? [])].sort((a, b) =>
+        a.issuer.localeCompare(b.issuer)
+      ),
+    [payload]
+  )
   const liveCodes = useTotpCodes(totps)
 
   const [queryText, setQueryText] = React.useState(
     () => searchParams.get("q") ?? ""
   )
   const [tagFilter, setTagFilter] = React.useState("")
-  const [onlyFavorites, setOnlyFavorites] = React.useState(false)
-  const [menuRowId, setMenuRowId] = React.useState<string | null>(null)
 
   const [editorOpen, setEditorOpen] = React.useState(
     () => searchParams.get("new") === "1"
   )
   const [editorSession, setEditorSession] = React.useState(1)
   const [editingEntry, setEditingEntry] = React.useState<TotpEntry | null>(null)
-
-  const [inspectOpen, setInspectOpen] = React.useState(false)
-  const [inspectId, setInspectId] = React.useState<string | null>(null)
-
-  const [bulkDeleteIds, setBulkDeleteIds] = React.useState<string[]>([])
 
   const allTags = React.useMemo(() => {
     const set = new Set<string>()
@@ -73,7 +166,6 @@ export function AuthenticatorScreen() {
   const filtered = React.useMemo(() => {
     const needle = queryText.trim().toLowerCase()
     return totps.filter((t) => {
-      if (onlyFavorites && !t.favorite) return false
       if (tagFilter && !t.tags.includes(tagFilter)) return false
       if (!needle) return true
       return (
@@ -82,20 +174,9 @@ export function AuthenticatorScreen() {
         t.tags.some((tag) => tag.toLowerCase().includes(needle))
       )
     })
-  }, [totps, queryText, tagFilter, onlyFavorites])
+  }, [totps, queryText, tagFilter])
 
-  const activeFilters =
-    (queryText.trim() ? 1 : 0) + (tagFilter ? 1 : 0) + (onlyFavorites ? 1 : 0)
-  const rowIds = React.useMemo(() => filtered.map((r) => r.id), [filtered])
-  const selection = useRowSelection({
-    resetKey: `${queryText}|${tagFilter}|${onlyFavorites}`,
-    rowIds,
-  })
-
-  const inspectEntry = React.useMemo(
-    () => totps.find((t) => t.id === inspectId) ?? null,
-    [totps, inspectId]
-  )
+  const activeFilters = (queryText.trim() ? 1 : 0) + (tagFilter ? 1 : 0)
 
   function openCreate() {
     setEditingEntry(null)
@@ -109,171 +190,6 @@ export function AuthenticatorScreen() {
     setEditorOpen(true)
   }
 
-  function openInspect(entry: TotpEntry) {
-    setInspectId(entry.id)
-    setInspectOpen(true)
-  }
-
-  const columns = React.useMemo<Columns<TotpEntry>>(
-    () => [
-      {
-        accessorKey: "issuer",
-        header: "Issuer",
-        meta: { priority: 1, minWidth: 220, grow: 1.4 },
-        cell: ({ row }) => {
-          const item = row.original
-          return (
-            <NameLine secondary={item.account || undefined}>
-              {item.issuer}
-            </NameLine>
-          )
-        },
-      },
-      {
-        id: "code",
-        header: "Code",
-        enableSorting: false,
-        meta: { priority: 1, width: "w-40" },
-        cell: ({ row }) => {
-          const live = liveCodes[row.original.id]
-          return (
-            <div className="flex items-center gap-2">
-              <span
-                className="font-mono text-sm font-medium text-foreground tabular-nums"
-                translate="no"
-              >
-                {live?.formatted ?? "..."}
-              </span>
-              {live ? (
-                <CopyButton
-                  value={live.code}
-                  label={`${row.original.issuer} code`}
-                  size="icon-xs"
-                />
-              ) : null}
-            </div>
-          )
-        },
-      },
-      {
-        id: "expires",
-        header: "Expires",
-        enableSorting: false,
-        meta: { priority: 1, width: "w-32" },
-        cell: ({ row }) => {
-          const item = row.original
-          const live = liveCodes[item.id]
-          const remaining = live?.remainingSec ?? item.period
-          const warnAt = (item.period - 5) / item.period
-          return (
-            <Meter
-              label={`${item.issuer} expiry`}
-              value={item.period - remaining}
-              max={item.period}
-              warnAt={warnAt}
-              variant="inline"
-              hideLabel
-              format={() => `${remaining}s`}
-            />
-          )
-        },
-      },
-      {
-        id: "params",
-        header: "Spec",
-        enableSorting: false,
-        meta: { priority: 3, width: "w-36" },
-        cell: ({ row }) => (
-          <span
-            className="font-mono text-xs text-muted-foreground tabular-nums"
-            translate="no"
-          >
-            {row.original.algorithm} · {row.original.digits}d ·{" "}
-            {row.original.period}s
-          </span>
-        ),
-      },
-      {
-        id: "tags",
-        header: "Tags",
-        enableSorting: false,
-        meta: { priority: 2, minWidth: 160, grow: 1 },
-        cell: ({ row }) =>
-          row.original.tags.length > 0 ? (
-            <OverflowList max={3}>
-              {row.original.tags.map((tag) => (
-                <Tag key={tag}>{tag}</Tag>
-              ))}
-            </OverflowList>
-          ) : (
-            <span className="text-xs text-muted-foreground">-</span>
-          ),
-      },
-      {
-        id: "actions",
-        header: "",
-        enableSorting: false,
-        meta: { cellKind: "menu", priority: 1, hideable: false },
-        cell: ({ row }) => {
-          const item = row.original
-          const live = liveCodes[item.id]
-          return (
-            <RowMenu
-              open={menuRowId === item.id}
-              onOpenChange={(open) => setMenuRowId(open ? item.id : null)}
-              label={`Actions for ${item.issuer}`}
-              items={[
-                {
-                  label: "Copy code",
-                  icon: CopyIcon,
-                  disabled: !live,
-                  onSelect: () => {
-                    if (live) return copySecret(live.code, "TOTP code")
-                  },
-                },
-                {
-                  label: "Inspect secret and URI",
-                  icon: EyeIcon,
-                  onSelect: () => openInspect(item),
-                },
-                {
-                  label: "Edit",
-                  icon: PencilIcon,
-                  separatorBefore: true,
-                  onSelect: () => openEdit(item),
-                },
-                {
-                  label: item.favorite
-                    ? "Unpin from overview"
-                    : "Pin to overview",
-                  icon: StarIcon,
-                  onSelect: async () => {
-                    await upsertTotp({
-                      ...item,
-                      favorite: !item.favorite,
-                    })
-                  },
-                },
-                {
-                  label: "Delete",
-                  icon: Trash2Icon,
-                  destructive: {
-                    title: `Deleted "${item.issuer}"`,
-                    onUndo: () => {
-                      void upsertTotp(item)
-                    },
-                  },
-                  onSelect: () => deleteTotps([item.id]),
-                },
-              ]}
-            />
-          )
-        },
-      },
-    ],
-    [liveCodes, menuRowId, copySecret, upsertTotp, deleteTotps]
-  )
-
   return (
     <>
       <PageHeader
@@ -286,86 +202,68 @@ export function AuthenticatorScreen() {
         }
       />
 
-      <DataTable
-        data={filtered}
-        columns={columns}
-        getRowId={(row) => row.id}
-        pageSizeKey="vault-authenticator"
-        urlState
-        initialSorting={[{ id: "issuer", desc: false }]}
-        selection={selection}
-        selectionNoun={{ one: "TOTP key", other: "TOTP keys" }}
-        rowEvents={(row) =>
-          rowMenuOpeners((open) => setMenuRowId(open ? row.id : null))
+      <FilterBar
+        active={activeFilters}
+        onClear={() => {
+          setQueryText("")
+          setTagFilter("")
+        }}
+        search={
+          <SearchInput
+            aria-label="Search TOTP keys"
+            placeholder="Search issuer, account, tag..."
+            value={queryText}
+            onChange={setQueryText}
+          />
         }
-        bulkActions={(ids) => (
-          <BulkButton
-            destructive
-            icon={<Trash2Icon aria-hidden />}
-            onClick={() => setBulkDeleteIds([...ids])}
+      >
+        {allTags.length > 0 ? (
+          <FilterField
+            id="totp-tag"
+            label="Tag"
+            active={Boolean(tagFilter)}
+            onClear={() => setTagFilter("")}
           >
-            Delete ({ids.length})
-          </BulkButton>
-        )}
-        filters={
-          <FilterBar
-            active={activeFilters}
-            onClear={() => {
-              setQueryText("")
-              setTagFilter("")
-              setOnlyFavorites(false)
-            }}
-            search={
-              <SearchInput
-                aria-label="Search TOTP keys"
-                placeholder="Search issuer, account, tag..."
-                value={queryText}
-                onChange={setQueryText}
-              />
-            }
-          >
-            {allTags.length > 0 ? (
-              <FilterField
-                id="totp-tag"
-                label="Tag"
-                active={Boolean(tagFilter)}
-                onClear={() => setTagFilter("")}
-              >
-                <SelectField
-                  id="totp-tag"
-                  labelledBy="totp-tag-label"
-                  value={tagFilter || null}
-                  options={allTags.map((t) => ({ value: t, label: t }))}
-                  onValueChange={(val) => setTagFilter(val ?? "")}
-                />
-              </FilterField>
-            ) : null}
-            <FilterToggle
-              checked={onlyFavorites}
-              onCheckedChange={setOnlyFavorites}
-            >
-              Pinned
-            </FilterToggle>
-          </FilterBar>
-        }
-        empty={
-          activeFilters > 0 ? (
-            <NoMatches what="TOTP keys" />
-          ) : (
-            <EmptyState
-              icon={ClockIcon}
-              title="No TOTP keys yet"
-              description="Add a Base32 secret or import an otpauth:// URI to generate live 2FA codes."
-              action={
-                <Button onClick={openCreate}>
-                  <PlusIcon aria-hidden />
-                  Add TOTP key
-                </Button>
-              }
+            <SelectField
+              id="totp-tag"
+              labelledBy="totp-tag-label"
+              value={tagFilter || null}
+              options={allTags.map((t) => ({ value: t, label: t }))}
+              onValueChange={(val) => setTagFilter(val ?? "")}
             />
-          )
-        }
-      />
+          </FilterField>
+        ) : null}
+      </FilterBar>
+
+      {filtered.length === 0 ? (
+        activeFilters > 0 ? (
+          <NoMatches what="TOTP keys" />
+        ) : (
+          <EmptyState
+            icon={ClockIcon}
+            title="No TOTP keys yet"
+            description="Add a Base32 secret or import an otpauth:// URI to generate live 2FA codes."
+            action={
+              <Button onClick={openCreate}>
+                <PlusIcon aria-hidden />
+                Add TOTP key
+              </Button>
+            }
+          />
+        )
+      ) : (
+        <CardGrid density="entries" cols={3}>
+          {filtered.map((entry) => (
+            <TotpCard
+              key={entry.id}
+              entry={entry}
+              live={liveCodes[entry.id]}
+              onEdit={openEdit}
+              onCopy={copySecret}
+            />
+          ))}
+        </CardGrid>
+      )}
 
       <TotpEditorDialog
         open={editorOpen}
@@ -375,34 +273,8 @@ export function AuthenticatorScreen() {
         onSave={async (data) => {
           await upsertTotp(data)
         }}
-      />
-
-      <TotpInspectDialog
-        open={inspectOpen}
-        entry={inspectEntry}
-        liveCode={inspectEntry ? liveCodes[inspectEntry.id] : undefined}
-        onOpenChange={setInspectOpen}
-        onEdit={(item) => openEdit(item)}
-      />
-
-      <ConfirmDialog
-        open={bulkDeleteIds.length > 0}
-        onOpenChange={(open) => {
-          if (!open) setBulkDeleteIds([])
-        }}
-        title={`Delete ${bulkDeleteIds.length} TOTP keys?`}
-        description="Removed TOTP keys can still be recovered from an encrypted server revision snapshot."
-        action="Delete TOTP keys"
-        destructive
-        onConfirm={async () => {
-          const ids = [...bulkDeleteIds]
-          await deleteTotps(ids)
-          selection.set(selection.ids.filter((id) => !ids.includes(id)))
-          setBulkDeleteIds([])
-          toast.add({
-            title: `Deleted ${ids.length} TOTP keys`,
-            type: "success",
-          })
+        onDelete={async (target) => {
+          await deleteTotps([target.id])
         }}
       />
     </>
