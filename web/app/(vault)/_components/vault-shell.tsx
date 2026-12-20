@@ -12,11 +12,8 @@ import {
 
 import { AppShell, type NavGroup } from "@/components/kit/app-shell"
 import { AshyBreadcrumb } from "@/components/kit/crumbs"
-import { StatusChip } from "@/components/kit/status-chip"
-import { Button } from "@/components/ui/button"
-import { kitConfig } from "@/kit.config"
 import { useCommands, usePaletteSearch } from "@/hooks/use-commands"
-import { formatKdfSummary } from "@/lib/crypto/kdf"
+import { kitConfig } from "@/kit.config"
 import { useVault } from "@/lib/vault-store"
 
 import { VaultGate } from "./vault-gate"
@@ -128,64 +125,6 @@ function VaultPaletteEffects() {
   return null
 }
 
-function VaultStatusAction() {
-  const { meta, payload, saving, lockVault } = useVault()
-  if (!meta || !payload) return null
-
-  return (
-    <div className="flex items-center gap-1.5">
-      <StatusChip
-        tone="ok"
-        label={saving ? "Encrypting" : "Unlocked"}
-        detail={`v${meta.version}`}
-        busy={saving}
-        title="Encrypted vault session"
-        description="Plaintext keys live only in browser memory and are wiped on lock or reload."
-        actions={
-          <Button size="sm" variant="outline" onClick={lockVault}>
-            <LockIcon aria-hidden />
-            Lock vault
-          </Button>
-        }
-      >
-        <div className="flex flex-col gap-1 text-xs text-muted-foreground">
-          <div>
-            KDF:{" "}
-            <span className="font-mono text-foreground" translate="no">
-              {formatKdfSummary(meta.kdf_params)}
-            </span>
-          </div>
-          {meta.lastKdfDurationMs !== null ? (
-            <div>
-              Last key derivation:{" "}
-              <span className="text-foreground tabular-nums">
-                {(meta.lastKdfDurationMs / 1000).toFixed(2)}s
-              </span>
-            </div>
-          ) : null}
-          <div>
-            Auto-lock:{" "}
-            <span className="text-foreground tabular-nums">
-              {payload.settings.auto_lock_minutes > 0
-                ? `${payload.settings.auto_lock_minutes} min idle`
-                : "Disabled"}
-            </span>
-          </div>
-        </div>
-      </StatusChip>
-
-      <Button
-        variant="outline"
-        size="icon"
-        aria-label="Lock vault"
-        onClick={lockVault}
-      >
-        <LockIcon aria-hidden />
-      </Button>
-    </div>
-  )
-}
-
 export function VaultShell({
   defaultOpen,
   children,
@@ -254,7 +193,6 @@ export function VaultShell({
       breadcrumb={
         <AshyBreadcrumb groups={nav} home="/" labels={VAULT_CRUMBS} />
       }
-      actions={<VaultStatusAction />}
       effects={<VaultPaletteEffects />}
     >
       {children}
