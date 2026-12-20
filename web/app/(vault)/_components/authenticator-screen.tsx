@@ -2,14 +2,23 @@
 
 import * as React from "react"
 import { useSearchParams } from "next/navigation"
-import { CheckIcon, ClockIcon, CopyIcon, PlusIcon } from "lucide-react"
+import {
+  CheckIcon,
+  ClockIcon,
+  CopyIcon,
+  PencilIcon,
+  PlusIcon,
+  QrCodeIcon,
+  Trash2Icon,
+} from "lucide-react"
 
 import { CutText } from "@/components/kit/cut-text"
-import { FilterBar, FilterField } from "@/components/kit/filter-bar"
+import { FilterBar, FilterField, Filtered } from "@/components/kit/filter-bar"
 import { CardGrid } from "@/components/kit/layout"
 import { Meter } from "@/components/kit/meter"
 import { OverflowList } from "@/components/kit/overflow-list"
 import { PageHeader } from "@/components/kit/page-header"
+import { RowMenu } from "@/components/kit/row-menu"
 import { SearchInput } from "@/components/kit/search-input"
 import { SelectField } from "@/components/kit/select-field"
 import { EmptyState, NoMatches } from "@/components/kit/states"
@@ -17,11 +26,16 @@ import { Tag } from "@/components/kit/tag"
 import { Button } from "@/components/ui/button"
 import {
   Card,
+  CardAction,
   CardContent,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
-import type { TotpCodeResult } from "@/lib/crypto/totp"
+import {
+  type TotpAlgorithm,
+  type TotpCodeResult,
+  buildOtpAuthUri,
+} from "@/lib/crypto/totp"
 import type { TotpEntry } from "@/lib/crypto/vault-schema"
 import { useSecretCopy } from "@/lib/use-clipboard-clear"
 import { useTotpCodes } from "@/lib/use-totp-codes"
@@ -29,61 +43,121 @@ import { useVault } from "@/lib/vault-store"
 
 import { TotpEditorDialog } from "./totp-dialog"
 
+function formatAlgorithm(alg: TotpAlgorithm): string {
+  switch (alg) {
+    case "SHA1":
+      return "SHA-1"
+    case "SHA256":
+      return "SHA-256"
+    case "SHA512":
+      return "SHA-512"
+  }
+}
+
 function TotpCard({
   entry,
   live,
   onEdit,
   onCopy,
+  onDelete,
+  onUndoDelete,
 }: {
   entry: TotpEntry
   live: TotpCodeResult | undefined
   onEdit: (entry: TotpEntry) => void
   onCopy: (value: string, label: string) => Promise<void>
+  onDelete: (entry: TotpEntry) => Promise<void>
+  onUndoDelete: (entry: TotpEntry) => void
 }) {
   const [copied, setCopied] = React.useState(false)
+  const copyTimerRef = React.useRef<number | null>(null)
+
+  React.useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current)
+      }
+    }
+  }, [])
+
   const remaining = live?.remainingSec ?? entry.period
   const warnAt = (entry.period - 5) / entry.period
+  const labelWithAccount = entry.account
+    ? `${entry.issuer} (${entry.account})`
+    : entry.issuer
 
   async function handleCopyCode() {
     if (!live) return
-    await onCopy(live.code, `${entry.issuer} code`)
-    setCopied(true)
-    window.setTimeout(() => setCopied(false), 1500)
+    try {
+      await onCopy(live.code, `${entry.issuer} code`)
+      setCopied(true)
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current)
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopied(false)
+        copyTimerRef.current = null
+      }, 1500)
+    } catch {
+      // Clipboard error handled gracefully.
+    }
   }
 
   return (
-    <Card className="relative overflow-clip transition-colors hover:bg-table-hover">
-      <button
-        type="button"
-        aria-label={`Edit ${entry.issuer}`}
-        onClick={() => onEdit(entry)}
-        className="absolute inset-0 cursor-pointer rounded-[inherit] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      />
+    <Card>
       <CardHeader>
-        <div className="flex min-w-0 items-start justify-between gap-2">
-          <div className="min-w-0 flex-1">
-            <CardTitle className="truncate">{entry.issuer}</CardTitle>
-            {entry.account ? (
-              <CutText
-                className="mt-0.5 text-xs text-muted-foreground"
-                translate="no"
-              >
-                {entry.account}
-              </CutText>
-            ) : null}
-          </div>
-          <span
-            className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums"
-            translate="no"
-          >
-            {entry.algorithm} · {entry.digits}d
-          </span>
+        <div className="min-w-0">
+          <CardTitle as="h2" className="truncate">
+            {entry.issuer}
+          </CardTitle>
+          {entry.account ? (
+            <CutText
+              className="mt-0.5 text-xs text-muted-foreground"
+              translate="no"
+            >
+              {entry.account}
+            </CutText>
+          ) : null}
         </div>
+        <CardAction>
+          <RowMenu
+            label={`Actions for ${labelWithAccount}`}
+            items={[
+              {
+                label: "Copy code",
+                icon: CopyIcon,
+                disabled: !live,
+                onSelect: () => {
+                  if (live) return onCopy(live.code, `${entry.issuer} code`)
+                },
+              },
+              {
+                label: "Edit",
+                icon: PencilIcon,
+                onSelect: () => onEdit(entry),
+              },
+              {
+                label: "Copy otpauth URI",
+                icon: QrCodeIcon,
+                onSelect: () => onCopy(buildOtpAuthUri(entry), "otpauth URI"),
+              },
+              {
+                label: "Delete",
+                icon: Trash2Icon,
+                destructive: {
+                  title: `Deleted "${entry.issuer}"`,
+                  onUndo: () => onUndoDelete(entry),
+                },
+                onSelect: () => onDelete(entry),
+              },
+            ]}
+          />
+        </CardAction>
       </CardHeader>
 
-      <CardContent>
+      <CardContent className="flex flex-1 flex-col justify-between gap-3">
         <div className="flex flex-col gap-3">
-          <div className="relative z-10 flex items-center justify-between gap-3 rounded-md border border-border bg-muted px-3 py-2.5">
+          <div className="flex items-center justify-between gap-3 rounded-md border border-border bg-muted px-3 py-2.5">
             <span
               className="font-mono text-2xl font-medium tracking-tight text-foreground tabular-nums"
               translate="no"
@@ -95,7 +169,7 @@ function TotpCard({
               variant="outline"
               size="icon-sm"
               disabled={!live}
-              aria-label={`Copy ${entry.issuer} code`}
+              aria-label={`Copy ${labelWithAccount} code`}
               onClick={() => void handleCopyCode()}
             >
               {copied ? (
@@ -107,7 +181,7 @@ function TotpCard({
           </div>
 
           <Meter
-            label={`${entry.issuer} expiry`}
+            label={`${labelWithAccount} expiry`}
             value={entry.period - remaining}
             max={entry.period}
             warnAt={warnAt}
@@ -116,14 +190,25 @@ function TotpCard({
             className="max-w-none"
             format={() => `${remaining}s`}
           />
+        </div>
 
-          {entry.tags.length > 0 ? (
-            <OverflowList max={3}>
-              {entry.tags.map((tag) => (
-                <Tag key={tag}>{tag}</Tag>
-              ))}
-            </OverflowList>
-          ) : null}
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            {entry.tags.length > 0 ? (
+              <OverflowList max={3} noun="tags">
+                {entry.tags.map((tag) => (
+                  <Tag key={tag}>{tag}</Tag>
+                ))}
+              </OverflowList>
+            ) : null}
+          </div>
+          <span
+            className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums"
+            translate="no"
+          >
+            {formatAlgorithm(entry.algorithm)} · {entry.digits}d
+            {entry.period !== 30 ? ` · ${entry.period}s` : ""}
+          </span>
         </div>
       </CardContent>
     </Card>
@@ -202,67 +287,75 @@ export function AuthenticatorScreen() {
         }
       />
 
-      <FilterBar
-        active={activeFilters}
-        onClear={() => {
-          setQueryText("")
-          setTagFilter("")
-        }}
-        search={
-          <SearchInput
-            aria-label="Search TOTP keys"
-            placeholder="Search issuer, account, tag..."
-            value={queryText}
-            onChange={setQueryText}
-          />
-        }
-      >
-        {allTags.length > 0 ? (
-          <FilterField
-            id="totp-tag"
-            label="Tag"
-            active={Boolean(tagFilter)}
-            onClear={() => setTagFilter("")}
-          >
-            <SelectField
-              id="totp-tag"
-              labelledBy="totp-tag-label"
-              value={tagFilter || null}
-              options={allTags.map((t) => ({ value: t, label: t }))}
-              onValueChange={(val) => setTagFilter(val ?? "")}
-            />
-          </FilterField>
-        ) : null}
-      </FilterBar>
-
-      {filtered.length === 0 ? (
-        activeFilters > 0 ? (
-          <NoMatches what="TOTP keys" />
-        ) : (
-          <EmptyState
-            icon={ClockIcon}
-            title="No TOTP keys yet"
-            description="Add a Base32 secret or import an otpauth:// URI to generate live 2FA codes."
-            action={
-              <Button onClick={openCreate}>
-                <PlusIcon aria-hidden />
-                Add TOTP key
-              </Button>
-            }
-          />
-        )
+      {totps.length === 0 ? (
+        <EmptyState
+          icon={ClockIcon}
+          title="No TOTP keys yet"
+          description="Add a Base32 secret or import an otpauth:// URI to generate live 2FA codes."
+          action={
+            <Button onClick={openCreate}>
+              <PlusIcon aria-hidden />
+              Add TOTP key
+            </Button>
+          }
+        />
       ) : (
-        <CardGrid density="entries" cols={3}>
-          {filtered.map((entry) => (
-            <TotpCard
-              key={entry.id}
-              entry={entry}
-              live={liveCodes[entry.id]}
-              onEdit={openEdit}
-              onCopy={copySecret}
-            />
-          ))}
-        </CardGrid>
+        <Filtered
+          by={
+            <FilterBar
+              active={activeFilters}
+              onClear={() => {
+                setQueryText("")
+                setTagFilter("")
+              }}
+              search={
+                <SearchInput
+                  aria-label="Search TOTP keys"
+                  placeholder="Search authenticator..."
+                  value={queryText}
+                  onChange={setQueryText}
+                />
+              }
+            >
+              {allTags.length > 0 ? (
+                <FilterField
+                  id="totp-tag"
+                  label="Tag"
+                  active={Boolean(tagFilter)}
+                  onClear={() => setTagFilter("")}
+                >
+                  <SelectField
+                    id="totp-tag"
+                    labelledBy="totp-tag-label"
+                    value={tagFilter || null}
+                    options={allTags.map((t) => ({ value: t, label: t }))}
+                    onValueChange={(val) => setTagFilter(val ?? "")}
+                  />
+                </FilterField>
+              ) : null}
+            </FilterBar>
+          }
+        >
+          {filtered.length === 0 ? (
+            <NoMatches what="TOTP keys" />
+          ) : (
+            <CardGrid density="entries" cols={3}>
+              {filtered.map((entry) => (
+                <TotpCard
+                  key={entry.id}
+                  entry={entry}
+                  live={liveCodes[entry.id]}
+                  onEdit={openEdit}
+                  onCopy={copySecret}
+                  onDelete={(target) => deleteTotps([target.id])}
+                  onUndoDelete={(target) => {
+                    void upsertTotp(target)
+                  }}
+                />
+              ))}
+            </CardGrid>
+          )}
+        </Filtered>
       )}
 
       <TotpEditorDialog
