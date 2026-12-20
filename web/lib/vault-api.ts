@@ -107,6 +107,7 @@ export function createVaultApi(fetcher: Fetcher) {
         ...init,
         method: "POST",
         body: JSON.stringify({ gate_proof }),
+        skipUnauthorizedRedirect: true,
       }),
 
     update: (
@@ -121,6 +122,7 @@ export function createVaultApi(fetcher: Fetcher) {
         ...init,
         method: "PUT",
         body: JSON.stringify(payload),
+        skipUnauthorizedRedirect: true,
       }),
 
     rekey: (payload: RekeyVaultRequest, init?: RequestOptions) =>
@@ -128,6 +130,7 @@ export function createVaultApi(fetcher: Fetcher) {
         ...init,
         method: "POST",
         body: JSON.stringify(payload),
+        skipUnauthorizedRedirect: true,
       }),
 
     reset: (gate_proof: string, init?: RequestOptions) =>
@@ -135,6 +138,7 @@ export function createVaultApi(fetcher: Fetcher) {
         ...init,
         method: "DELETE",
         body: JSON.stringify({ gate_proof, confirm: "RESET_VAULT" }),
+        skipUnauthorizedRedirect: true,
       }),
 
     fetchRevision: (
@@ -146,6 +150,7 @@ export function createVaultApi(fetcher: Fetcher) {
         ...init,
         method: "POST",
         body: JSON.stringify({ gate_proof }),
+        skipUnauthorizedRedirect: true,
       }),
   }
 }

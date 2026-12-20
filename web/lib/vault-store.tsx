@@ -2,7 +2,7 @@
 
 import * as React from "react"
 
-import { describeError } from "@/lib/api"
+import { ApiError, describeError } from "@/lib/api"
 import {
   computeGateProof,
   decryptVaultPayload,
@@ -18,11 +18,44 @@ import {
   type VaultPreferences,
   createEmptyVaultPayload,
 } from "@/lib/crypto/vault-schema"
+import { clearManagedClipboard } from "@/lib/use-clipboard-clear"
 import {
   type RevisionSummary,
   type VaultStatusResponse,
   vaultApi,
 } from "@/lib/vault-api"
+
+/**
+ * User-actionable client-side error (decryption failure, invalid backup JSON,
+ * Argon2/WebCrypto failure) whose message should be shown directly instead of
+ * being collapsed by `describeError`.
+ */
+export class VaultClientError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = "VaultClientError"
+  }
+}
+
+export function describeVaultError(error: unknown): string {
+  if (error instanceof VaultClientError) return error.message
+  if (error instanceof ApiError) return describeError(error)
+  if (
+    error instanceof DOMException &&
+    (error.name === "OperationError" || error.name === "DataError")
+  ) {
+    return "Decryption failed. Check your passphrase or encrypted payload."
+  }
+  if (
+    error instanceof Error &&
+    /argon2|webcrypto|subtle|worker|decrypt|cipher|backup|passphrase|locked/i.test(
+      error.message
+    )
+  ) {
+    return error.message
+  }
+  return describeError(error)
+}
 
 export type VaultSessionMeta = {
   version: number
@@ -35,6 +68,8 @@ export type VaultSessionMeta = {
   revisions: RevisionSummary[]
   lastKdfDurationMs: number | null
 }
+
+export type LockedReason = "manual" | "idle" | null
 
 type UnlockedSession = {
   encKey: CryptoKey
@@ -50,6 +85,9 @@ export type VaultContextValue = {
   statusError: string | null
   refreshStatus: () => Promise<void>
   unlocked: boolean
+  lockedReason: LockedReason
+  lastAutoLockMinutes: number
+  clearLockedReason: () => void
   payload: VaultPayload | null
   meta: VaultSessionMeta | null
   saving: boolean
@@ -58,7 +96,7 @@ export type VaultContextValue = {
     kdfParams: KdfParams
   ) => Promise<{ durationMs: number }>
   unlockVault: (passphrase: string) => Promise<{ durationMs: number }>
-  lockVault: () => void
+  lockVault: (reason?: "manual" | "idle") => void
   upsertCredential: (
     entry: Omit<CredentialEntry, "id" | "created_at" | "updated_at"> & {
       id?: string
@@ -96,6 +134,24 @@ export function useVault(): VaultContextValue {
   return ctx
 }
 
+function stripSensitiveUrlQuery(): void {
+  if (typeof window === "undefined") return
+  try {
+    const url = new URL(window.location.href)
+    if (url.searchParams.has("q") || url.searchParams.has("new")) {
+      url.searchParams.delete("q")
+      url.searchParams.delete("new")
+      const next =
+        url.pathname +
+        (url.searchParams.toString() ? `?${url.searchParams.toString()}` : "") +
+        url.hash
+      window.history.replaceState(window.history.state, "", next)
+    }
+  } catch {
+    // Ignore history restrictions.
+  }
+}
+
 export function VaultProvider({
   initialStatus,
   children,
@@ -112,12 +168,22 @@ export function VaultProvider({
   const [statusError, setStatusError] = React.useState<string | null>(null)
   const [session, setSession] = React.useState<UnlockedSession | null>(null)
   const [saving, setSaving] = React.useState(false)
+  const [lockedReason, setLockedReason] = React.useState<LockedReason>(null)
+  const [lastAutoLockMinutes, setLastAutoLockMinutes] = React.useState(15)
 
   // Keep latest session in a ref so sequential mutations always see current version.
   const sessionRef = React.useRef<UnlockedSession | null>(null)
+  // Promise queue to serialize encrypted blob writes and avoid version races.
+  const writeQueueRef = React.useRef<Promise<unknown>>(Promise.resolve())
+  const pendingWritesRef = React.useRef(0)
+
   React.useEffect(() => {
     sessionRef.current = session
   }, [session])
+
+  const clearLockedReason = React.useCallback(() => {
+    setLockedReason(null)
+  }, [])
 
   const refreshStatus = React.useCallback(async () => {
     setStatusLoading(true)
@@ -126,7 +192,7 @@ export function VaultProvider({
       const next = await vaultApi.status()
       setStatus(next)
     } catch (err) {
-      setStatusError(describeError(err))
+      setStatusError(describeVaultError(err))
     } finally {
       setStatusLoading(false)
     }
@@ -144,7 +210,7 @@ export function VaultProvider({
         }
       })
       .catch((err) => {
-        if (!cancelled) setStatusError(describeError(err))
+        if (!cancelled) setStatusError(describeVaultError(err))
       })
       .finally(() => {
         if (!cancelled) setStatusLoading(false)
@@ -154,37 +220,69 @@ export function VaultProvider({
     }
   }, [initialStatus])
 
-  const lockVault = React.useCallback(() => {
-    setSession(null)
+  const lockVault = React.useCallback((reason: "manual" | "idle" = "manual") => {
+    const mins = sessionRef.current?.payload.settings.auto_lock_minutes
+    if (typeof mins === "number" && mins > 0) {
+      setLastAutoLockMinutes(mins)
+    }
     sessionRef.current = null
+    setSession(null)
+    setLockedReason(reason)
+    clearManagedClipboard()
+    stripSensitiveUrlQuery()
   }, [])
 
   // Idle auto-lock timer driven by decrypted vault preferences.
+  // Tracks wall-clock lastActivity so laptop sleep or backgrounded tabs lock
+  // immediately on wake/visibility instead of resetting the countdown.
   const autoLockMinutes = session?.payload.settings.auto_lock_minutes ?? 0
   React.useEffect(() => {
     if (!session || autoLockMinutes <= 0) return
     const timeoutMs = autoLockMinutes * 60_000
-    let timer = window.setTimeout(lockVault, timeoutMs)
+    let lastActivity = Date.now()
+    let timer = window.setTimeout(() => lockVault("idle"), timeoutMs)
+
+    const checkOrReschedule = () => {
+      const elapsed = Date.now() - lastActivity
+      if (elapsed >= timeoutMs) {
+        lockVault("idle")
+        return
+      }
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => lockVault("idle"), timeoutMs - elapsed)
+    }
 
     const bump = () => {
+      const elapsed = Date.now() - lastActivity
+      if (elapsed >= timeoutMs) {
+        lockVault("idle")
+        return
+      }
+      lastActivity = Date.now()
       window.clearTimeout(timer)
-      timer = window.setTimeout(lockVault, timeoutMs)
+      timer = window.setTimeout(() => lockVault("idle"), timeoutMs)
     }
 
-    const events: (keyof WindowEventMap)[] = [
-      "pointerdown",
-      "keydown",
-      "scroll",
-      "focus",
-    ]
-    for (const ev of events) {
-      window.addEventListener(ev, bump, { passive: true })
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        checkOrReschedule()
+      }
     }
+
+    window.addEventListener("pointerdown", bump, { passive: true })
+    window.addEventListener("keydown", bump, { passive: true })
+    // Capture scroll on any nested scroll container (such as AppShell <main>).
+    window.addEventListener("scroll", bump, { capture: true, passive: true })
+    window.addEventListener("focus", checkOrReschedule, { passive: true })
+    document.addEventListener("visibilitychange", onVisibility)
+
     return () => {
       window.clearTimeout(timer)
-      for (const ev of events) {
-        window.removeEventListener(ev, bump)
-      }
+      window.removeEventListener("pointerdown", bump)
+      window.removeEventListener("keydown", bump)
+      window.removeEventListener("scroll", bump, true)
+      window.removeEventListener("focus", checkOrReschedule)
+      document.removeEventListener("visibilitychange", onVisibility)
     }
   }, [session, autoLockMinutes, lockVault])
 
@@ -224,8 +322,7 @@ export function VaultProvider({
         created_at: res.created_at,
         updated_at: res.updated_at,
       }
-      setStatus(nextStatus)
-      setSession({
+      const nextSession: UnlockedSession = {
         encKey,
         gateProof,
         payload: emptyPayload,
@@ -241,7 +338,11 @@ export function VaultProvider({
           revisions: [],
           lastKdfDurationMs: durationMs,
         },
-      })
+      }
+      sessionRef.current = nextSession
+      setLockedReason(null)
+      setStatus(nextStatus)
+      setSession(nextSession)
       return { durationMs }
     },
     []
@@ -249,10 +350,13 @@ export function VaultProvider({
 
   const unlockVault = React.useCallback(async (passphrase: string) => {
     const latestStatus = await vaultApi.status()
-    setStatus(latestStatus)
     if (!latestStatus.initialized) {
-      throw new Error("Vault is not initialized yet.")
+      setStatus(latestStatus)
+      throw new VaultClientError(
+        "Vault is not initialized yet. Create a new master passphrase."
+      )
     }
+    setStatus(latestStatus)
 
     const { encKey, gateKey, durationMs } = await deriveVaultKeys(
       passphrase,
@@ -261,13 +365,20 @@ export function VaultProvider({
     )
     const gateProof = await computeGateProof(gateKey, latestStatus.gate_seed)
     const unlockedRes = await vaultApi.unlock(gateProof)
-    const decrypted = await decryptVaultPayload(
-      encKey,
-      unlockedRes.kdf_salt,
-      unlockedRes.encrypted_blob
-    )
+    let decrypted: VaultPayload
+    try {
+      decrypted = await decryptVaultPayload(
+        encKey,
+        unlockedRes.kdf_salt,
+        unlockedRes.encrypted_blob
+      )
+    } catch {
+      throw new VaultClientError(
+        "Vault payload could not be decrypted with this passphrase."
+      )
+    }
 
-    setSession({
+    const nextSession: UnlockedSession = {
       encKey,
       gateProof,
       payload: decrypted,
@@ -283,62 +394,80 @@ export function VaultProvider({
         revisions: unlockedRes.revisions,
         lastKdfDurationMs: durationMs,
       },
-    })
+    }
+    sessionRef.current = nextSession
+    setLockedReason(null)
+    setSession(nextSession)
     return { durationMs }
   }, [])
 
   const commitPayload = React.useCallback(
     async (mutator: (prev: VaultPayload, nowIso: string) => VaultPayload) => {
-      const cur = sessionRef.current
-      if (!cur) throw new Error("Vault is locked.")
-      setSaving(true)
-      try {
-        const nowIso = new Date().toISOString()
-        const nextPayload: VaultPayload = {
-          ...mutator(cur.payload, nowIso),
-          updated_at: nowIso,
-        }
-        const encryptedBlob = await encryptVaultPayload(
-          cur.encKey,
-          cur.meta.kdf_salt,
-          nextPayload
-        )
-        const updated = await vaultApi.update({
-          gate_proof: cur.gateProof,
-          expected_version: cur.meta.version,
-          encrypted_blob: encryptedBlob,
-        })
+      const run = async (): Promise<VaultPayload> => {
+        const cur = sessionRef.current
+        if (!cur) throw new VaultClientError("Vault is locked.")
+        pendingWritesRef.current += 1
+        setSaving(true)
+        try {
+          const nowIso = new Date().toISOString()
+          const nextPayload: VaultPayload = {
+            ...mutator(cur.payload, nowIso),
+            updated_at: nowIso,
+          }
+          const encryptedBlob = await encryptVaultPayload(
+            cur.encKey,
+            cur.meta.kdf_salt,
+            nextPayload
+          )
+          const updated = await vaultApi.update({
+            gate_proof: cur.gateProof,
+            expected_version: cur.meta.version,
+            encrypted_blob: encryptedBlob,
+          })
 
-        const nextMeta: VaultSessionMeta = {
-          ...cur.meta,
-          version: updated.version,
-          updated_at: updated.updated_at,
-          blob_bytes: updated.blob_bytes,
-          revisions: updated.revisions,
+          // Guard against lock/reset while the PUT was in flight.
+          if (sessionRef.current !== cur) {
+            return nextPayload
+          }
+
+          const nextMeta: VaultSessionMeta = {
+            ...cur.meta,
+            version: updated.version,
+            updated_at: updated.updated_at,
+            blob_bytes: updated.blob_bytes,
+            revisions: updated.revisions,
+          }
+          const nextSession: UnlockedSession = {
+            ...cur,
+            payload: nextPayload,
+            encryptedBlob,
+            meta: nextMeta,
+          }
+          sessionRef.current = nextSession
+          setSession(nextSession)
+          setStatus((prev) =>
+            prev && prev.initialized
+              ? {
+                  ...prev,
+                  version: updated.version,
+                  updated_at: updated.updated_at,
+                  blob_bytes: updated.blob_bytes,
+                  revisions_count: updated.revisions.length,
+                }
+              : prev
+          )
+          return nextPayload
+        } finally {
+          pendingWritesRef.current = Math.max(0, pendingWritesRef.current - 1)
+          if (pendingWritesRef.current === 0) {
+            setSaving(false)
+          }
         }
-        const nextSession: UnlockedSession = {
-          ...cur,
-          payload: nextPayload,
-          encryptedBlob,
-          meta: nextMeta,
-        }
-        sessionRef.current = nextSession
-        setSession(nextSession)
-        setStatus((prev) =>
-          prev && prev.initialized
-            ? {
-                ...prev,
-                version: updated.version,
-                updated_at: updated.updated_at,
-                blob_bytes: updated.blob_bytes,
-                revisions_count: updated.revisions.length,
-              }
-            : prev
-        )
-        return nextPayload
-      } finally {
-        setSaving(false)
       }
+
+      const queued = writeQueueRef.current.then(run, run)
+      writeQueueRef.current = queued.catch(() => undefined)
+      return queued
     },
     []
   )
@@ -354,6 +483,9 @@ export function VaultProvider({
         const existing = entry.id
           ? prev.credentials.find((c) => c.id === entry.id)
           : undefined
+        const tags = Array.from(
+          new Set(entry.tags.map((t) => t.trim()).filter(Boolean))
+        )
         saved = {
           id: existing?.id ?? entry.id ?? crypto.randomUUID(),
           title: entry.title.trim(),
@@ -361,8 +493,8 @@ export function VaultProvider({
           password: entry.password,
           url: entry.url.trim(),
           notes: entry.notes.trim(),
-          tags: entry.tags.map((t) => t.trim()).filter(Boolean),
-          favorite: entry.favorite,
+          tags,
+          favorite: existing ? existing.favorite : entry.favorite,
           created_at: existing?.created_at ?? nowIso,
           updated_at: nowIso,
         }
@@ -398,6 +530,9 @@ export function VaultProvider({
         const existing = entry.id
           ? prev.totps.find((t) => t.id === entry.id)
           : undefined
+        const tags = Array.from(
+          new Set(entry.tags.map((t) => t.trim()).filter(Boolean))
+        )
         saved = {
           id: existing?.id ?? entry.id ?? crypto.randomUUID(),
           issuer: entry.issuer.trim(),
@@ -407,8 +542,8 @@ export function VaultProvider({
           digits: entry.digits,
           period: entry.period,
           notes: entry.notes.trim(),
-          tags: entry.tags.map((t) => t.trim()).filter(Boolean),
-          favorite: entry.favorite,
+          tags,
+          favorite: existing ? existing.favorite : entry.favorite,
           created_at: existing?.created_at ?? nowIso,
           updated_at: nowIso,
         }
@@ -453,7 +588,7 @@ export function VaultProvider({
       newKdfParams: KdfParams
     ) => {
       const cur = sessionRef.current
-      if (!cur) throw new Error("Vault is locked.")
+      if (!cur) throw new VaultClientError("Vault is locked.")
 
       // Independently re-derive current gate proof from the entered passphrase.
       const currentKeys = await deriveVaultKeys(
@@ -537,8 +672,10 @@ export function VaultProvider({
   const resetVault = React.useCallback(async (passphrase: string) => {
     const latestStatus = await vaultApi.status()
     if (!latestStatus.initialized) {
+      sessionRef.current = null
       setStatus(latestStatus)
       setSession(null)
+      clearManagedClipboard()
       return
     }
     const { gateKey } = await deriveVaultKeys(
@@ -550,19 +687,29 @@ export function VaultProvider({
     await vaultApi.reset(gateProof)
     sessionRef.current = null
     setSession(null)
+    setLockedReason(null)
     setStatus({ initialized: false })
+    clearManagedClipboard()
+    stripSensitiveUrlQuery()
   }, [])
 
   const restoreRevision = React.useCallback(
     async (revisionId: number) => {
       const cur = sessionRef.current
-      if (!cur) throw new Error("Vault is locked.")
+      if (!cur) throw new VaultClientError("Vault is locked.")
       const rev = await vaultApi.fetchRevision(revisionId, cur.gateProof)
-      const restoredPayload = await decryptVaultPayload(
-        cur.encKey,
-        cur.meta.kdf_salt,
-        rev.encrypted_blob
-      )
+      let restoredPayload: VaultPayload
+      try {
+        restoredPayload = await decryptVaultPayload(
+          cur.encKey,
+          cur.meta.kdf_salt,
+          rev.encrypted_blob
+        )
+      } catch {
+        throw new VaultClientError(
+          "This snapshot was encrypted under a previous master passphrase and cannot be decrypted with the current key."
+        )
+      }
       await commitPayload(() => restoredPayload)
     },
     [commitPayload]
@@ -591,10 +738,10 @@ export function VaultProvider({
       try {
         parsed = JSON.parse(backupJson)
       } catch {
-        throw new Error("Backup file is not valid JSON.")
+        throw new VaultClientError("Backup file is not valid JSON.")
       }
       if (!parsed || typeof parsed !== "object") {
-        throw new Error("Backup file structure is invalid.")
+        throw new VaultClientError("Backup file structure is invalid.")
       }
       const obj = parsed as Record<string, unknown>
       if (
@@ -604,7 +751,7 @@ export function VaultProvider({
         !obj.kdf_params ||
         typeof obj.kdf_params !== "object"
       ) {
-        throw new Error("Unrecognized vault backup format.")
+        throw new VaultClientError("Unrecognized vault backup format.")
       }
 
       const { encKey } = await deriveVaultKeys(
@@ -612,11 +759,18 @@ export function VaultProvider({
         obj.kdf_salt,
         obj.kdf_params as KdfParams
       )
-      const importedPayload = await decryptVaultPayload(
-        encKey,
-        obj.kdf_salt,
-        obj.encrypted_blob
-      )
+      let importedPayload: VaultPayload
+      try {
+        importedPayload = await decryptVaultPayload(
+          encKey,
+          obj.kdf_salt,
+          obj.encrypted_blob
+        )
+      } catch {
+        throw new VaultClientError(
+          "Could not decrypt backup with that passphrase."
+        )
+      }
       await commitPayload(() => importedPayload)
       return {
         credentials: importedPayload.credentials.length,
@@ -633,6 +787,9 @@ export function VaultProvider({
       statusError,
       refreshStatus,
       unlocked: session !== null,
+      lockedReason,
+      lastAutoLockMinutes,
+      clearLockedReason,
       payload: session?.payload ?? null,
       meta: session?.meta ?? null,
       saving,
@@ -656,6 +813,9 @@ export function VaultProvider({
       statusError,
       refreshStatus,
       session,
+      lockedReason,
+      lastAutoLockMinutes,
+      clearLockedReason,
       saving,
       initializeVault,
       unlockVault,

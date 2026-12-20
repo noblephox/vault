@@ -1,12 +1,12 @@
 "use client"
 
 import * as React from "react"
-import { useRouter } from "next/navigation"
 import {
   ClockIcon,
   KeyRoundIcon,
   LayoutDashboardIcon,
   LockIcon,
+  PlusIcon,
   SettingsIcon,
 } from "lucide-react"
 
@@ -18,14 +18,44 @@ import { useVault } from "@/lib/vault-store"
 
 import { VaultGate } from "./vault-gate"
 
-const VAULT_CRUMBS: Record<string, string> = {
-  credentials: "Credentials",
-  authenticator: "Authenticator",
-  settings: "Settings",
-}
+const NAV_GROUPS: NavGroup[] = [
+  {
+    label: "Vault",
+    items: [
+      {
+        href: "/",
+        label: "Overview",
+        icon: <LayoutDashboardIcon aria-hidden />,
+        keywords: ["home", "dashboard", "summary"],
+      },
+      {
+        href: "/credentials",
+        label: "Credentials",
+        icon: <KeyRoundIcon aria-hidden />,
+        keywords: ["passwords", "logins", "secrets"],
+      },
+      {
+        href: "/authenticator",
+        label: "Authenticator",
+        icon: <ClockIcon aria-hidden />,
+        keywords: ["totp", "2fa", "mfa", "otp", "codes"],
+      },
+    ],
+  },
+  {
+    label: "Security",
+    items: [
+      {
+        href: "/settings",
+        label: "Settings",
+        icon: <SettingsIcon aria-hidden />,
+        keywords: ["passphrase", "rekey", "backup", "reset", "argon2"],
+      },
+    ],
+  },
+]
 
 function VaultPaletteEffects() {
-  const router = useRouter()
   const { payload, lockVault } = useVault()
 
   const commands = React.useMemo(
@@ -33,29 +63,29 @@ function VaultPaletteEffects() {
       {
         id: "vault-lock",
         label: "Lock vault now",
-        group: "Security",
+        group: "Vault actions",
         icon: <LockIcon aria-hidden />,
         keywords: ["lock", "sign out", "clear"],
-        run: () => lockVault(),
+        run: () => lockVault("manual"),
       },
       {
-        id: "vault-go-credentials",
-        label: "Open credentials",
-        group: "Navigate",
-        icon: <KeyRoundIcon aria-hidden />,
-        keywords: ["passwords", "logins", "creds"],
-        run: () => router.push("/credentials"),
+        id: "vault-new-credential",
+        label: "New credential",
+        group: "Vault actions",
+        icon: <PlusIcon aria-hidden />,
+        keywords: ["add", "create", "password", "login"],
+        href: "/credentials?new=1",
       },
       {
-        id: "vault-go-totp",
-        label: "Open authenticator (TOTP)",
-        group: "Navigate",
-        icon: <ClockIcon aria-hidden />,
-        keywords: ["2fa", "mfa", "totp", "otp", "codes"],
-        run: () => router.push("/authenticator"),
+        id: "vault-new-totp",
+        label: "Add TOTP key",
+        group: "Vault actions",
+        icon: <PlusIcon aria-hidden />,
+        keywords: ["add", "create", "2fa", "mfa", "totp", "otp", "authenticator"],
+        href: "/authenticator?new=1",
       },
     ],
-    [lockVault, router]
+    [lockVault]
   )
 
   useCommands(commands)
@@ -75,6 +105,7 @@ function VaultPaletteEffects() {
               c.title.toLowerCase().includes(needle) ||
               c.username.toLowerCase().includes(needle) ||
               c.url.toLowerCase().includes(needle) ||
+              c.notes.toLowerCase().includes(needle) ||
               c.tags.some((t) => t.toLowerCase().includes(needle))
           )
           .slice(0, 6)
@@ -93,7 +124,7 @@ function VaultPaletteEffects() {
   const totpsSearch = React.useMemo(
     () => ({
       id: "totps",
-      name: "Authenticator",
+      name: "TOTP keys",
       icon: <ClockIcon aria-hidden />,
       listHref: (q: string) => `/authenticator?q=${encodeURIComponent(q)}`,
       search: async (q: string) => {
@@ -104,6 +135,7 @@ function VaultPaletteEffects() {
             (t) =>
               t.issuer.toLowerCase().includes(needle) ||
               t.account.toLowerCase().includes(needle) ||
+              t.notes.toLowerCase().includes(needle) ||
               t.tags.some((tag) => tag.toLowerCase().includes(needle))
           )
           .slice(0, 6)
@@ -132,50 +164,18 @@ export function VaultShell({
   defaultOpen: boolean
   children: React.ReactNode
 }) {
-  const { unlocked, payload } = useVault()
+  const { unlocked } = useVault()
+  const wasUnlockedRef = React.useRef(unlocked)
 
-  const nav = React.useMemo<NavGroup[]>(() => {
-    const credCount = payload?.credentials.length ?? 0
-    const totpCount = payload?.totps.length ?? 0
-    return [
-      {
-        label: "Vault",
-        items: [
-          {
-            href: "/",
-            label: "Overview",
-            icon: <LayoutDashboardIcon aria-hidden />,
-            keywords: ["home", "dashboard", "summary"],
-          },
-          {
-            href: "/credentials",
-            label: "Credentials",
-            icon: <KeyRoundIcon aria-hidden />,
-            badge: credCount > 0 ? credCount : undefined,
-            keywords: ["passwords", "logins", "secrets"],
-          },
-          {
-            href: "/authenticator",
-            label: "Authenticator",
-            icon: <ClockIcon aria-hidden />,
-            badge: totpCount > 0 ? totpCount : undefined,
-            keywords: ["totp", "2fa", "mfa", "otp", "codes"],
-          },
-        ],
-      },
-      {
-        label: "Security",
-        items: [
-          {
-            href: "/settings",
-            label: "Settings",
-            icon: <SettingsIcon aria-hidden />,
-            keywords: ["passphrase", "rekey", "backup", "reset", "argon2"],
-          },
-        ],
-      },
-    ]
-  }, [payload])
+  // When transitioning from the locked gate into the unlocked app shell, move
+  // keyboard focus to `#main` so screen readers and keyboard users land inside.
+  React.useEffect(() => {
+    if (unlocked && !wasUnlockedRef.current) {
+      const main = document.getElementById("main")
+      main?.focus({ preventScroll: true })
+    }
+    wasUnlockedRef.current = unlocked
+  }, [unlocked])
 
   if (!unlocked) {
     return <VaultGate />
@@ -187,12 +187,10 @@ export function VaultShell({
       icon={kitConfig.icon}
       logo={kitConfig.logo}
       home="/"
-      nav={nav}
+      nav={NAV_GROUPS}
       defaultOpen={defaultOpen}
       commandPalette
-      breadcrumb={
-        <AshyBreadcrumb groups={nav} home="/" labels={VAULT_CRUMBS} />
-      }
+      breadcrumb={<AshyBreadcrumb groups={NAV_GROUPS} home="/" />}
       effects={<VaultPaletteEffects />}
     >
       {children}

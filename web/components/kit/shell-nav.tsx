@@ -276,6 +276,9 @@ export function ShellNav({
                         // links keep IntentLink (prefetch on hover/focus).
                         <Link
                           href={item.href}
+                          aria-label={
+                            hasBadge ? `${item.label}, ${badgeText}` : item.label
+                          }
                           aria-current={committedActive ? "page" : undefined}
                           onClick={(event) =>
                             startOptimisticNav(event, item.href)

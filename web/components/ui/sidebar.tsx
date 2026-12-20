@@ -334,7 +334,7 @@ function Sidebar({
               if (target?.isConnected) return target
               return true
             }}
-            className="w-(--sidebar-width) border-sidebar-float-edge bg-sidebar bg-clip-padding p-0 text-sidebar-foreground"
+            className="w-(--sidebar-width) max-w-[calc(100vw-3rem)] border-sidebar-float-edge bg-sidebar bg-clip-padding p-0 text-sidebar-foreground"
             style={
               {
                 "--sidebar-width": SIDEBAR_WIDTH_MOBILE,

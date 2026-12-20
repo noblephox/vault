@@ -175,6 +175,36 @@ describe("Ashy screen architecture guardrails", () => {
       "Keep CappedList cap <= 20 (recommended 5-10); use DataTable or ListTable for larger collections."
     ).toEqual([])
   })
+
+  it("every screen FilterBar is wrapped in <Filtered> for consistent 8px spacing", () => {
+    const violations = screenFiles.filter((file) => {
+      const source = readFileSync(file, "utf8")
+      return /<FilterBar\b/.test(source) && !/<Filtered\b/.test(source)
+    })
+    expect(
+      violations,
+      "Wrap <FilterBar> in <Filtered by={...}> so filters sit 8px above the filtered collection."
+    ).toEqual([])
+  })
+
+  it("every screen FormGrid wires useFormState, useLeaveGuard, and LeaveGuardDialog", () => {
+    const violations = screenFiles.flatMap((file) => {
+      const source = readFileSync(file, "utf8")
+      if (!/<FormGrid\b/.test(source)) return []
+      const issues: string[] = []
+      if (!/\buseFormState\b/.test(source)) {
+        issues.push(`${file}: FormGrid missing useFormState`)
+      }
+      if (!/\buseLeaveGuard\b/.test(source)) {
+        issues.push(`${file}: FormGrid missing useLeaveGuard`)
+      }
+      if (!/<LeaveGuardDialog\b/.test(source)) {
+        issues.push(`${file}: FormGrid missing <LeaveGuardDialog />`)
+      }
+      return issues
+    })
+    expect(violations).toEqual([])
+  })
 })
 
 describe("Ashy typography ESLint guardrails (FIX-16)", () => {
@@ -386,5 +416,31 @@ describe("Ashy typography ESLint guardrails (FIX-16)", () => {
       KIT_PATH
     )
     expect(allowed).toEqual([])
+  })
+
+  it("enforces FIX-15 screen guardrails (leave guard mid-save, Dialog autoFocus, nested .surface in Card, inline StatusBadge look)", async () => {
+    const badGuard = await lint(
+      `export function S(form: { dirty: boolean }, saving: boolean) { useCloseGuard({ open: true, onOpenChange: () => {}, dirty: form.dirty && !saving }); return null }\n`,
+      SCREEN_PATH
+    )
+    expect(badGuard.some((m) => m.message.includes("Keep leave/close guards armed"))).toBe(true)
+
+    const badAutoFocus = await lint(
+      `export function S() { return <DialogContent><Input autoFocus /></DialogContent> }\n`,
+      SCREEN_PATH
+    )
+    expect(badAutoFocus.some((m) => m.message.includes("Do not set autoFocus inside DialogContent"))).toBe(true)
+
+    const badNestedSurface = await lint(
+      `export function S() { return <Card><CardContent><div className="surface divide-y" /></CardContent></Card> }\n`,
+      SCREEN_PATH
+    )
+    expect(badNestedSurface.some((m) => m.message.includes("Do not nest a .surface panel inside <Card>"))).toBe(true)
+
+    const badInlineStatus = await lint(
+      `export function S() { return <StatusBadge look={{ tone: "ok", label: "Ready" }} /> }\n`,
+      SCREEN_PATH
+    )
+    expect(badInlineStatus.some((m) => m.message.includes("defineStatuses()"))).toBe(true)
   })
 })

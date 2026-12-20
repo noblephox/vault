@@ -461,6 +461,36 @@ const SCREEN_RULES = [
     message:
       "CappedList cap must stay <= 20 (recommended 5–10): use DataTable or ListTable for larger collections (docs/DESIGN_GUIDELINES.md §6).",
   },
+  {
+    selector:
+      "CallExpression[callee.name=/^(useCloseGuard|useLeaveGuard)$/] LogicalExpression[operator='&&']:has(UnaryExpression[operator='!'][argument.name=/^(saving|busy|isSaving|submitting|pending)$/])",
+    message:
+      "Keep leave/close guards armed while saving (pass dirty, not dirty && !saving) so navigation or dismissal mid-save is blocked (docs/DESIGN_GUIDELINES.md §7).",
+  },
+  {
+    selector:
+      "JSXElement[openingElement.name.name='DialogContent'] JSXOpeningElement > JSXAttribute[name.name='autoFocus']",
+    message:
+      "Do not set autoFocus inside DialogContent: let Base UI Dialog manage initial focus cleanly so animations and return-focus work reliably.",
+  },
+  {
+    selector:
+      "JSXElement[openingElement.name.name='Card'] JSXOpeningElement > JSXAttribute[name.name='className'] :matches(Literal[value=/(^|\\s)surface(\\s|$)/], TemplateElement[value.raw=/(^|\\s)surface(\\s|$)/])",
+    message:
+      "Do not nest a .surface panel inside <Card>: use CappedList or Item variant=\"row\" directly inside CardContent (docs/DESIGN_GUIDELINES.md §2).",
+  },
+  {
+    selector:
+      "JSXOpeningElement[name.name='StatusBadge'] > JSXAttribute[name.name='look'] > JSXExpressionContainer > ObjectExpression",
+    message:
+      "Declare StatusBadge looks via defineStatuses() + statusOf() instead of inline look={{ ... }} objects (.agents/skills/ashy/SKILL.md §1).",
+  },
+  {
+    selector:
+      "JSXElement:has(> JSXOpeningElement > JSXAttribute[name.name='className'] :matches(Literal[value=/(^|\\s)border(\\s|$)/], TemplateElement[value.raw=/(^|\\s)border(\\s|$)/])):has(> JSXElement[openingElement.name.name='Field'] > JSXElement[openingElement.name.name='Switch'])",
+    message:
+      "Do not place <Switch> inside a bordered frame: render unframed <Field orientation=\"horizontal\"> rows (.agents/skills/ashy/SKILL.md §3).",
+  },
 ]
 
 const SCREEN_IMPORT_RULES = {

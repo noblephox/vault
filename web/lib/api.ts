@@ -68,18 +68,22 @@ export class ApiError extends Error {
    * it. Never retry it blindly: reload and look first (ConfirmDialog refuses).
    */
   outcomeUnknown: boolean
+  /** Retry-After / retry_after_seconds parsed from 429 responses when present. */
+  retryAfterSeconds?: number
 
   constructor(
     status: number,
     message: string,
     detail?: unknown,
-    outcomeUnknown = false
+    outcomeUnknown = false,
+    retryAfterSeconds?: number
   ) {
     super(message)
     this.name = "ApiError"
     this.status = status
     this.detail = detail
     this.outcomeUnknown = outcomeUnknown
+    this.retryAfterSeconds = retryAfterSeconds
   }
 }
 
@@ -89,7 +93,13 @@ export const OUTCOME_UNKNOWN =
 
 /** `error` as an outcome-unknown write: same status, OUTCOME_UNKNOWN as its text. */
 function unknownOutcome(error: ApiError): ApiError {
-  return new ApiError(error.status, OUTCOME_UNKNOWN, error.detail, true)
+  return new ApiError(
+    error.status,
+    OUTCOME_UNKNOWN,
+    error.detail,
+    true,
+    error.retryAfterSeconds
+  )
 }
 
 /** Statuses that, on a write, leave its outcome unknown. */
@@ -159,7 +169,7 @@ export function formatDetail(detail: unknown, fallback: string): string {
 /** Parses a non-2xx backend response into a readable message and raw detail. */
 export async function parseErrorResponse(
   response: Response
-): Promise<{ message: string; detail: unknown }> {
+): Promise<{ message: string; detail: unknown; retryAfterSeconds?: number }> {
   let body: unknown = undefined
   try {
     body = await response.json()
@@ -174,7 +184,27 @@ export async function parseErrorResponse(
     body && typeof body === "object" && "detail" in body
       ? (body as { detail: unknown }).detail
       : body
-  return { message, detail }
+  let retryAfterSeconds: number | undefined
+  if (
+    body &&
+    typeof body === "object" &&
+    "retry_after_seconds" in body &&
+    typeof (body as { retry_after_seconds?: unknown }).retry_after_seconds ===
+      "number"
+  ) {
+    const val = (body as { retry_after_seconds: number }).retry_after_seconds
+    if (Number.isFinite(val) && val > 0) retryAfterSeconds = Math.ceil(val)
+  }
+  if (retryAfterSeconds === undefined) {
+    const headerVal = response.headers.get("retry-after")
+    if (headerVal) {
+      const parsed = Number(headerVal)
+      if (Number.isFinite(parsed) && parsed > 0) {
+        retryAfterSeconds = Math.ceil(parsed)
+      }
+    }
+  }
+  return { message, detail, retryAfterSeconds }
 }
 
 /** True when a caught error represents a fetch / AbortSignal timeout. */
@@ -254,7 +284,11 @@ export const segment = (value: string) => encodeURIComponent(value)
  * synchronous job the backend finishes before it answers). A timeout ends in
  * an ApiError with status 408.
  */
-export type RequestOptions = RequestInit & { timeoutMs?: number }
+export type RequestOptions = RequestInit & {
+  timeoutMs?: number
+  /** Skip the global proxy-mode 401 redirect (used by passphrase-gated endpoints). */
+  skipUnauthorizedRedirect?: boolean
+}
 
 const writeListeners = new Set<() => void>()
 let unauthorizedHandler: (() => void) | null = null
@@ -290,7 +324,11 @@ export async function requestRaw(
   path: string,
   options?: RequestOptions
 ): Promise<Response> {
-  const { timeoutMs = TIMEOUT_MS, ...init } = options ?? {}
+  const {
+    timeoutMs = TIMEOUT_MS,
+    skipUnauthorizedRedirect = false,
+    ...init
+  } = options ?? {}
   const method = (init.method ?? "GET").toUpperCase()
   const write = method !== "GET" && method !== "HEAD"
   const headers = new Headers(init.headers)
@@ -317,11 +355,18 @@ export async function requestRaw(
   }
 
   if (!response.ok) {
-    if (response.status === 401) {
+    if (response.status === 401 && !skipUnauthorizedRedirect) {
       unauthorizedHandler?.()
     }
-    const { message, detail } = await parseErrorResponse(response)
-    const error = new ApiError(response.status, message, detail)
+    const { message, detail, retryAfterSeconds } =
+      await parseErrorResponse(response)
+    const error = new ApiError(
+      response.status,
+      message,
+      detail,
+      false,
+      retryAfterSeconds
+    )
     throw write && NO_ANSWER.has(response.status)
       ? unknownOutcome(error)
       : error

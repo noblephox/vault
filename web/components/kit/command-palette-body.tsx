@@ -469,7 +469,7 @@ export default function CommandPaletteBody({
                       {item.secondary ? (
                         <span
                           translate="no"
-                          className="shrink-0 font-mono text-xs text-muted-foreground group-data-selected/command-item:text-foreground"
+                          className="min-w-0 max-w-44 truncate font-mono text-xs text-muted-foreground group-data-selected/command-item:text-foreground"
                         >
                           {item.secondary}
                         </span>
@@ -510,7 +510,7 @@ export default function CommandPaletteBody({
           ...[...groups].map(([heading, items]) =>
             block(
               rankOf(items.map((c) => [c.label, ...(c.keywords ?? [])])),
-              <CommandGroup key={heading} heading={heading}>
+              <CommandGroup key={`cmd:${heading}`} heading={heading}>
                 {items.map((command) => (
                   <CommandItem
                     key={command.id}
@@ -552,7 +552,7 @@ export default function CommandPaletteBody({
             block(
               rankOf(items.map((item) => item.keywords)),
               <CommandGroup
-                key={group.label ?? index}
+                key={`nav:${group.label ?? index}`}
                 heading={group.label ?? "Pages"}
               >
                 {items.map((item) => (

@@ -3,25 +3,23 @@
 import * as React from "react"
 import {
   AlertCircleIcon,
-  EyeIcon,
-  EyeOffIcon,
+  InfoIcon,
   KeyRoundIcon,
   LockIcon,
   RefreshCwIcon,
   ShieldCheckIcon,
 } from "lucide-react"
 
-import { Meter } from "@/components/kit/meter"
+import { GateShell } from "@/components/kit/gate-shell"
 import { SelectField } from "@/components/kit/select-field"
 import { ErrorState, LoadingState } from "@/components/kit/states"
-import { StatusBadge } from "@/components/kit/status-badge"
-import { ThemeSwitcher } from "@/components/kit/theme-switcher"
+import { StatusBadge, defineStatuses } from "@/components/kit/status-badge"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import {
   Card,
+  CardAction,
   CardContent,
-  CardDescription,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
@@ -32,15 +30,14 @@ import {
   FieldGroup,
   FieldLabel,
 } from "@/components/ui/field"
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupButton,
-  InputGroupInput,
-} from "@/components/ui/input-group"
 import { Spinner } from "@/components/ui/spinner"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 import { kitConfig } from "@/kit.config"
-import { ApiError, describeError } from "@/lib/api"
+import { ApiError } from "@/lib/api"
 import {
   DEFAULT_KDF_PRESET,
   KDF_PRESETS,
@@ -48,16 +45,23 @@ import {
   formatKdfSummary,
   getKdfPreset,
 } from "@/lib/crypto/kdf"
-import { assessPassphraseStrength } from "@/lib/crypto/password"
-import { TOUCH_FIELD } from "@/lib/touch-field"
-import { useVault } from "@/lib/vault-store"
+import { bytes } from "@/lib/format"
+import { cn } from "@/lib/utils"
+import {
+  type LockedReason,
+  describeVaultError,
+  useVault,
+} from "@/lib/vault-store"
 
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  const kib = bytes / 1024
-  if (kib < 1024) return `${kib.toFixed(1)} KiB`
-  return `${(kib / 1024).toFixed(2)} MiB`
-}
+import { PasswordInput } from "./password-input"
+import {
+  PassphraseMatchIndicator,
+  PasswordStrength,
+} from "./password-strength"
+
+const VAULT_META_STATUS = defineStatuses({
+  sealed: { tone: "neutral", label: "Sealed", icon: LockIcon },
+})
 
 export function VaultGate() {
   const {
@@ -65,68 +69,50 @@ export function VaultGate() {
     statusLoading,
     statusError,
     refreshStatus,
+    lockedReason,
+    lastAutoLockMinutes,
+    clearLockedReason,
     initializeVault,
     unlockVault,
   } = useVault()
 
-  const ProductIcon = kitConfig.icon
-
   return (
-    <div className="relative flex min-h-svh flex-col items-center justify-center bg-background px-4 py-12">
-      <div className="absolute top-4 right-4">
-        <ThemeSwitcher />
-      </div>
-
-      <div className="flex w-full max-w-md flex-col gap-6">
-        <div className="flex flex-col items-center gap-3 text-center">
-          {kitConfig.logo ? (
-            /* eslint-disable-next-line @next/next/no-img-element -- static local SVG brand mark */
-            <img
-              src={kitConfig.logo}
-              alt=""
-              aria-hidden
-              className="size-15 object-contain"
-            />
-          ) : (
-            <div className="flex size-12 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-sm">
-              <ProductIcon className="size-6" aria-hidden />
-            </div>
-          )}
-          <div className="flex flex-col gap-1">
-            <span className="font-heading text-xl font-medium tracking-tight text-foreground">
-              {kitConfig.productName}
-            </span>
-            <p className="text-sm text-pretty text-muted-foreground">
-              Zero-knowledge encrypted credentials and TOTP vault
-            </p>
-          </div>
-        </div>
-
-        {statusLoading && !status ? (
-          <Card>
-            <CardContent>
-              <LoadingState label="Connecting to vault server..." />
-            </CardContent>
-          </Card>
-        ) : statusError && !status ? (
-          <ErrorState
-            title="Vault backend unreachable"
-            message={statusError}
-            onRetry={() => void refreshStatus()}
-          />
-        ) : status && !status.initialized ? (
-          <InitVaultForm onInit={initializeVault} />
-        ) : status && status.initialized ? (
-          <UnlockVaultForm
-            version={status.version}
-            blobBytes={status.blob_bytes}
-            kdfSummary={formatKdfSummary(status.kdf_params)}
-            onUnlock={unlockVault}
-            onRefresh={() => void refreshStatus()}
-          />
-        ) : null}
-      </div>
-    </div>
+    <GateShell
+      product={kitConfig.productName}
+      subtitle="Zero-knowledge encrypted credentials and TOTP vault"
+      logo={kitConfig.logo}
+      icon={kitConfig.icon}
+    >
+      {statusLoading && !status ? (
+        <Card>
+          <CardContent>
+            <LoadingState label="Connecting to vault server..." />
+          </CardContent>
+        </Card>
+      ) : statusError && !status ? (
+        <ErrorState
+          title="Vault backend unreachable"
+          message={statusError}
+          retrying={statusLoading}
+          onRetry={() => refreshStatus()}
+        />
+      ) : status && !status.initialized ? (
+        <InitVaultForm onInit={initializeVault} />
+      ) : status && status.initialized ? (
+        <UnlockVaultForm
+          version={status.version}
+          blobBytes={status.blob_bytes}
+          kdfSummary={formatKdfSummary(status.kdf_params)}
+          lockedReason={lockedReason}
+          lastAutoLockMinutes={lastAutoLockMinutes}
+          onDismissLockedReason={clearLockedReason}
+          statusLoading={statusLoading}
+          statusError={statusError}
+          onUnlock={unlockVault}
+          onRefresh={() => void refreshStatus()}
+        />
+      ) : null}
+    </GateShell>
   )
 }
 
@@ -145,30 +131,37 @@ function InitVaultForm({
   const [presetId, setPresetId] = React.useState<KdfPresetId>(DEFAULT_KDF_PRESET)
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
-  const [fieldError, setFieldError] = React.useState<string | null>(null)
+  const [passError, setPassError] = React.useState<string | null>(null)
+  const [confirmError, setConfirmError] = React.useState<string | null>(null)
 
-  const strength = assessPassphraseStrength(passphrase)
+  const passInputRef = React.useRef<HTMLInputElement>(null)
+  const confirmInputRef = React.useRef<HTMLInputElement>(null)
   const preset = getKdfPreset(presetId)
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (busy) return
     setError(null)
-    setFieldError(null)
+    setPassError(null)
+    setConfirmError(null)
 
     if (passphrase.length < 10) {
-      setFieldError("Use at least 10 characters for your master passphrase.")
+      setPassError("Use at least 10 characters for your master passphrase.")
+      passInputRef.current?.focus()
       return
     }
     if (passphrase !== confirm) {
-      setFieldError("Passphrase confirmation does not match.")
+      setConfirmError("Passphrase confirmation does not match.")
+      confirmInputRef.current?.focus()
       return
     }
 
+    setShowPass(false)
     setBusy(true)
     try {
       await onInit(passphrase, preset.params)
     } catch (caught) {
-      setError(describeError(caught))
+      setError(describeVaultError(caught))
     } finally {
       setBusy(false)
     }
@@ -177,14 +170,10 @@ function InitVaultForm({
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Initialize new vault</CardTitle>
-        <CardDescription>
-          Choose a master passphrase. Keys are derived locally with Argon2id;
-          the server stores only the encrypted blob and a gate proof hash.
-        </CardDescription>
+        <CardTitle as="h2">Initialize vault</CardTitle>
       </CardHeader>
       <CardContent>
-        <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-4">
+        <form onSubmit={handleSubmit} noValidate className="grid gap-4">
           {error ? (
             <Alert variant="destructive">
               <AlertCircleIcon aria-hidden />
@@ -194,77 +183,60 @@ function InitVaultForm({
           ) : null}
 
           <FieldGroup>
-            <Field>
+            <Field data-invalid={passError ? "true" : undefined}>
               <FieldLabel htmlFor={`${id}-pass`}>Master passphrase</FieldLabel>
-              <InputGroup className={TOUCH_FIELD}>
-                <InputGroupInput
-                  id={`${id}-pass`}
-                  type={showPass ? "text" : "password"}
-                  autoComplete="new-password"
-                  autoFocus
-                  disabled={busy}
-                  value={passphrase}
-                  onChange={(e) => {
-                    setPassphrase(e.target.value)
-                    setFieldError(null)
-                  }}
-                />
-                <InputGroupAddon align="inline-end">
-                  <InputGroupButton
-                    size="icon-xs"
-                    aria-label={showPass ? "Hide passphrase" : "Show passphrase"}
-                    aria-pressed={showPass}
-                    onClick={() => setShowPass((v) => !v)}
-                  >
-                    {showPass ? (
-                      <EyeOffIcon aria-hidden />
-                    ) : (
-                      <EyeIcon aria-hidden />
-                    )}
-                  </InputGroupButton>
-                </InputGroupAddon>
-              </InputGroup>
-              <div className="flex flex-col gap-1.5 pt-1">
-                <div className="flex items-center justify-between gap-2">
-                  <StatusBadge
-                    look={{ tone: strength.tone, label: strength.label }}
-                  />
-                  <span className="text-xs text-muted-foreground tabular-nums">
-                    ~{strength.entropyBits} bits entropy
-                  </span>
-                </div>
-                <Meter
-                  label="Passphrase strength"
-                  value={strength.score}
-                  max={4}
-                  variant="inline"
-                  hideLabel
-                  format={() => `${strength.score}/4`}
-                />
-                <FieldDescription>{strength.hint}</FieldDescription>
-              </div>
+              <PasswordInput
+                id={`${id}-pass`}
+                inputRef={passInputRef}
+                autoComplete="new-password"
+                autoFocus
+                busy={busy}
+                invalid={Boolean(passError)}
+                revealed={showPass}
+                onRevealedChange={setShowPass}
+                value={passphrase}
+                onChange={(next) => {
+                  setPassphrase(next)
+                  setPassError(null)
+                  setError(null)
+                }}
+              />
+              {passError ? <FieldError>{passError}</FieldError> : null}
+              <PasswordStrength passphrase={passphrase} />
+            </Field>
+
+            <Field data-invalid={confirmError ? "true" : undefined}>
+              <FieldLabel htmlFor={`${id}-confirm`}>
+                Confirm passphrase
+              </FieldLabel>
+              <PasswordInput
+                id={`${id}-confirm`}
+                inputRef={confirmInputRef}
+                autoComplete="new-password"
+                busy={busy}
+                invalid={Boolean(confirmError)}
+                revealed={showPass}
+                onRevealedChange={setShowPass}
+                showLabel="Show confirmation passphrase"
+                hideLabel="Hide confirmation passphrase"
+                value={confirm}
+                onChange={(next) => {
+                  setConfirm(next)
+                  setConfirmError(null)
+                  setError(null)
+                }}
+              />
+              {confirmError ? <FieldError>{confirmError}</FieldError> : null}
+              <PassphraseMatchIndicator
+                passphrase={passphrase}
+                confirm={confirm}
+              />
             </Field>
 
             <Field>
-              <FieldLabel htmlFor={`${id}-confirm`}>Confirm passphrase</FieldLabel>
-              <InputGroup className={TOUCH_FIELD}>
-                <InputGroupInput
-                  id={`${id}-confirm`}
-                  type={showPass ? "text" : "password"}
-                  autoComplete="new-password"
-                  disabled={busy}
-                  value={confirm}
-                  onChange={(e) => {
-                    setConfirm(e.target.value)
-                    setFieldError(null)
-                  }}
-                />
-              </InputGroup>
-              {fieldError ? <FieldError>{fieldError}</FieldError> : null}
-            </Field>
-
-            <Field>
-              <FieldLabel htmlFor={`${id}-kdf`}>Key derivation hardness</FieldLabel>
+              <FieldLabel htmlFor={`${id}-kdf`}>
+                Key derivation hardness
+              </FieldLabel>
               <SelectField
                 id={`${id}-kdf`}
                 value={presetId}
@@ -289,7 +261,7 @@ function InitVaultForm({
               </>
             ) : (
               <>
-                <ShieldCheckIcon aria-hidden />
+                <ShieldCheckIcon data-icon="inline-start" aria-hidden />
                 Create encrypted vault
               </>
             )}
@@ -304,122 +276,163 @@ function UnlockVaultForm({
   version,
   blobBytes,
   kdfSummary,
+  lockedReason,
+  lastAutoLockMinutes,
+  onDismissLockedReason,
+  statusLoading,
+  statusError,
   onUnlock,
   onRefresh,
 }: {
   version: number
   blobBytes: number
   kdfSummary: string
+  lockedReason: LockedReason
+  lastAutoLockMinutes: number
+  onDismissLockedReason: () => void
+  statusLoading: boolean
+  statusError: string | null
   onUnlock: (passphrase: string) => Promise<{ durationMs: number }>
   onRefresh: () => void
 }) {
   const id = React.useId()
   const [passphrase, setPassphrase] = React.useState("")
-  const [showPass, setShowPass] = React.useState(false)
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
+  const [fieldError, setFieldError] = React.useState<string | null>(null)
+  const [cooldownUntil, setCooldownUntil] = React.useState<number | null>(null)
   const [cooldownSec, setCooldownSec] = React.useState(0)
 
+  const passInputRef = React.useRef<HTMLInputElement>(null)
+  const mountedRef = React.useRef(true)
+
   React.useEffect(() => {
-    if (cooldownSec <= 0) return
-    const timer = window.setInterval(() => {
-      setCooldownSec((prev) => (prev > 1 ? prev - 1 : 0))
-    }, 1000)
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  // Single interval anchored to a wall-clock deadline so ticks stay accurate
+  // and auto-clear the rate-limit banner cleanly when the cooldown reaches 0.
+  React.useEffect(() => {
+    if (cooldownUntil === null) return
+    const sync = () => {
+      const remaining = Math.max(
+        0,
+        Math.ceil((cooldownUntil - Date.now()) / 1000)
+      )
+      setCooldownSec(remaining)
+      if (remaining === 0) {
+        setCooldownUntil(null)
+        setError(null)
+      }
+    }
+    sync()
+    const timer = window.setInterval(sync, 250)
     return () => window.clearInterval(timer)
-  }, [cooldownSec])
+  }, [cooldownUntil])
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (busy || cooldownSec > 0) return
     setError(null)
+    setFieldError(null)
+
     if (!passphrase) {
-      setError("Enter your master passphrase to unlock the vault.")
+      setFieldError("Enter your master passphrase to unlock the vault.")
+      passInputRef.current?.focus()
       return
     }
 
     setBusy(true)
     try {
       await onUnlock(passphrase)
-      setPassphrase("")
+      if (mountedRef.current) {
+        setPassphrase("")
+      }
     } catch (caught) {
-      if (
-        caught instanceof ApiError &&
-        caught.status === 429 &&
-        caught.detail &&
-        typeof caught.detail === "object" &&
-        "retry_after_seconds" in caught.detail
-      ) {
-        const retry = Number(
-          (caught.detail as { retry_after_seconds?: unknown })
-            .retry_after_seconds ?? 0
-        )
-        if (Number.isFinite(retry) && retry > 0) {
-          setCooldownSec(Math.ceil(retry))
+      if (!mountedRef.current) return
+      if (caught instanceof ApiError && caught.status === 429) {
+        const retry = caught.retryAfterSeconds ?? 0
+        if (retry > 0) {
+          setCooldownUntil(Date.now() + retry * 1000)
+          setCooldownSec(retry)
         }
       }
-      setError(describeError(caught))
+      setError(describeVaultError(caught))
+      requestAnimationFrame(() => passInputRef.current?.focus())
     } finally {
-      setBusy(false)
+      if (mountedRef.current) {
+        setBusy(false)
+      }
     }
   }
 
   return (
     <Card>
       <CardHeader>
-        <div className="flex items-center justify-between gap-2">
-          <CardTitle>Unlock vault</CardTitle>
-          <StatusBadge
-            look={{
-              tone: "neutral",
-              label: `v${version} · ${formatBytes(blobBytes)}`,
-            }}
-          />
-        </div>
-        <CardDescription>
-          Enter your passphrase to derive the encryption key and verify the
-          server gate proof.
-        </CardDescription>
+        <CardTitle as="h2">Unlock vault</CardTitle>
+        <CardAction>
+          <StatusBadge look={VAULT_META_STATUS.sealed} className="tabular-nums">
+            v{version} · {bytes(blobBytes)}
+          </StatusBadge>
+        </CardAction>
       </CardHeader>
       <CardContent>
-        <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-4">
-          {error ? (
-            <Alert variant="destructive">
-              <AlertCircleIcon aria-hidden />
-              <AlertTitle>
-                {cooldownSec > 0
-                  ? `Rate limited (${cooldownSec}s)`
-                  : "Unlock failed"}
-              </AlertTitle>
-              <AlertDescription>{error}</AlertDescription>
+        <form onSubmit={handleSubmit} noValidate className="grid gap-4">
+          {lockedReason === "idle" && !error && cooldownSec === 0 ? (
+            <Alert variant="info">
+              <InfoIcon aria-hidden />
+              <AlertTitle>Locked after inactivity</AlertTitle>
+              <AlertDescription>
+                Your vault locked automatically after {lastAutoLockMinutes}{" "}
+                {lastAutoLockMinutes === 1 ? "minute" : "minutes"} idle.
+              </AlertDescription>
             </Alert>
           ) : null}
 
-          <Field>
+          {cooldownSec > 0 ? (
+            <Alert variant="warn">
+              <AlertCircleIcon aria-hidden />
+              <AlertTitle>Too many attempts</AlertTitle>
+              <AlertDescription>
+                Try again in {cooldownSec}s. You can re-type your passphrase
+                while waiting.
+              </AlertDescription>
+            </Alert>
+          ) : error ? (
+            <Alert variant="destructive">
+              <AlertCircleIcon aria-hidden />
+              <AlertTitle>Unlock failed</AlertTitle>
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
+          ) : statusError ? (
+            <Alert variant="warn">
+              <AlertCircleIcon aria-hidden />
+              <AlertTitle>Status refresh failed</AlertTitle>
+              <AlertDescription>{statusError}</AlertDescription>
+            </Alert>
+          ) : null}
+
+          <Field data-invalid={fieldError ? "true" : undefined}>
             <FieldLabel htmlFor={`${id}-pass`}>Master passphrase</FieldLabel>
-            <InputGroup className={TOUCH_FIELD}>
-              <InputGroupInput
-                id={`${id}-pass`}
-                type={showPass ? "text" : "password"}
-                autoComplete="current-password"
-                autoFocus
-                disabled={busy || cooldownSec > 0}
-                value={passphrase}
-                onChange={(e) => setPassphrase(e.target.value)}
-              />
-              <InputGroupAddon align="inline-end">
-                <InputGroupButton
-                  size="icon-xs"
-                  aria-label={showPass ? "Hide passphrase" : "Show passphrase"}
-                  aria-pressed={showPass}
-                  onClick={() => setShowPass((v) => !v)}
-                >
-                  {showPass ? (
-                    <EyeOffIcon aria-hidden />
-                  ) : (
-                    <EyeIcon aria-hidden />
-                  )}
-                </InputGroupButton>
-              </InputGroupAddon>
-            </InputGroup>
+            <PasswordInput
+              id={`${id}-pass`}
+              inputRef={passInputRef}
+              autoComplete="current-password"
+              autoFocus
+              busy={busy}
+              invalid={Boolean(fieldError || (error && cooldownSec === 0))}
+              value={passphrase}
+              onChange={(next) => {
+                setPassphrase(next)
+                setFieldError(null)
+                if (cooldownSec === 0) setError(null)
+                if (lockedReason) onDismissLockedReason()
+              }}
+            />
+            {fieldError ? <FieldError>{fieldError}</FieldError> : null}
             <FieldDescription>
               <span className="font-mono text-xs" translate="no">
                 {kdfSummary}
@@ -440,26 +453,36 @@ function UnlockVaultForm({
                 </>
               ) : cooldownSec > 0 ? (
                 <>
-                  <LockIcon aria-hidden />
+                  <LockIcon data-icon="inline-start" aria-hidden />
                   Retry in {cooldownSec}s
                 </>
               ) : (
                 <>
-                  <KeyRoundIcon aria-hidden />
+                  <KeyRoundIcon data-icon="inline-start" aria-hidden />
                   Unlock vault
                 </>
               )}
             </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="icon"
-              aria-label="Refresh vault status"
-              disabled={busy}
-              onClick={onRefresh}
-            >
-              <RefreshCwIcon aria-hidden />
-            </Button>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon"
+                    aria-label="Refresh vault status"
+                    disabled={busy || statusLoading}
+                    onClick={onRefresh}
+                  >
+                    <RefreshCwIcon
+                      className={cn(statusLoading && "animate-spin")}
+                      aria-hidden
+                    />
+                  </Button>
+                }
+              />
+              <TooltipContent>Refresh vault status</TooltipContent>
+            </Tooltip>
           </div>
         </form>
       </CardContent>

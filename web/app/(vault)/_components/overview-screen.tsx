@@ -4,28 +4,37 @@ import * as React from "react"
 import { TagsIcon } from "lucide-react"
 
 import { BarList, type Bar } from "@/components/kit/bar-list"
+import { CopyButton } from "@/components/kit/copy-button"
+import { CutText } from "@/components/kit/cut-text"
 import { Definition, DefinitionList } from "@/components/kit/definition"
 import { Facts } from "@/components/kit/facts"
-import { CardGrid, CardStack } from "@/components/kit/layout"
+import { CardStack, SplitRow } from "@/components/kit/layout"
 import { PageHeader } from "@/components/kit/page-header"
 import { EmptyState } from "@/components/kit/states"
 import { Time } from "@/components/kit/time"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card"
 import { KpiCard, KpiCardGrid } from "@/components/widgets/kpi-card"
-import { formatKdfSummary } from "@/lib/crypto/kdf"
-import { plural } from "@/lib/format"
+import { type KdfParams } from "@/lib/crypto/kdf"
+import { bytes, plural } from "@/lib/format"
 import { useVault } from "@/lib/vault-store"
 
-function formatBlobSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  return `${(bytes / 1024).toFixed(1)} KiB`
+function formatCompactKdf(params: KdfParams): string {
+  const mib = Math.round(params.memory_kib / 1024)
+  return `${mib} MiB · t=${params.iterations}`
 }
 
 export function OverviewScreen() {
+  const id = React.useId()
   const { payload, meta } = useVault()
 
-  const tagBars = React.useMemo<Bar[]>(() => {
-    if (!payload) return []
+  const tagStats = React.useMemo(() => {
+    if (!payload) return { bars: [] as Bar[], totalUnique: 0 }
     const counts = new Map<string, number>()
     for (const c of payload.credentials) {
       for (const t of c.tags) counts.set(t, (counts.get(t) ?? 0) + 1)
@@ -33,26 +42,25 @@ export function OverviewScreen() {
     for (const t of payload.totps) {
       for (const tag of t.tags) counts.set(tag, (counts.get(tag) ?? 0) + 1)
     }
-    const sorted = [...counts.entries()]
-      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-      .slice(0, 6)
-    const peak = sorted[0]?.[1] ?? 1
-    return sorted.map(([tag, count]) => ({
+    const sorted = [...counts.entries()].sort(
+      (a, b) => b[1] - a[1] || a[0].localeCompare(b[0])
+    )
+    const top = sorted.slice(0, 6)
+    const peak = top[0]?.[1] ?? 1
+    const bars: Bar[] = top.map(([tag, count]) => ({
       key: tag,
       label: tag,
       share: count / peak,
       value: count,
     }))
+    return { bars, totalUnique: sorted.length }
   }, [payload])
 
   if (!payload || !meta) return null
 
   const totalEntries = payload.credentials.length + payload.totps.length
   const withUrlCount = payload.credentials.filter((c) => Boolean(c.url)).length
-  const uniqueTagCount = new Set([
-    ...payload.credentials.flatMap((c) => c.tags),
-    ...payload.totps.flatMap((t) => t.tags),
-  ]).size
+  const tagsHeadingId = `${id}-tags-title`
 
   return (
     <>
@@ -79,7 +87,7 @@ export function OverviewScreen() {
           />
           <KpiCard
             label="Encrypted blob"
-            value={formatBlobSize(meta.blob_bytes)}
+            value={bytes(meta.blob_bytes)}
             caption="AES-256-GCM ciphertext"
           />
         </KpiCardGrid>
@@ -87,11 +95,11 @@ export function OverviewScreen() {
         <Facts
           items={[
             {
-              label: "Key derivation",
+              label: "Argon2id KDF",
               value: (
-                <span className="font-mono text-xs" translate="no">
-                  {formatKdfSummary(meta.kdf_params)}
-                </span>
+                <CutText className="font-mono text-xs" translate="no">
+                  {formatCompactKdf(meta.kdf_params)}
+                </CutText>
               ),
             },
             {
@@ -115,42 +123,42 @@ export function OverviewScreen() {
           ]}
         />
 
-        <CardGrid cols={2}>
+        {/* Option A: SplitRow 3:2 with deduplicated Vault details and copyable Vault ID */}
+        <SplitRow ratio="3:2">
           <Card>
             <CardHeader>
-              <CardTitle>Vault details</CardTitle>
+              <CardTitle as="h2">Vault details</CardTitle>
             </CardHeader>
             <CardContent>
               <DefinitionList columns={2}>
                 <Definition label="Total entries">{totalEntries}</Definition>
-                <Definition label="Unique tags">{uniqueTagCount}</Definition>
-                <Definition label="Cipher">
-                  <span className="font-mono text-xs" translate="no">
-                    AES-256-GCM
-                  </span>
+                <Definition label="Unique tags">
+                  {tagStats.totalUnique}
                 </Definition>
-                <Definition label="Gate proof">
-                  <span className="font-mono text-xs" translate="no">
-                    HMAC-SHA256
-                  </span>
+                <Definition label="Gate proof" mono>
+                  HMAC-SHA256
                 </Definition>
                 <Definition label="Clipboard clear">
                   {payload.settings.clipboard_clear_seconds > 0
                     ? `${payload.settings.clipboard_clear_seconds}s`
                     : "Disabled"}
                 </Definition>
-                <Definition label="Revisions">{meta.revisions.length}</Definition>
                 <Definition label="Created">
-                  <Time iso={meta.created_at} mode="stamp" />
+                  <Time iso={meta.created_at} mode="day" />
                 </Definition>
-                <Definition label="Schema">
-                  <span className="font-mono text-xs" translate="no">
-                    v{payload.schema_version}
-                  </span>
+                <Definition label="Schema" mono>
+                  v{payload.schema_version}
                 </Definition>
-                <Definition label="Vault ID" span>
-                  <span className="font-mono text-xs" translate="no">
-                    {payload.vault_id}
+                <Definition label="Vault ID" mono span>
+                  <span className="inline-flex min-w-0 items-center gap-1.5">
+                    <CutText className="min-w-0 font-mono text-xs" translate="no">
+                      {payload.vault_id}
+                    </CutText>
+                    <CopyButton
+                      value={payload.vault_id}
+                      label="Vault ID"
+                      size="icon-xs"
+                    />
                   </span>
                 </Definition>
               </DefinitionList>
@@ -159,15 +167,25 @@ export function OverviewScreen() {
 
           <Card>
             <CardHeader>
-              <CardTitle>Entries by tag</CardTitle>
+              <CardTitle as="h2" id={tagsHeadingId}>
+                Entries by tag
+              </CardTitle>
+              {tagStats.totalUnique > 6 ? (
+                <CardAction>
+                  <span className="text-xs text-muted-foreground tabular-nums">
+                    Top 6 of {tagStats.totalUnique} tags
+                  </span>
+                </CardAction>
+              ) : null}
             </CardHeader>
             <CardContent>
               <BarList
-                label="Entries by tag"
-                bars={tagBars}
+                labelledBy={tagsHeadingId}
+                bars={tagStats.bars}
                 empty={
                   <EmptyState
                     icon={TagsIcon}
+                    titleAs="h3"
                     title="No tags yet"
                     description="Tag distribution across credentials and TOTP keys will appear here."
                   />
@@ -175,7 +193,7 @@ export function OverviewScreen() {
               />
             </CardContent>
           </Card>
-        </CardGrid>
+        </SplitRow>
       </CardStack>
     </>
   )

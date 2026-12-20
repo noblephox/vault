@@ -175,7 +175,12 @@ export function parseOtpAuthUri(rawUri: string): ParsedOtpAuth {
 
   const secretRaw = url.searchParams.get("secret") ?? ""
   const secret = normalizeBase32Secret(secretRaw)
-  decodeBase32(secret)
+  const decodedSecret = decodeBase32(secret)
+  if (decodedSecret.byteLength < 10) {
+    throw new Error(
+      "TOTP secret must decode to at least 10 bytes (16 Base32 characters)."
+    )
+  }
 
   const rawLabel = decodeURIComponent(url.pathname.replace(/^\/+/, ""))
   let labelIssuer = ""
@@ -203,7 +208,7 @@ export function parseOtpAuthUri(rawUri: string): ParsedOtpAuth {
 
   return {
     issuer,
-    account: account || issuer,
+    account,
     secret,
     algorithm,
     digits,
@@ -215,12 +220,16 @@ export function parseOtpAuthUri(rawUri: string): ParsedOtpAuth {
  * Build a standard `otpauth://totp/...` URI for exporting/migrating a TOTP entry.
  */
 export function buildOtpAuthUri(entry: ParsedOtpAuth): string {
-  const label = entry.issuer
-    ? `${encodeURIComponent(entry.issuer)}:${encodeURIComponent(entry.account)}`
-    : encodeURIComponent(entry.account)
+  const issuer = entry.issuer.trim()
+  const account = entry.account.trim()
+  const label = issuer
+    ? account
+      ? `${encodeURIComponent(issuer)}:${encodeURIComponent(account)}`
+      : encodeURIComponent(issuer)
+    : encodeURIComponent(account)
   const params = new URLSearchParams({
     secret: normalizeBase32Secret(entry.secret),
-    issuer: entry.issuer,
+    issuer,
     algorithm: entry.algorithm,
     digits: String(entry.digits),
     period: String(entry.period),
