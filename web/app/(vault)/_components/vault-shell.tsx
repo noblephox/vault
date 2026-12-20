@@ -246,6 +246,7 @@ export function VaultShell({
     <AppShell
       product={kitConfig.productName}
       icon={kitConfig.icon}
+      logo={kitConfig.logo}
       home="/"
       nav={nav}
       defaultOpen={defaultOpen}

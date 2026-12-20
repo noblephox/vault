@@ -79,9 +79,19 @@ export function VaultGate() {
 
       <div className="flex w-full max-w-md flex-col gap-6">
         <div className="flex flex-col items-center gap-3 text-center">
-          <div className="flex size-12 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-sm">
-            <ProductIcon className="size-6" aria-hidden />
-          </div>
+          {kitConfig.logo ? (
+            /* eslint-disable-next-line @next/next/no-img-element -- static local SVG brand mark */
+            <img
+              src={kitConfig.logo}
+              alt=""
+              aria-hidden
+              className="size-15 object-contain"
+            />
+          ) : (
+            <div className="flex size-12 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-sm">
+              <ProductIcon className="size-6" aria-hidden />
+            </div>
+          )}
           <div className="flex flex-col gap-1">
             <span className="font-heading text-xl font-medium tracking-tight text-foreground">
               {kitConfig.productName}
