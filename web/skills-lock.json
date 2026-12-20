@@ -1,0 +1,27 @@
+{
+  "skills": {
+    "getting-started": {
+      "computedHash": "fda75dd4164b315a53fd72631b9e86b0f613d714a38cd6f0008b2ba7b82bb244",
+      "skillPath": "skills/getting-started/SKILL.md",
+      "source": "@tanstack/react-table",
+      "sourceType": "node_modules",
+      "version": "9.2.8"
+    },
+    "shadcn": {
+      "commit": "28ec0d7ad085fac9a03605318684cc8faa29917b",
+      "computedHash": "4dee4ec2edcaf15a52f1a9288e35695376dfebc601a942277a96fa4eb40f1ef9",
+      "installMode": "copy",
+      "skillPath": "skills/shadcn/SKILL.md",
+      "source": "shadcn-ui/ui",
+      "sourceType": "github"
+    },
+    "table-state": {
+      "computedHash": "2171ea9c79b8269ac926bd463ab3ae7d1cfc07ef594fe9851f6dbdb4a2e811d7",
+      "skillPath": "skills/table-state/SKILL.md",
+      "source": "@tanstack/react-table",
+      "sourceType": "node_modules",
+      "version": "9.2.8"
+    }
+  },
+  "version": 2
+}

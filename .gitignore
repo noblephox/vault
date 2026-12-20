@@ -1,0 +1,25 @@
+# OS / editor
+.DS_Store
+*.swp
+.vscode/
+.idea/
+
+# Local environment & runtime data
+local.env
+deploy/.env
+data/
+*.db
+*.db-shm
+*.db-wal
+
+# Rust backend
+backend/target/
+
+# Next.js frontend
+web/node_modules/
+web/.next/
+web/.next-*/
+web/out/
+web/tsconfig.tsbuildinfo
+web/test-results/
+web/playwright-report/

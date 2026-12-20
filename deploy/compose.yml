@@ -1,0 +1,57 @@
+services:
+  backend:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      VAULT_BIND: "0.0.0.0:8080"
+      VAULT_DB_PATH: "/data/vault.db"
+      VAULT_API_TOKEN: "${VAULT_API_TOKEN:?set VAULT_API_TOKEN in deploy/.env}"
+      VAULT_MAX_REVISIONS: "${VAULT_MAX_REVISIONS:-20}"
+      RUST_LOG: "${RUST_LOG:-vault_server=info,tower_http=warn}"
+    volumes:
+      - vault_data:/data
+    networks:
+      - vault_internal
+
+  web:
+    build:
+      context: ../web
+      dockerfile: deploy/Dockerfile
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      HOSTNAME: "0.0.0.0"
+      PORT: "3000"
+      BACKEND_URL: "http://backend:8080"
+      BACKEND_TOKEN: "${VAULT_API_TOKEN:?set VAULT_API_TOKEN in deploy/.env}"
+      AUTH_MODE: "${AUTH_MODE:-public}"
+      PROXY_SECRET: "${PROXY_SECRET:-}"
+      ALLOW_UNAUTHENTICATED_PROXY: "${ALLOW_UNAUTHENTICATED_PROXY:-0}"
+    ports:
+      - "${VAULT_LISTEN:-127.0.0.1:3000}:3000"
+    networks:
+      - vault_internal
+
+volumes:
+  vault_data:
+
+networks:
+  vault_internal:
+    internal: false
