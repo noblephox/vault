@@ -23,6 +23,7 @@ Before editing any UI or component in `web/`, read:
 2. **Slow memory-hard KDF:** Argon2id (`>= 32 MiB` server-enforced floor; default `128 MiB` / `14` passes) runs inside a Web Worker.
 3. **Passphrase-gated server operations:** On vault creation (and rekey), the server issues a 32-byte random `gate_seed`. The client derives a domain-separated `gateKey` via HKDF-SHA256 and submits `gate_proof = HMAC-SHA256(gateKey, gate_seed)`. The server stores only `SHA-256(gate_proof)` and verifies it in constant time (with persistent progressive cooldowns on failures) before returning the encrypted blob or allowing updates, rekeys, revision fetches, or vault resets.
 4. **Separate stores:** `credentials` and `totps` are strictly separate collections inside the encrypted vault schema (`web/lib/crypto/vault-schema.ts`).
+5. **No per-entry lookups:** Brand icons come from the bundled `simple-icons` set, loaded whole as one lazy chunk and matched in the browser (`web/lib/brand-icons.ts`). Never fetch an icon per entry (from this server, the site, or a favicon service): each request would reveal which services the vault holds.
 
 ## Verification
 

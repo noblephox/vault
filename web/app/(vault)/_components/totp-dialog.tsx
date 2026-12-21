@@ -12,6 +12,7 @@ import {
 
 import { ActionButton } from "@/components/kit/action-button"
 import { ConfirmDialog } from "@/components/kit/confirm-dialog"
+import { CopyButton } from "@/components/kit/copy-button"
 import { Disclosure } from "@/components/kit/disclosure"
 import { DialogError } from "@/components/kit/form-errors"
 import { FormField } from "@/components/kit/form-layout"
@@ -46,15 +47,21 @@ import {
 import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/ui/toast"
 import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
+import {
   type TotpAlgorithm,
   type TotpDigits,
   buildOtpAuthUri,
+  decodeBase32,
   isValidBase32Secret,
   normalizeBase32Secret,
   parseOtpAuthUri,
 } from "@/lib/crypto/totp"
 import type { TotpEntry } from "@/lib/crypto/vault-schema"
-import { TOUCH_FIELD } from "@/lib/touch-field"
+import { applyTagSuggestion, suggestTags } from "@/lib/tag-suggestions"
 import { useSecretCopy } from "@/lib/use-clipboard-clear"
 import { useSingleTotpPreview } from "@/lib/use-totp-codes"
 import { cn } from "@/lib/utils"
@@ -73,6 +80,23 @@ type TotpDraft = {
   notes: string
 }
 
+function formatAlg(alg: TotpAlgorithm): string {
+  if (alg === "SHA256") return "SHA-256"
+  if (alg === "SHA512") return "SHA-512"
+  return "SHA-1"
+}
+
+function parseTags(raw: string): string[] {
+  return Array.from(
+    new Set(
+      raw
+        .split(",")
+        .map((t) => t.trim())
+        .filter(Boolean)
+    )
+  )
+}
+
 const SPEC: FormSpec<TotpDraft> = {
   issuer: {
     label: "Issuer",
@@ -83,20 +107,34 @@ const SPEC: FormSpec<TotpDraft> = {
     label: "Base32 secret key",
     check: (v) => {
       if (!v.trim()) return "Base32 secret key is required."
-      if (!isValidBase32Secret(v)) {
-        return "Enter a valid Base32 secret (A-Z, 2-7, at least 16 chars)."
+      try {
+        const bytes = decodeBase32(v)
+        if (bytes.byteLength < 10) {
+          return "Secret must decode to at least 10 bytes (16 Base32 characters)."
+        }
+        return null
+      } catch (caught) {
+        return caught instanceof Error
+          ? caught.message
+          : "Enter a valid Base32 secret (A-Z, 2-7)."
       }
-      return null
     },
     show: (_v, role) =>
       role === "from" ? "current secret" : "updated secret",
   },
-  algorithm: { label: "Algorithm" },
-  digits: { label: "Digits" },
+  algorithm: {
+    label: "Algorithm",
+    show: (v) => formatAlg(v),
+  },
+  digits: {
+    label: "Digits",
+    show: (v) => `${v} digits`,
+  },
   period: {
     label: "Period",
     check: (v) =>
       v < 15 || v > 120 ? "Period must be between 15 and 120 seconds." : null,
+    show: (v) => `${v}s`,
   },
   tags: { label: "Tags" },
   notes: { label: "Notes" },
@@ -125,17 +163,6 @@ function draftFromTotp(entry: TotpEntry | null): TotpDraft {
     tags: entry.tags.join(", "),
     notes: entry.notes,
   }
-}
-
-function parseTags(raw: string): string[] {
-  return Array.from(
-    new Set(
-      raw
-        .split(",")
-        .map((t) => t.trim())
-        .filter(Boolean)
-    )
-  )
 }
 
 export function TotpEditorDialog({
@@ -167,13 +194,15 @@ export function TotpEditorDialog({
 
   const [uriInput, setUriInput] = React.useState("")
   const [uriError, setUriError] = React.useState<string | null>(null)
+  const [uriDisclosureOpen, setUriDisclosureOpen] = React.useState(false)
+  const [showSecret, setShowSecret] = React.useState(false)
+  const [copiedSecret, setCopiedSecret] = React.useState(false)
   const [showExportUri, setShowExportUri] = React.useState(false)
-  const [copiedKey, setCopiedKey] = React.useState<"preview" | "uri" | null>(
-    null
-  )
   const [saving, setSaving] = React.useState(false)
   const [confirmDeleteOpen, setConfirmDeleteOpen] = React.useState(false)
+
   const copyTimerRef = React.useRef<number | null>(null)
+  const tagsInputRef = React.useRef<HTMLInputElement>(null)
 
   React.useEffect(
     () => () => {
@@ -184,10 +213,18 @@ export function TotpEditorDialog({
     []
   )
 
+  // Reset form AND all controlled disclosure/secret states on every session open.
   const [lastSession, setLastSession] = React.useState(session)
   if (lastSession !== session) {
     setLastSession(session)
     form.saveAs(draftFromTotp(entry))
+    setUriInput("")
+    setUriError(null)
+    setUriDisclosureOpen(false)
+    setShowSecret(false)
+    setCopiedSecret(false)
+    setShowExportUri(false)
+    setConfirmDeleteOpen(false)
   }
 
   const guardedOnOpenChange = React.useCallback(
@@ -198,10 +235,11 @@ export function TotpEditorDialog({
     [onOpenChange, saving]
   )
 
+  const hasPendingUri = Boolean(uriInput.trim())
   const closeGuard = useCloseGuard({
     open,
     onOpenChange: guardedOnOpenChange,
-    dirty: form.dirty || Boolean(uriInput.trim()),
+    dirty: form.dirty || hasPendingUri,
   })
 
   const secretVal = form.draft.secret
@@ -224,9 +262,13 @@ export function TotpEditorDialog({
   )
   const activePreview = useSingleTotpPreview(previewParams)
 
-  // Export URI reflects live draft so edits can be exported immediately.
+  // Export URI is shown in Edit mode only and reflects live draft edits.
   const exportUri = React.useMemo(() => {
-    if (!isValidBase32Secret(form.draft.secret) || !form.draft.issuer.trim()) {
+    if (
+      !entry ||
+      !isValidBase32Secret(form.draft.secret) ||
+      !form.draft.issuer.trim()
+    ) {
       return ""
     }
     return buildOtpAuthUri({
@@ -238,6 +280,7 @@ export function TotpEditorDialog({
       period: form.draft.period,
     })
   }, [
+    entry,
     form.draft.issuer,
     form.draft.account,
     form.draft.secret,
@@ -258,9 +301,10 @@ export function TotpEditorDialog({
       form.set("digits", parsed.digits)
       form.set("period", parsed.period)
       setUriInput("")
+      setUriDisclosureOpen(false)
       toast.add({
         title: "Imported otpauth URI",
-        description: `Loaded ${parsed.issuer} (${parsed.algorithm}, ${parsed.digits} digits).`,
+        description: `Loaded ${parsed.issuer} (${formatAlg(parsed.algorithm)}, ${parsed.digits} digits, ${parsed.period}s).`,
         type: "success",
       })
     } catch (caught) {
@@ -270,27 +314,26 @@ export function TotpEditorDialog({
     }
   }
 
-  async function copyWithFlash(
-    kind: "preview" | "uri",
-    value: string,
-    label: string
-  ) {
-    const ok = await copySecret(value, label)
+  async function handleCopyDraftSecret() {
+    if (!form.draft.secret) return
+    const ok = await copySecret(
+      normalizeBase32Secret(form.draft.secret),
+      "Base32 secret"
+    )
     if (!ok) return
-    setCopiedKey(kind)
+    setCopiedSecret(true)
     if (copyTimerRef.current !== null) {
       window.clearTimeout(copyTimerRef.current)
     }
     copyTimerRef.current = window.setTimeout(() => {
-      setCopiedKey(null)
+      setCopiedSecret(false)
       copyTimerRef.current = null
     }, 1600)
   }
 
   function addQuickTag(tag: string) {
-    const current = parseTags(form.draft.tags)
-    if (current.includes(tag)) return
-    form.set("tags", [...current, tag].join(", "))
+    form.set("tags", applyTagSuggestion(form.draft.tags, tag, existingTags))
+    tagsInputRef.current?.focus()
   }
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
@@ -298,6 +341,8 @@ export function TotpEditorDialog({
     if (saving) return
     if (!form.check()) return
 
+    setShowSecret(false)
+    setShowExportUri(false)
     setSaving(true)
     try {
       const draft = form.draft
@@ -328,20 +373,25 @@ export function TotpEditorDialog({
     }
   }
 
-  const draftTags = parseTags(form.draft.tags)
-  const suggestedTags = existingTags
-    .filter((t) => !draftTags.includes(t))
-    .slice(0, 8)
+  const suggestedTags = suggestTags(existingTags, form.draft.tags, 8)
+  const labelWithAccount = entry
+    ? entry.account
+      ? `${entry.issuer} (${entry.account})`
+      : entry.issuer
+    : ""
 
-  const uriImportControl = (
+  const renderUriImportField = (showFieldLabel: boolean) => (
     <Field data-invalid={uriError ? "true" : undefined}>
-      <FieldLabel htmlFor={`${id}-uri`} optional>
-        Import otpauth:// URI
-      </FieldLabel>
+      {showFieldLabel ? (
+        <FieldLabel htmlFor={`${id}-uri`} optional>
+          Import otpauth:// URI
+        </FieldLabel>
+      ) : null}
       <div className="flex items-center gap-2">
         <Input
           id={`${id}-uri`}
           type="text"
+          aria-label={showFieldLabel ? undefined : "otpauth URI"}
           disabled={saving}
           autoComplete="off"
           spellCheck={false}
@@ -393,13 +443,16 @@ export function TotpEditorDialog({
 
   const previewRemaining = activePreview?.remainingSec ?? periodVal
   const previewPct = activePreview
-    ? Math.max(
-        0,
-        Math.min(100, (activePreview.remainingSec / activePreview.periodSec) * 100)
-      )
+    ? Math.max(0, Math.min(100, activePreview.progress))
     : 0
-  const previewDanger = previewRemaining <= 3
-  const previewWarn = !previewDanger && previewRemaining <= 5
+  const previewDanger = Boolean(activePreview) && previewRemaining <= 3
+  const previewWarn =
+    Boolean(activePreview) && !previewDanger && previewRemaining <= 5
+
+  const leaveChanges = [
+    ...form.changes.map((c) => c.label),
+    ...(hasPendingUri ? ["Unparsed otpauth URI"] : []),
+  ]
 
   return (
     <Dialog
@@ -410,8 +463,10 @@ export function TotpEditorDialog({
           form.discard()
           setUriInput("")
           setUriError(null)
+          setUriDisclosureOpen(false)
+          setShowSecret(false)
+          setCopiedSecret(false)
           setShowExportUri(false)
-          setCopiedKey(null)
           setConfirmDeleteOpen(false)
           onExited?.()
         }
@@ -435,11 +490,15 @@ export function TotpEditorDialog({
               <DialogError errors={form.otherErrors} />
 
               {entry ? (
-                <Disclosure summary="Replace from otpauth:// URI">
-                  {uriImportControl}
+                <Disclosure
+                  summary="Replace from otpauth:// URI"
+                  open={uriDisclosureOpen}
+                  onOpenChange={setUriDisclosureOpen}
+                >
+                  {renderUriImportField(false)}
                 </Disclosure>
               ) : (
-                uriImportControl
+                renderUriImportField(true)
               )}
 
               <FormField form={form} name="issuer" id={`${id}-issuer`}>
@@ -483,16 +542,60 @@ export function TotpEditorDialog({
                     autoComplete="off"
                     busy={saving}
                     invalid={invalid}
+                    revealed={showSecret}
+                    onRevealedChange={setShowSecret}
                     showLabel="Show Base32 secret"
                     hideLabel="Hide Base32 secret"
                     value={value}
                     onChange={onChange}
+                    endAddon={
+                      <Tooltip>
+                        <TooltipTrigger
+                          closeOnClick={false}
+                          render={
+                            <InputGroupButton
+                              type="button"
+                              size="icon-xs"
+                              disabled={saving || !value.trim()}
+                              aria-label="Copy Base32 secret"
+                              onClick={() => void handleCopyDraftSecret()}
+                            >
+                              <span
+                                aria-hidden
+                                className="inline-grid place-items-center"
+                              >
+                                <CopyIcon
+                                  className={cn(
+                                    "col-start-1 row-start-1 transition-[scale,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]",
+                                    copiedSecret
+                                      ? "scale-50 opacity-0"
+                                      : "scale-100 opacity-100"
+                                  )}
+                                />
+                                <CheckIcon
+                                  data-copy-tick=""
+                                  className={cn(
+                                    "col-start-1 row-start-1 text-ok-icon transition-[scale,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]",
+                                    copiedSecret
+                                      ? "scale-100 opacity-100"
+                                      : "scale-50 opacity-0"
+                                  )}
+                                />
+                              </span>
+                            </InputGroupButton>
+                          }
+                        />
+                        <TooltipContent>
+                          {copiedSecret ? "Copied" : "Copy Base32 secret"}
+                        </TooltipContent>
+                      </Tooltip>
+                    }
                   />
                 )}
               </FormField>
 
-              {/* Reserved-height live preview box (zero layout jump or w-32 overflow) */}
-              <div className="flex min-h-14 items-center justify-between gap-3 rounded-lg border border-border bg-muted px-3 py-2">
+              {/* Reserved-height live preview matching TotpCard geometry */}
+              <div className="flex min-h-16 items-center justify-between gap-3 rounded-lg border border-border bg-control-readonly px-3 py-2">
                 {activePreview ? (
                   <>
                     <div className="flex min-w-0 flex-col">
@@ -500,7 +603,7 @@ export function TotpEditorDialog({
                         Live preview
                       </span>
                       <span
-                        className="font-mono text-lg font-medium text-foreground tabular-nums"
+                        className="font-mono text-lg font-medium whitespace-nowrap text-foreground tabular-nums [word-spacing:0.2em]"
                         translate="no"
                       >
                         {activePreview.formatted}
@@ -533,35 +636,22 @@ export function TotpEditorDialog({
                       </div>
                       <span
                         className={cn(
-                          "shrink-0 text-xs font-medium tabular-nums",
+                          "min-w-8 shrink-0 text-right text-xs font-medium tabular-nums transition-colors duration-200",
                           previewDanger
                             ? "text-danger-label"
                             : previewWarn
                               ? "text-warn-label"
-                              : "text-foreground"
+                              : "text-muted-foreground"
                         )}
                       >
                         {activePreview.remainingSec}s
                       </span>
-                      <Button
-                        type="button"
-                        variant="ghost"
+                      <CopyButton
+                        value={activePreview.code}
+                        label="preview TOTP code"
                         size="icon-xs"
-                        aria-label="Copy preview TOTP code"
-                        onClick={() =>
-                          void copyWithFlash(
-                            "preview",
-                            activePreview.code,
-                            "preview code"
-                          )
-                        }
-                      >
-                        {copiedKey === "preview" ? (
-                          <CheckIcon className="text-ok-icon" aria-hidden />
-                        ) : (
-                          <CopyIcon aria-hidden />
-                        )}
-                      </Button>
+                        onCopy={(val) => copySecret(val, "preview code")}
+                      />
                     </div>
                   </>
                 ) : (
@@ -571,87 +661,87 @@ export function TotpEditorDialog({
                 )}
               </div>
 
-              {/* Option A compact 3-control TOTP parameters on one row */}
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <FormField form={form} name="algorithm" id={`${id}-alg`}>
-                  {({ id: fieldId, labelId, value, onChange }) => (
-                    <SelectField
-                      id={fieldId}
-                      labelledBy={labelId}
-                      disabled={saving}
-                      value={value}
-                      options={[
-                        { value: "SHA1", label: "SHA-1" },
-                        { value: "SHA256", label: "SHA-256" },
-                        { value: "SHA512", label: "SHA-512" },
-                      ]}
-                      onValueChange={(val) => {
-                        if (
-                          val === "SHA1" ||
-                          val === "SHA256" ||
-                          val === "SHA512"
-                        ) {
-                          onChange(val)
-                        }
-                      }}
-                    />
-                  )}
-                </FormField>
+              {/* Container-aware 3-control TOTP parameters */}
+              <div className="@container/totp-params">
+                <div className="grid grid-cols-1 gap-3 @[26rem]/totp-params:grid-cols-3">
+                  <FormField form={form} name="algorithm" id={`${id}-alg`}>
+                    {({ id: fieldId, labelId, value, onChange }) => (
+                      <SelectField
+                        id={fieldId}
+                        labelledBy={labelId}
+                        disabled={saving}
+                        value={value}
+                        options={[
+                          { value: "SHA1", label: "SHA-1" },
+                          { value: "SHA256", label: "SHA-256" },
+                          { value: "SHA512", label: "SHA-512" },
+                        ]}
+                        onValueChange={(val) => {
+                          if (
+                            val === "SHA1" ||
+                            val === "SHA256" ||
+                            val === "SHA512"
+                          ) {
+                            onChange(val)
+                          }
+                        }}
+                      />
+                    )}
+                  </FormField>
 
-                <FormField form={form} name="digits" id={`${id}-digits`}>
-                  {({ id: fieldId, labelId, value, onChange }) => (
-                    <SelectField
-                      id={fieldId}
-                      labelledBy={labelId}
-                      disabled={saving}
-                      value={String(value)}
-                      options={[
-                        { value: "6", label: "6 digits" },
-                        { value: "8", label: "8 digits" },
-                      ]}
-                      onValueChange={(val) => {
-                        onChange(val === "8" ? 8 : 6)
-                      }}
-                    />
-                  )}
-                </FormField>
+                  <FormField form={form} name="digits" id={`${id}-digits`}>
+                    {({ id: fieldId, labelId, value, onChange }) => (
+                      <SelectField
+                        id={fieldId}
+                        labelledBy={labelId}
+                        disabled={saving}
+                        value={String(value)}
+                        options={[
+                          { value: "6", label: "6 digits" },
+                          { value: "8", label: "8 digits" },
+                        ]}
+                        onValueChange={(val) => {
+                          onChange(val === "8" ? 8 : 6)
+                        }}
+                      />
+                    )}
+                  </FormField>
 
-                <FormField form={form} name="period" id={`${id}-period`}>
-                  {({ id: fieldId, value, onChange, invalid }) => (
-                    <NumberField
-                      id={fieldId}
-                      min={15}
-                      max={120}
-                      step={5}
-                      unit="s"
-                      disabled={saving}
-                      invalid={invalid}
-                      value={value}
-                      onValueChange={(val) => {
-                        if (typeof val === "number") onChange(val)
-                      }}
-                    />
-                  )}
-                </FormField>
+                  <FormField form={form} name="period" id={`${id}-period`}>
+                    {({ id: fieldId, value, onChange, invalid }) => (
+                      <NumberField
+                        id={fieldId}
+                        min={15}
+                        max={120}
+                        step={5}
+                        unit="s"
+                        disabled={saving}
+                        invalid={invalid}
+                        value={value}
+                        onValueChange={(val) => {
+                          if (typeof val === "number") onChange(val)
+                        }}
+                      />
+                    )}
+                  </FormField>
+                </div>
               </div>
 
-              <FormField
-                form={form}
-                name="tags"
-                id={`${id}-tags`}
-                hint="Comma-separated labels"
-                optional
-              >
+              <FormField form={form} name="tags" id={`${id}-tags`} optional>
                 {({ id: fieldId, value, onChange }) => (
                   <div className="grid gap-1.5">
                     <Input
+                      ref={tagsInputRef}
                       id={fieldId}
                       disabled={saving}
                       value={value}
                       onChange={(e) => onChange(e.target.value)}
                     />
+                    <span className="text-xs text-muted-foreground">
+                      Comma-separated labels
+                    </span>
                     {suggestedTags.length > 0 ? (
-                      <div className="flex flex-wrap items-center gap-1">
+                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5 pointer-coarse:gap-x-2 pointer-coarse:gap-y-4">
                         {suggestedTags.map((tag) => (
                           <Button
                             key={tag}
@@ -674,7 +764,7 @@ export function TotpEditorDialog({
                 {({ id: fieldId, value, onChange }) => (
                   <Textarea
                     id={fieldId}
-                    rows={2}
+                    rows={3}
                     disabled={saving}
                     value={value}
                     onChange={(e) => onChange(e.target.value)}
@@ -685,49 +775,60 @@ export function TotpEditorDialog({
               {exportUri ? (
                 <Field>
                   <FieldLabel htmlFor={`${id}-export-uri`}>
-                    Export URI (otpauth)
+                    Export otpauth:// URI
                   </FieldLabel>
-                  <InputGroup className={TOUCH_FIELD}>
+                  <InputGroup>
                     <InputGroupInput
                       id={`${id}-export-uri`}
                       readOnly
-                      type={showExportUri ? "text" : "password"}
-                      value={exportUri}
+                      type="text"
+                      autoComplete="off"
+                      spellCheck={false}
+                      data-1p-ignore="true"
+                      data-lpignore="true"
+                      data-bwignore="true"
+                      data-form-type="other"
+                      value={
+                        showExportUri
+                          ? exportUri
+                          : "otpauth://totp/••••••••••••••••••••"
+                      }
                       translate="no"
                       className="font-mono text-xs"
                     />
                     <InputGroupAddon align="inline-end">
-                      <InputGroupButton
-                        type="button"
+                      <Tooltip>
+                        <TooltipTrigger
+                          render={
+                            <InputGroupButton
+                              type="button"
+                              size="icon-xs"
+                              aria-label={
+                                showExportUri
+                                  ? "Hide otpauth URI"
+                                  : "Show otpauth URI"
+                              }
+                              aria-pressed={showExportUri}
+                              onClick={() => setShowExportUri((v) => !v)}
+                            >
+                              {showExportUri ? (
+                                <EyeOffIcon aria-hidden />
+                              ) : (
+                                <EyeIcon aria-hidden />
+                              )}
+                            </InputGroupButton>
+                          }
+                        />
+                        <TooltipContent>
+                          {showExportUri ? "Hide URI" : "Show URI"}
+                        </TooltipContent>
+                      </Tooltip>
+                      <CopyButton
+                        value={exportUri}
+                        label="otpauth URI"
                         size="icon-xs"
-                        aria-label={
-                          showExportUri
-                            ? "Hide otpauth URI"
-                            : "Show otpauth URI"
-                        }
-                        aria-pressed={showExportUri}
-                        onClick={() => setShowExportUri((v) => !v)}
-                      >
-                        {showExportUri ? (
-                          <EyeOffIcon aria-hidden />
-                        ) : (
-                          <EyeIcon aria-hidden />
-                        )}
-                      </InputGroupButton>
-                      <InputGroupButton
-                        type="button"
-                        size="icon-xs"
-                        aria-label="Copy otpauth URI"
-                        onClick={() =>
-                          void copyWithFlash("uri", exportUri, "otpauth URI")
-                        }
-                      >
-                        {copiedKey === "uri" ? (
-                          <CheckIcon className="text-ok-icon" aria-hidden />
-                        ) : (
-                          <CopyIcon aria-hidden />
-                        )}
-                      </InputGroupButton>
+                        onCopy={(val) => copySecret(val, "otpauth URI")}
+                      />
                     </InputGroupAddon>
                   </InputGroup>
                 </Field>
@@ -774,24 +875,24 @@ export function TotpEditorDialog({
         </form>
         <LeaveGuardDialog
           guard={closeGuard}
-          changes={form.changes.map((c) => c.label)}
+          description={
+            saving
+              ? "Your changes are currently being encrypted and saved."
+              : undefined
+          }
+          changes={leaveChanges}
         />
         {entry && onDelete ? (
           <ConfirmDialog
             open={confirmDeleteOpen}
             onOpenChange={setConfirmDeleteOpen}
-            title={`Delete "${entry.issuer}"?`}
+            title={`Delete "${labelWithAccount}"?`}
             description="Removed TOTP keys can still be recovered from an encrypted server revision snapshot."
             action="Delete TOTP key"
             destructive
             onConfirm={async () => {
               await onDelete(entry)
-              form.saveAs(draftFromTotp(null))
               onOpenChange(false)
-              toast.add({
-                title: `Deleted "${entry.issuer}"`,
-                type: "success",
-              })
             }}
           />
         ) : null}

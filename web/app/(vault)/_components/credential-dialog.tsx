@@ -11,6 +11,7 @@ import {
 
 import { ActionButton } from "@/components/kit/action-button"
 import { ConfirmDialog } from "@/components/kit/confirm-dialog"
+import { useFormPopoverLayout } from "@/components/kit/form-bar"
 import { DialogError } from "@/components/kit/form-errors"
 import { FormField } from "@/components/kit/form-layout"
 import { type FormSpec, useFormState } from "@/components/kit/form-state"
@@ -33,18 +34,27 @@ import { InputGroupButton } from "@/components/ui/input-group"
 import {
   Popover,
   PopoverContent,
+  PopoverHeader,
+  PopoverTitle,
   PopoverTrigger,
 } from "@/components/ui/popover"
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/ui/toast"
 import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
+import {
   DEFAULT_PASSWORD_GEN_OPTIONS,
   assessPassphraseStrength,
   generatePassword,
 } from "@/lib/crypto/password"
 import type { CredentialEntry } from "@/lib/crypto/vault-schema"
+import { applyTagSuggestion, suggestTags } from "@/lib/tag-suggestions"
 import { useSecretCopy } from "@/lib/use-clipboard-clear"
+import { cn } from "@/lib/utils"
 import { describeVaultError } from "@/lib/vault-store"
 
 import { PasswordInput } from "./password-input"
@@ -57,6 +67,17 @@ type CredentialDraft = {
   url: string
   tags: string
   notes: string
+}
+
+function parseTags(raw: string): string[] {
+  return Array.from(
+    new Set(
+      raw
+        .split(",")
+        .map((t) => t.trim())
+        .filter(Boolean)
+    )
+  )
 }
 
 const SPEC: FormSpec<CredentialDraft> = {
@@ -111,17 +132,6 @@ function draftFromEntry(entry: CredentialEntry | null): CredentialDraft {
   }
 }
 
-function parseTags(raw: string): string[] {
-  return Array.from(
-    new Set(
-      raw
-        .split(",")
-        .map((t) => t.trim())
-        .filter(Boolean)
-    )
-  )
-}
-
 export function CredentialEditorDialog({
   open,
   session,
@@ -154,6 +164,7 @@ export function CredentialEditorDialog({
   )
   const [showPassword, setShowPassword] = React.useState(false)
   const [copiedPassword, setCopiedPassword] = React.useState(false)
+  const [genPopoverOpen, setGenPopoverOpen] = React.useState(false)
   const [genLength, setGenLength] = React.useState(
     DEFAULT_PASSWORD_GEN_OPTIONS.length
   )
@@ -171,21 +182,40 @@ export function CredentialEditorDialog({
   )
   const [saving, setSaving] = React.useState(false)
   const [confirmDeleteOpen, setConfirmDeleteOpen] = React.useState(false)
+
   const copyTimerRef = React.useRef<number | null>(null)
+  const genMaskTimerRef = React.useRef<number | null>(null)
+  const genTriggerRef = React.useRef<HTMLButtonElement>(null)
+  const tagsInputRef = React.useRef<HTMLInputElement>(null)
+
+  const genPopoverLayout = useFormPopoverLayout({
+    open: genPopoverOpen,
+    onAutoClose: () => setGenPopoverOpen(false),
+    triggerRef: genTriggerRef,
+  })
 
   React.useEffect(
     () => () => {
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current)
       }
+      if (genMaskTimerRef.current !== null) {
+        window.clearTimeout(genMaskTimerRef.current)
+      }
     },
     []
   )
 
+  // Reset form AND all auxiliary state immediately on monotonic session change
+  // so rapid close/reopen never leaks plaintext reveal or confirm state.
   const [lastSession, setLastSession] = React.useState(session)
   if (lastSession !== session) {
     setLastSession(session)
     form.saveAs(draftFromEntry(entry))
+    setShowPassword(false)
+    setCopiedPassword(false)
+    setGenPopoverOpen(false)
+    setConfirmDeleteOpen(false)
   }
 
   const guardedOnOpenChange = React.useCallback(
@@ -213,6 +243,13 @@ export function CredentialEditorDialog({
     })
     form.set("password", next)
     setShowPassword(true)
+    if (genMaskTimerRef.current !== null) {
+      window.clearTimeout(genMaskTimerRef.current)
+    }
+    genMaskTimerRef.current = window.setTimeout(() => {
+      setShowPassword(false)
+      genMaskTimerRef.current = null
+    }, 15_000)
   }
 
   async function handleCopyDraftPassword() {
@@ -230,9 +267,8 @@ export function CredentialEditorDialog({
   }
 
   function addQuickTag(tag: string) {
-    const current = parseTags(form.draft.tags)
-    if (current.includes(tag)) return
-    form.set("tags", [...current, tag].join(", "))
+    form.set("tags", applyTagSuggestion(form.draft.tags, tag, existingTags))
+    tagsInputRef.current?.focus()
   }
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
@@ -240,6 +276,8 @@ export function CredentialEditorDialog({
     if (saving) return
     if (!form.check()) return
 
+    setShowPassword(false)
+    setGenPopoverOpen(false)
     setSaving(true)
     try {
       const draft = form.draft
@@ -268,14 +306,12 @@ export function CredentialEditorDialog({
     }
   }
 
-  const draftTags = parseTags(form.draft.tags)
-  const suggestedTags = existingTags
-    .filter((t) => !draftTags.includes(t))
-    .slice(0, 8)
+  const suggestedTags = suggestTags(existingTags, form.draft.tags, 8)
+  const hasPassword = form.draft.password.length > 0
   const passwordStrength = assessPassphraseStrength(form.draft.password)
   const strengthLook = statusOf(
     STRENGTH_STATUS,
-    strengthKeyOf(passwordStrength.score, form.draft.password.length > 0)
+    strengthKeyOf(passwordStrength.score, hasPassword)
   )
 
   return (
@@ -287,6 +323,7 @@ export function CredentialEditorDialog({
           form.discard()
           setShowPassword(false)
           setCopiedPassword(false)
+          setGenPopoverOpen(false)
           setConfirmDeleteOpen(false)
           onExited?.()
         }
@@ -345,10 +382,10 @@ export function CredentialEditorDialog({
               <FormField form={form} name="password" id={`${id}-password`}>
                 {({ id: fieldId, value, onChange, invalid }) => (
                   <div className="grid gap-1.5">
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5 sm:flex-nowrap">
                       <PasswordInput
                         id={fieldId}
-                        className="min-w-0 flex-1"
+                        className="min-w-44 flex-1"
                         autoComplete="new-password"
                         mono
                         busy={saving}
@@ -360,61 +397,94 @@ export function CredentialEditorDialog({
                         value={value}
                         onChange={onChange}
                         endAddon={
-                          value ? (
-                            <InputGroupButton
-                              type="button"
-                              size="icon-xs"
-                              disabled={saving}
-                              aria-label="Copy password"
-                              onClick={() => void handleCopyDraftPassword()}
-                            >
-                              {copiedPassword ? (
-                                <CheckIcon
-                                  className="text-ok-icon"
-                                  aria-hidden
-                                />
-                              ) : (
-                                <CopyIcon aria-hidden />
-                              )}
-                            </InputGroupButton>
-                          ) : null
+                          <Tooltip>
+                            <TooltipTrigger
+                              closeOnClick={false}
+                              render={
+                                <InputGroupButton
+                                  type="button"
+                                  size="icon-xs"
+                                  disabled={saving || !value}
+                                  aria-label="Copy password"
+                                  onClick={() => void handleCopyDraftPassword()}
+                                >
+                                  <span
+                                    aria-hidden
+                                    className="inline-grid place-items-center"
+                                  >
+                                    <CopyIcon
+                                      className={cn(
+                                        "col-start-1 row-start-1 transition-[scale,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]",
+                                        copiedPassword
+                                          ? "scale-50 opacity-0"
+                                          : "scale-100 opacity-100"
+                                      )}
+                                    />
+                                    <CheckIcon
+                                      data-copy-tick=""
+                                      className={cn(
+                                        "col-start-1 row-start-1 text-ok-icon transition-[scale,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]",
+                                        copiedPassword
+                                          ? "scale-100 opacity-100"
+                                          : "scale-50 opacity-0"
+                                      )}
+                                    />
+                                  </span>
+                                </InputGroupButton>
+                              }
+                            />
+                            <TooltipContent>
+                              {copiedPassword ? "Copied" : "Copy password"}
+                            </TooltipContent>
+                          </Tooltip>
                         }
                       />
-                      <Button
-                        type="button"
-                        variant="outline"
-                        disabled={saving}
-                        className="max-sm:h-10 pointer-coarse:h-10"
-                        onClick={handleGeneratePassword}
-                      >
-                        <DicesIcon data-icon="inline-start" aria-hidden />
-                        Generate
-                      </Button>
-                      <Popover>
-                        <PopoverTrigger
-                          render={
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="icon"
-                              disabled={saving}
-                              className="max-sm:size-10 pointer-coarse:size-10"
-                              aria-label="Password generator options"
-                            />
-                          }
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          disabled={saving}
+                          className="max-sm:h-10 pointer-coarse:h-10"
+                          onClick={handleGeneratePassword}
                         >
-                          <SlidersHorizontalIcon aria-hidden />
-                        </PopoverTrigger>
-                        <PopoverContent align="end">
-                          <div className="grid gap-3">
+                          <DicesIcon data-icon="inline-start" aria-hidden />
+                          Generate
+                        </Button>
+                        <Popover
+                          open={genPopoverOpen}
+                          onOpenChange={setGenPopoverOpen}
+                        >
+                          <PopoverTrigger
+                            render={
+                              <Button
+                                ref={genTriggerRef}
+                                type="button"
+                                variant="outline"
+                                size="icon"
+                                disabled={saving}
+                                className="max-sm:size-10 pointer-coarse:size-10"
+                                aria-label="Password generator options"
+                              />
+                            }
+                          >
+                            <SlidersHorizontalIcon aria-hidden />
+                          </PopoverTrigger>
+                          <PopoverContent
+                            align="end"
+                            collisionPadding={genPopoverLayout.collisionPadding}
+                            className="grid gap-3"
+                          >
+                            <PopoverHeader>
+                              <PopoverTitle>Password generator</PopoverTitle>
+                            </PopoverHeader>
                             <Field>
                               <FieldLabel htmlFor={`${id}-gen-len`}>
                                 Length
                               </FieldLabel>
                               <NumberField
                                 id={`${id}-gen-len`}
-                                min={12}
-                                max={64}
+                                min={8}
+                                max={128}
                                 step={1}
                                 unit="chars"
                                 value={genLength}
@@ -462,7 +532,7 @@ export function CredentialEditorDialog({
                             <Field orientation="horizontal">
                               <FieldContent>
                                 <FieldLabel htmlFor={`${id}-gen-amb`}>
-                                  Exclude ambiguous (O0l1)
+                                  Exclude ambiguous (O0l1I)
                                 </FieldLabel>
                               </FieldContent>
                               <Switch
@@ -471,24 +541,46 @@ export function CredentialEditorDialog({
                                 onCheckedChange={setGenNoAmbiguous}
                               />
                             </Field>
-                          </div>
-                        </PopoverContent>
-                      </Popover>
-                    </div>
-                    {value ? (
-                      <div className="flex items-center justify-between gap-2">
-                        <StatusBadge look={strengthLook} size="compact" />
-                        <span className="text-xs text-muted-foreground tabular-nums">
-                          {value.length} chars · ~{passwordStrength.entropyBits}{" "}
-                          bits
-                        </span>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={handleGeneratePassword}
+                            >
+                              <DicesIcon data-icon="inline-start" aria-hidden />
+                              Generate now
+                            </Button>
+                          </PopoverContent>
+                        </Popover>
                       </div>
-                    ) : null}
+                    </div>
+                    {/* Reserved fixed height prevents a 26px layout jump on first keystroke */}
+                    <div className="flex min-h-5 items-center justify-between gap-2">
+                      {hasPassword ? (
+                        <>
+                          <StatusBadge look={strengthLook} size="compact" />
+                          <span className="text-xs text-muted-foreground tabular-nums">
+                            {value.length} chars · ~{passwordStrength.entropyBits}{" "}
+                            bits
+                          </span>
+                        </>
+                      ) : (
+                        <span className="text-xs text-muted-foreground">
+                          Use Generate or enter a password
+                        </span>
+                      )}
+                    </div>
                   </div>
                 )}
               </FormField>
 
-              <FormField form={form} name="url" id={`${id}-url`} optional>
+              <FormField
+                form={form}
+                name="url"
+                id={`${id}-url`}
+                hint="Include https:// or http://"
+                optional
+              >
                 {({ id: fieldId, value, onChange, invalid }) => (
                   <Input
                     id={fieldId}
@@ -506,23 +598,21 @@ export function CredentialEditorDialog({
                 )}
               </FormField>
 
-              <FormField
-                form={form}
-                name="tags"
-                id={`${id}-tags`}
-                hint="Comma-separated labels"
-                optional
-              >
+              <FormField form={form} name="tags" id={`${id}-tags`} optional>
                 {({ id: fieldId, value, onChange }) => (
                   <div className="grid gap-1.5">
                     <Input
+                      ref={tagsInputRef}
                       id={fieldId}
                       disabled={saving}
                       value={value}
                       onChange={(e) => onChange(e.target.value)}
                     />
+                    <span className="text-xs text-muted-foreground">
+                      Comma-separated labels
+                    </span>
                     {suggestedTags.length > 0 ? (
-                      <div className="flex flex-wrap items-center gap-1">
+                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5 pointer-coarse:gap-x-2 pointer-coarse:gap-y-4">
                         {suggestedTags.map((tag) => (
                           <Button
                             key={tag}
@@ -594,6 +684,11 @@ export function CredentialEditorDialog({
         </form>
         <LeaveGuardDialog
           guard={closeGuard}
+          description={
+            saving
+              ? "Your changes are currently being encrypted and saved."
+              : undefined
+          }
           changes={form.changes.map((c) => c.label)}
         />
         {entry && onDelete ? (
@@ -606,12 +701,7 @@ export function CredentialEditorDialog({
             destructive
             onConfirm={async () => {
               await onDelete(entry)
-              form.saveAs(draftFromEntry(null))
               onOpenChange(false)
-              toast.add({
-                title: `Deleted "${entry.title}"`,
-                type: "success",
-              })
             }}
           />
         ) : null}

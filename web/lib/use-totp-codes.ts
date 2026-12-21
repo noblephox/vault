@@ -12,12 +12,17 @@ import {
 import type { TotpEntry } from "@/lib/crypto/vault-schema"
 
 export type LiveTotpCode = TotpCodeResult & {
-  /** True on the first tick of a fresh TOTP period so bars snap cleanly to 100%. */
+  /** True on the first tick of a fresh TOTP period or after a clock jump so bars snap cleanly. */
   justRolled: boolean
+  /** The following period's raw code (set by `useTotpCodes`). */
+  nextCode?: string
+  /** The following period's code, formatted (set by `useTotpCodes`). */
+  nextFormatted?: string
 }
 
 const listeners = new Set<() => void>()
 let currentEpochSec = 0
+let lastTickGapSec = 1
 let timeoutId: number | null = null
 
 function scheduleNextBoundary() {
@@ -25,6 +30,8 @@ function scheduleNextBoundary() {
   const now = Date.now()
   const nextSec = Math.floor(now / 1000)
   if (nextSec !== currentEpochSec) {
+    lastTickGapSec =
+      currentEpochSec > 0 ? Math.abs(nextSec - currentEpochSec) : 0
     currentEpochSec = nextSec
     for (const fn of listeners) fn()
   }
@@ -35,6 +42,7 @@ function scheduleNextBoundary() {
 function subscribeClock(listener: () => void): () => void {
   listeners.add(listener)
   if (typeof window !== "undefined" && timeoutId === null) {
+    lastTickGapSec = 0
     currentEpochSec = Math.floor(Date.now() / 1000)
     const delayMs = 1000 - (Date.now() % 1000) + 10
     timeoutId = window.setTimeout(scheduleNextBoundary, delayMs)
@@ -44,6 +52,8 @@ function subscribeClock(listener: () => void): () => void {
     if (listeners.size === 0 && timeoutId !== null) {
       window.clearTimeout(timeoutId)
       timeoutId = null
+      currentEpochSec = 0
+      lastTickGapSec = 0
     }
   }
 }
@@ -57,7 +67,7 @@ function getClientClockSec(): number {
 
 /**
  * Shared wall-clock epoch second hook aligned to exact second boundaries.
- * Hydration-safe via `useNow()` server snapshot.
+ * Hydration-safe via `useNow()` server snapshot; resets cleanly when unmounted.
  */
 export function useTotpClockSec(): number {
   const serverNowIso = useNow()
@@ -72,7 +82,7 @@ export function useTotpClockSec(): number {
 }
 
 // Cache HMAC output per (params, counterWindow) so WebCrypto only runs once
-// per 30s period rather than on every 1s UI tick.
+// per period rather than on every 1s UI tick.
 const hmacCache = new Map<string, string>()
 const HMAC_CACHE_MAX = 256
 
@@ -84,14 +94,15 @@ function cacheKey(params: TotpParams, counter: number): string {
 
 async function computeWindowCode(
   params: TotpParams,
-  epochSec: number
+  epochSec: number,
+  forceSnap = false
 ): Promise<LiveTotpCode> {
   const periodSec = Math.max(15, Math.min(120, Math.floor(params.period || 30)))
   const counter = Math.floor(epochSec / periodSec)
   const elapsed = epochSec % periodSec
   const remainingSec = periodSec - elapsed
   const progress = (remainingSec / periodSec) * 100
-  const justRolled = elapsed === 0
+  const justRolled = forceSnap || elapsed === 0 || lastTickGapSec !== 1
 
   const key = cacheKey(params, counter)
   const cached = hmacCache.get(key)
@@ -130,30 +141,43 @@ export function useTotpCodes(
   const epochSec = useTotpClockSec()
   const [codes, setCodes] =
     React.useState<Record<string, LiveTotpCode>>(EMPTY_CODES)
+  const hasLoadedRef = React.useRef(false)
 
   React.useEffect(() => {
     if (entries.length === 0 || epochSec <= 0) return
     let cancelled = false
+    const firstPaint = !hasLoadedRef.current
 
     void Promise.all(
       entries.map(async (entry) => {
         try {
-          const result = await computeWindowCode(
-            {
-              secret: entry.secret,
-              algorithm: entry.algorithm,
-              digits: entry.digits,
-              period: entry.period,
-            },
-            epochSec
+          const params = {
+            secret: entry.secret,
+            algorithm: entry.algorithm,
+            digits: entry.digits,
+            period: entry.period,
+          }
+          const result = await computeWindowCode(params, epochSec, firstPaint)
+          const next = await computeWindowCode(
+            params,
+            epochSec + result.periodSec,
+            true
           )
-          return [entry.id, result] as const
+          return [
+            entry.id,
+            {
+              ...result,
+              nextCode: next.code,
+              nextFormatted: next.formatted,
+            },
+          ] as const
         } catch {
           return null
         }
       })
     ).then((pairs) => {
       if (cancelled) return
+      hasLoadedRef.current = true
       const next: Record<string, LiveTotpCode> = {}
       for (const pair of pairs) {
         if (pair) next[pair[0]] = pair[1]
@@ -171,32 +195,39 @@ export function useTotpCodes(
 
 /**
  * Computes a live preview code for a single TOTP draft using the shared wall-clock.
+ * Tags each result with its parameter signature so stale codes from a prior entry
+ * or parameter set never flash during async WebCrypto calculation.
  */
 export function useSingleTotpPreview(
   params: TotpParams | null
 ): LiveTotpCode | null {
   const epochSec = useTotpClockSec()
-  const [preview, setPreview] = React.useState<LiveTotpCode | null>(null)
   const secret = params?.secret ?? ""
   const algorithm = params?.algorithm ?? "SHA1"
   const digits = params?.digits ?? 6
   const period = params?.period ?? 30
   const active = params !== null
+  const paramsSig = active ? `${secret}|${algorithm}|${digits}|${period}` : ""
+
+  const [state, setState] = React.useState<{
+    sig: string
+    result: LiveTotpCode
+  } | null>(null)
 
   React.useEffect(() => {
     if (!active || !secret || epochSec <= 0) return
     let cancelled = false
     void computeWindowCode({ secret, algorithm, digits, period }, epochSec)
       .then((res) => {
-        if (!cancelled) setPreview(res)
+        if (!cancelled) setState({ sig: paramsSig, result: res })
       })
       .catch(() => {
-        if (!cancelled) setPreview(null)
+        if (!cancelled) setState(null)
       })
     return () => {
       cancelled = true
     }
-  }, [active, secret, algorithm, digits, period, epochSec])
+  }, [active, secret, algorithm, digits, period, epochSec, paramsSig])
 
-  return active ? preview : null
+  return active && state?.sig === paramsSig ? state.result : null
 }

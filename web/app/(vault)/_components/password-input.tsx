@@ -9,7 +9,11 @@ import {
   InputGroupButton,
   InputGroupInput,
 } from "@/components/ui/input-group"
-import { TOUCH_FIELD } from "@/lib/touch-field"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
 
 export type PasswordInputProps = {
@@ -79,8 +83,10 @@ export function PasswordInput({
     }
   }
 
+  const toggleLabel = isRevealed ? hideLabel : showLabel
+
   return (
-    <InputGroup className={cn(TOUCH_FIELD, className)}>
+    <InputGroup className={cn(className)}>
       <InputGroupInput
         ref={inputRef}
         id={id}
@@ -102,23 +108,30 @@ export function PasswordInput({
         data-bwignore="true"
         data-form-type="other"
         translate="no"
-        className={mono ? "font-mono" : undefined}
+        className={mono ? "font-mono text-xs leading-5" : undefined}
       />
       <InputGroupAddon align="inline-end">
-        <InputGroupButton
-          type="button"
-          size="icon-xs"
-          disabled={disabled || busy}
-          aria-label={isRevealed ? hideLabel : showLabel}
-          aria-pressed={isRevealed}
-          onClick={toggle}
-        >
-          {isRevealed ? (
-            <EyeOffIcon aria-hidden />
-          ) : (
-            <EyeIcon aria-hidden />
-          )}
-        </InputGroupButton>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <InputGroupButton
+                type="button"
+                size="icon-xs"
+                disabled={disabled || busy}
+                aria-label={toggleLabel}
+                aria-pressed={isRevealed}
+                onClick={toggle}
+              >
+                {isRevealed ? (
+                  <EyeOffIcon aria-hidden />
+                ) : (
+                  <EyeIcon aria-hidden />
+                )}
+              </InputGroupButton>
+            }
+          />
+          <TooltipContent>{toggleLabel}</TooltipContent>
+        </Tooltip>
         {endAddon}
       </InputGroupAddon>
     </InputGroup>

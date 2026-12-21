@@ -1,0 +1,109 @@
+"use client"
+
+import * as React from "react"
+
+/**
+ * Brand icons for vault entries, from the bundled `simple-icons` set (CC0).
+ *
+ * Zero-knowledge: the whole set is loaded as one lazy, content-hashed chunk
+ * and matched in the browser. Never fetch icons one by one (from this server,
+ * the site itself, or a favicon service): each request would reveal which
+ * services the vault holds.
+ */
+
+export type BrandIcon = { slug: string; title: string; path: string }
+type Index = Map<string, BrandIcon>
+
+const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "")
+
+// Second-level labels under a two-part public suffix (co.uk, com.au, ...).
+const TWO_PART_SUFFIX = /\.(co|com|net|org|gov|ac|edu)\.[a-z]{2}$/
+
+/** The site's own name from a URL: "https://dash.cloudflare.com" -> "cloudflare". */
+export function siteNameOf(url: string): string | null {
+  let host: string
+  try {
+    host = new URL(url).hostname
+  } catch {
+    return null
+  }
+  if (!host.includes(".") || /^[\d.]+$/.test(host) || host.startsWith("["))
+    return null
+  const labels = host.split(".")
+  const idx = TWO_PART_SUFFIX.test(host) ? labels.length - 3 : labels.length - 2
+  return labels[idx] ?? null
+}
+
+/**
+ * Lookup keys, most trusted first: the URL's site name, the whole name, then
+ * the name's first word ("PostgreSQL Primary DB" -> "postgresql").
+ */
+export function brandKeys(name: string, url?: string): string[] {
+  const keys: string[] = []
+  const site = url ? siteNameOf(url) : null
+  if (site) keys.push(norm(site))
+  keys.push(norm(name))
+  const first = name.trim().split(/\s+/)[0]
+  if (first) keys.push(norm(first))
+  return [...new Set(keys.filter((k) => k.length >= 2))]
+}
+
+export function buildBrandIndex(icons: Iterable<unknown>): Index {
+  const index: Index = new Map()
+  for (const value of icons) {
+    if (!value || typeof value !== "object" || !("path" in value)) continue
+    const { slug, title, path } = value as BrandIcon
+    const entry = { slug, title, path }
+    for (const key of [slug, norm(title)])
+      if (key && !index.has(key)) index.set(key, entry)
+  }
+  return index
+}
+
+export function matchBrand(
+  index: Index,
+  name: string,
+  url?: string
+): BrandIcon | null {
+  for (const key of brandKeys(name, url)) {
+    const hit = index.get(key)
+    if (hit) return hit
+  }
+  return null
+}
+
+let indexPromise: Promise<Index> | null = null
+let loadedIndex: Index | null = null
+const listeners = new Set<() => void>()
+
+function subscribe(listener: () => void) {
+  listeners.add(listener)
+  indexPromise ??= import("simple-icons")
+    .then((mod) => buildBrandIndex(Object.values(mod)))
+    .then((index) => {
+      loadedIndex = index
+      for (const fn of listeners) fn()
+      return index
+    })
+    .catch(() => {
+      // Offline or chunk failure: entries keep their letter tiles.
+      indexPromise = null
+      return new Map() as Index
+    })
+  return () => {
+    listeners.delete(listener)
+  }
+}
+
+/** Brand icon for an entry, or null while loading or when nothing matches. */
+export function useBrandIcon(name: string, url?: string): BrandIcon | null {
+  const index = React.useSyncExternalStore(
+    subscribe,
+    () => loadedIndex,
+    () => null
+  )
+  return React.useMemo(
+    () => (index ? matchBrand(index, name, url) : null),
+    [index, name, url]
+  )
+}

@@ -3,22 +3,23 @@
 import * as React from "react"
 import { useSearchParams } from "next/navigation"
 import {
+  ArrowUpDownIcon,
   CheckIcon,
   CopyIcon,
   ExternalLinkIcon,
   EyeIcon,
   EyeOffIcon,
-  FileTextIcon,
-  GlobeIcon,
   KeyRoundIcon,
   PencilIcon,
   PlusIcon,
+  TagIcon,
   Trash2Icon,
 } from "lucide-react"
 
 import { CutText } from "@/components/kit/cut-text"
 import { FilterBar, FilterField, Filtered } from "@/components/kit/filter-bar"
 import { CardGrid } from "@/components/kit/layout"
+import { MultiSelect } from "@/components/kit/multi-select"
 import { OverflowList } from "@/components/kit/overflow-list"
 import { PageHeader } from "@/components/kit/page-header"
 import { RowMenu } from "@/components/kit/row-menu"
@@ -36,6 +37,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
+import { toast } from "@/components/ui/toast"
 import {
   Tooltip,
   TooltipContent,
@@ -43,13 +45,23 @@ import {
 } from "@/components/ui/tooltip"
 import { clearSearchParam, useSearchState } from "@/hooks/use-search-state"
 import type { CredentialEntry } from "@/lib/crypto/vault-schema"
+import { plural } from "@/lib/format"
+import { rankTags } from "@/lib/tag-suggestions"
+import { toastUndo } from "@/components/kit/undo-toast"
 import { useSecretCopy } from "@/lib/use-clipboard-clear"
 import { cn } from "@/lib/utils"
-import { useVault } from "@/lib/vault-store"
+import { describeVaultError, useVault } from "@/lib/vault-store"
 
 import { CredentialEditorDialog } from "./credential-dialog"
+import { EntryIcon } from "./entry-icon"
+import { EntryNotes } from "./entry-notes"
 
 const PASSWORD_AUTO_MASK_MS = 15_000
+
+const SORT_OPTIONS = [
+  { value: "name", label: "Name A-Z" },
+  { value: "updated", label: "Recently updated" },
+]
 
 function safeExternalUrl(raw: string): string | null {
   if (!raw) return null
@@ -84,6 +96,7 @@ function CopyStateIcon({ copied }: { copied: boolean }) {
         )}
       />
       <CheckIcon
+        data-copy-tick=""
         className={cn(
           "col-start-1 row-start-1 size-3.5 text-ok-icon transition-[scale,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]",
           copied ? "scale-100 opacity-100" : "scale-50 opacity-0"
@@ -104,7 +117,7 @@ function CredentialCard({
   onEdit: (entry: CredentialEntry) => void
   onCopy: (value: string, label: string) => Promise<boolean>
   onDelete: (entry: CredentialEntry) => Promise<void>
-  onUndoDelete: (entry: CredentialEntry) => void
+  onUndoDelete: (entry: CredentialEntry) => Promise<void>
 }) {
   const [revealed, setRevealed] = React.useState(false)
   const [copiedField, setCopiedField] = React.useState<"user" | "pass" | null>(
@@ -165,39 +178,44 @@ function CredentialCard({
   return (
     <Card className="flex flex-col overflow-clip">
       <CardHeader>
-        <CardTitle as="h2" className="truncate">
-          {entry.title}
-        </CardTitle>
-        <CardDescription>
-          <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-            {host ? (
-              <>
-                <GlobeIcon className="size-3 shrink-0" aria-hidden />
-                <CutText
-                  className="min-w-0 text-xs text-muted-foreground"
-                  translate="no"
-                >
-                  {host}
-                </CutText>
-                <span aria-hidden>·</span>
-              </>
-            ) : null}
-            <Time
-              iso={entry.updated_at}
-              mode="ago"
-              className="shrink-0 text-xs text-muted-foreground"
-            />
-          </span>
-        </CardDescription>
-        <CardAction>
-          <div className="flex items-center gap-1">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <EntryIcon name={entry.title} url={entry.url} />
+          <div className="flex min-w-0 flex-1 flex-col">
+            <CardTitle as="h2" className="min-w-0">
+              <CutText className="block">{entry.title}</CutText>
+            </CardTitle>
+            <CardDescription className="leading-4">
+              <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+                {host ? (
+                  <>
+                    <CutText
+                      className="min-w-0 text-xs text-muted-foreground"
+                      translate="no"
+                    >
+                      {host}
+                    </CutText>
+                    <span aria-hidden>·</span>
+                  </>
+                ) : null}
+                <Time
+                  iso={entry.updated_at}
+                  mode="ago"
+                  className="shrink-0 text-xs text-muted-foreground"
+                />
+              </span>
+            </CardDescription>
+          </div>
+        </div>
+        <CardAction className="self-center">
+          <div className="flex items-center gap-1 pointer-coarse:gap-3">
             {externalHref && host ? (
               <Tooltip>
                 <TooltipTrigger
                   render={
                     <Button
                       variant="ghost"
-                      size="icon-xs"
+                      size="icon"
+                      className="text-muted-foreground hover:text-foreground"
                       nativeButton={false}
                       render={
                         <a
@@ -216,6 +234,7 @@ function CredentialCard({
               </Tooltip>
             ) : null}
             <RowMenu
+              size="icon"
               label={`Actions for ${entry.title}`}
               items={[
                 {
@@ -251,61 +270,80 @@ function CredentialCard({
 
       <CardContent className="flex flex-1 flex-col">
         <div className="flex flex-1 flex-col gap-3">
-          <div className="flex flex-col gap-1.5">
+          {/* Option A: Refined recessed secret well with unified size-7 icon axis */}
+          <div className="grid divide-y divide-border overflow-clip rounded-lg border border-border bg-control-readonly">
             {entry.username ? (
-              <button
-                type="button"
-                aria-label={`Copy ${entry.title} username`}
-                onClick={() =>
-                  void handleCopy("user", entry.username, "username")
-                }
-                className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-border bg-control px-2.5 py-1.5 text-left transition-colors hover:bg-control-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-              >
-                <span className="min-w-0 flex-1">
-                  <span className="block text-xs text-muted-foreground">
-                    Username
-                  </span>
-                  <CutText
-                    className="block font-mono text-xs text-foreground"
-                    translate="no"
-                  >
-                    {entry.username}
-                  </CutText>
-                </span>
-                <span className="flex size-6 shrink-0 items-center justify-center text-muted-foreground">
-                  <CopyStateIcon copied={copiedField === "user"} />
-                </span>
-              </button>
+              <Tooltip>
+                <TooltipTrigger
+                  closeOnClick={false}
+                  render={
+                    <button
+                      type="button"
+                      aria-label={`Copy ${entry.title} username`}
+                      onClick={() =>
+                        void handleCopy("user", entry.username, "username")
+                      }
+                      className="group/row flex w-full cursor-pointer items-center justify-between gap-2 py-1.5 pr-1.5 pl-2.5 text-left transition-colors hover:bg-control-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
+                    >
+                      <span className="min-w-0 flex-1 space-y-0.5">
+                        <span className="block text-xs leading-4 text-muted-foreground">
+                          Username
+                        </span>
+                        <CutText
+                          className="block font-mono text-xs leading-4 font-medium text-foreground"
+                          translate="no"
+                        >
+                          {entry.username}
+                        </CutText>
+                      </span>
+                      <span className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors group-hover/row:text-foreground">
+                        <CopyStateIcon copied={copiedField === "user"} />
+                      </span>
+                    </button>
+                  }
+                />
+                <TooltipContent>
+                  {copiedField === "user" ? "Copied" : "Copy username"}
+                </TooltipContent>
+              </Tooltip>
             ) : null}
 
-            {/* Option B click-to-copy row with both Eye and Copy inside the same field */}
-            <div className="flex items-center gap-1 rounded-lg border border-border bg-control transition-colors hover:bg-control-hover">
-              <button
-                type="button"
-                aria-label={`Copy ${entry.title} password`}
-                onClick={() =>
-                  void handleCopy("pass", entry.password, "password")
-                }
-                className="min-w-0 flex-1 cursor-pointer rounded-l-lg px-2.5 py-1.5 text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
-              >
-                <span className="block text-xs text-muted-foreground">
-                  Password
-                </span>
-                <CutText
-                  className="block font-mono text-xs text-foreground"
-                  translate="no"
-                >
-                  {revealed ? entry.password : "••••••••••••"}
-                </CutText>
-              </button>
-              <div className="flex shrink-0 items-center gap-1 pr-1.5 pointer-coarse:gap-2">
+            {/* Password row: readable/selectable when revealed; both Eye & Copy inside the same field */}
+            <div className="flex items-center gap-1 py-1.5 pr-1.5 pl-2.5">
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <div className="flex items-center gap-1.5 text-xs leading-4 text-muted-foreground">
+                  <span>Password</span>
+                  {revealed ? (
+                    <span className="text-xs text-warn-label tabular-nums">
+                      · 15s
+                    </span>
+                  ) : null}
+                </div>
+                {revealed ? (
+                  <span
+                    className="block font-mono text-xs leading-4 font-medium break-all text-foreground select-text"
+                    translate="no"
+                  >
+                    {entry.password}
+                  </span>
+                ) : (
+                  <span
+                    className="block font-mono text-xs leading-4 text-muted-foreground"
+                    translate="no"
+                  >
+                    ••••••••••••
+                  </span>
+                )}
+              </div>
+              <div className="flex shrink-0 items-center gap-1 pointer-coarse:gap-3">
                 <Tooltip>
                   <TooltipTrigger
                     render={
                       <Button
                         type="button"
                         variant="ghost"
-                        size="icon-xs"
+                        size="icon-sm"
+                        className="text-muted-foreground hover:text-foreground"
                         aria-label={
                           revealed
                             ? `Hide ${entry.title} password`
@@ -333,7 +371,8 @@ function CredentialCard({
                       <Button
                         type="button"
                         variant="ghost"
-                        size="icon-xs"
+                        size="icon-sm"
+                        className="text-muted-foreground hover:text-foreground"
                         aria-label={`Copy ${entry.title} password`}
                         onClick={() =>
                           void handleCopy("pass", entry.password, "password")
@@ -355,7 +394,7 @@ function CredentialCard({
             <div className="mt-auto flex items-center justify-between gap-2">
               <div className="min-w-0 flex-1">
                 {entry.tags.length > 0 ? (
-                  <OverflowList max={3} noun="tags">
+                  <OverflowList max={3} lines={1} noun="tags">
                     {entry.tags.map((tag) => (
                       <Tag key={tag}>{tag}</Tag>
                     ))}
@@ -363,14 +402,18 @@ function CredentialCard({
                 ) : null}
               </div>
               {hasNotes ? (
-                <span className="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
-                  <FileTextIcon className="size-3" aria-hidden />
-                  Notes
-                </span>
+                <EntryNotes name={entry.title} notes={entry.notes} />
               ) : null}
             </div>
           ) : null}
         </div>
+        <span className="sr-only" aria-live="polite">
+          {copiedField === "user"
+            ? `Copied ${entry.title} username`
+            : copiedField === "pass"
+              ? `Copied ${entry.title} password`
+              : ""}
+        </span>
       </CardContent>
     </Card>
   )
@@ -378,15 +421,16 @@ function CredentialCard({
 
 export function CredentialsScreen() {
   const searchParams = useSearchParams()
-  const [params, setParams, resetFilters] = useSearchState({ q: "", tag: "" })
+  const [params, setParams, resetFilters] = useSearchState({
+    q: "",
+    tags: "",
+    sort: "name",
+  })
   const { payload, upsertCredential, deleteCredentials } = useVault()
   const copySecret = useSecretCopy()
 
   const credentials = React.useMemo(
-    () =>
-      [...(payload?.credentials ?? [])].sort((a, b) =>
-        a.title.localeCompare(b.title)
-      ),
+    () => payload?.credentials ?? [],
     [payload]
   )
 
@@ -395,20 +439,45 @@ export function CredentialsScreen() {
   const [editingEntry, setEditingEntry] =
     React.useState<CredentialEntry | null>(null)
 
-  const allTags = React.useMemo(() => {
-    const set = new Set<string>()
+  const tagCounts = React.useMemo(() => {
+    const counts = new Map<string, number>()
     for (const c of credentials) {
-      for (const t of c.tags) set.add(t)
+      for (const t of new Set(c.tags)) {
+        counts.set(t, (counts.get(t) ?? 0) + 1)
+      }
     }
-    return [...set].sort((a, b) => a.localeCompare(b))
+    return [...counts.entries()].sort((a, b) => a[0].localeCompare(b[0]))
   }, [credentials])
 
-  // Clear orphaned tag filter if the last credential holding that tag was removed.
+  const allTagNames = React.useMemo(
+    () => tagCounts.map(([tag]) => tag),
+    [tagCounts]
+  )
+
+  const selectedTags = React.useMemo(
+    () =>
+      params.tags
+        ? params.tags
+            .split(",")
+            .map((t) => t.trim())
+            .filter((t) => t && allTagNames.includes(t))
+        : [],
+    [params.tags, allTagNames]
+  )
+
+  // Drop stale tag query tokens when entries holding them are removed.
   React.useEffect(() => {
-    if (params.tag && !allTags.includes(params.tag)) {
-      setParams({ tag: "" })
+    const cleaned = selectedTags.join(",")
+    if (params.tags !== cleaned) {
+      setParams({ tags: cleaned })
     }
-  }, [params.tag, allTags, setParams])
+  }, [params.tags, selectedTags, setParams])
+
+  // Dialog tag suggestions: most used first (lib/tag-suggestions.ts).
+  const rankedTags = React.useMemo(
+    () => rankTags(credentials.map((e) => e.tags)),
+    [credentials]
+  )
 
   // Open create dialog when navigated via `/credentials?new=1` (e.g. from ⌘K)
   // and immediately strip `?new=1` so page reload does not re-open it.
@@ -426,10 +495,17 @@ export function CredentialsScreen() {
     if (wantNew) clearSearchParam("new")
   }, [wantNew])
 
+  const sortMode = params.sort === "updated" ? "updated" : "name"
+
   const filtered = React.useMemo(() => {
     const needle = params.q.trim().toLowerCase()
-    return credentials.filter((c) => {
-      if (params.tag && !c.tags.includes(params.tag)) return false
+    const list = credentials.filter((c) => {
+      if (
+        selectedTags.length > 0 &&
+        !selectedTags.some((t) => c.tags.includes(t))
+      ) {
+        return false
+      }
       if (!needle) return true
       return (
         c.title.toLowerCase().includes(needle) ||
@@ -439,9 +515,45 @@ export function CredentialsScreen() {
         c.tags.some((t) => t.toLowerCase().includes(needle))
       )
     })
-  }, [credentials, params.q, params.tag])
+    return [...list].sort((a, b) => {
+      if (sortMode === "updated") {
+        const cmp = b.updated_at.localeCompare(a.updated_at)
+        if (cmp !== 0) return cmp
+      }
+      const byTitle = a.title.localeCompare(b.title)
+      if (byTitle !== 0) return byTitle
+      return a.username.localeCompare(b.username)
+    })
+  }, [credentials, params.q, selectedTags, sortMode])
 
-  const activeFilters = (params.q.trim() ? 1 : 0) + (params.tag ? 1 : 0)
+  const activeFilters =
+    (params.q.trim() ? 1 : 0) + (selectedTags.length > 0 ? 1 : 0)
+
+  const handleRestoreCredential = React.useCallback(
+    async (target: CredentialEntry) => {
+      try {
+        await upsertCredential({
+          id: target.id,
+          title: target.title,
+          username: target.username,
+          password: target.password,
+          url: target.url,
+          notes: target.notes,
+          tags: target.tags,
+          favorite: target.favorite,
+          created_at: target.created_at,
+          updated_at: target.updated_at,
+        })
+      } catch (caught) {
+        toast.add({
+          title: `Couldn’t restore "${target.title}"`,
+          description: describeVaultError(caught),
+          type: "error",
+        })
+      }
+    },
+    [upsertCredential]
+  )
 
   function openCreate() {
     setEditingEntry(null)
@@ -455,10 +567,24 @@ export function CredentialsScreen() {
     setEditorOpen(true)
   }
 
+  const countLabel =
+    credentials.length === 0
+      ? null
+      : activeFilters > 0
+        ? `${filtered.length} of ${credentials.length}`
+        : plural(credentials.length, "credential")
+
   return (
     <>
       <PageHeader
         title="Credentials"
+        meta={
+          countLabel ? (
+            <span className="text-xs text-muted-foreground tabular-nums">
+              {countLabel}
+            </span>
+          ) : undefined
+        }
         actions={
           <Button onClick={openCreate}>
             <PlusIcon data-icon="inline-start" aria-hidden />
@@ -494,29 +620,48 @@ export function CredentialsScreen() {
                 />
               }
             >
-              {allTags.length > 0 ? (
+              {tagCounts.length > 0 ? (
                 <FilterField
                   id="cred-tag"
-                  label="Tag"
-                  active={Boolean(params.tag)}
-                  onClear={() => setParams({ tag: "" })}
+                  label="Tags"
+                  active={selectedTags.length > 0}
+                  onClear={() => setParams({ tags: "" })}
                 >
-                  <SelectField
+                  <MultiSelect
                     id="cred-tag"
                     labelledBy="cred-tag-label"
-                    value={params.tag || null}
-                    options={allTags.map((t) => ({ value: t, label: t }))}
-                    onValueChange={(val) => setParams({ tag: val ?? "" })}
+                    noun="tags"
+                    icon={<TagIcon aria-hidden />}
+                    value={selectedTags}
+                    options={tagCounts.map(([tag, count]) => ({
+                      value: tag,
+                      label: tag,
+                      count,
+                    }))}
+                    onChange={(next) => setParams({ tags: next.join(",") })}
                   />
                 </FilterField>
               ) : null}
+
+              <FilterField id="cred-sort" label="Sort" active>
+                <SelectField
+                  id="cred-sort"
+                  labelledBy="cred-sort-label"
+                  icon={<ArrowUpDownIcon aria-hidden />}
+                  value={sortMode}
+                  options={SORT_OPTIONS}
+                  onValueChange={(val) =>
+                    setParams({ sort: val === "updated" ? "updated" : "name" })
+                  }
+                />
+              </FilterField>
             </FilterBar>
           }
         >
           {filtered.length === 0 ? (
             <NoMatches what="credentials" />
           ) : (
-            <CardGrid density="entries" cols={3}>
+            <CardGrid density="entries" cols={4} min="16rem">
               {filtered.map((entry) => (
                 <CredentialCard
                   key={entry.id}
@@ -524,9 +669,7 @@ export function CredentialsScreen() {
                   onEdit={openEdit}
                   onCopy={copySecret}
                   onDelete={(target) => deleteCredentials([target.id])}
-                  onUndoDelete={(target) => {
-                    void upsertCredential(target)
-                  }}
+                  onUndoDelete={handleRestoreCredential}
                 />
               ))}
             </CardGrid>
@@ -538,7 +681,7 @@ export function CredentialsScreen() {
         open={editorOpen}
         session={editorSession}
         entry={editingEntry}
-        existingTags={allTags}
+        existingTags={rankedTags}
         onOpenChange={setEditorOpen}
         onExited={() => setEditingEntry(null)}
         onSave={async (data) => {
@@ -546,6 +689,10 @@ export function CredentialsScreen() {
         }}
         onDelete={async (target) => {
           await deleteCredentials([target.id])
+          toastUndo({
+            title: `Deleted "${target.title}"`,
+            onUndo: () => handleRestoreCredential(target),
+          })
         }}
       />
     </>

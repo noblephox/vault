@@ -30,24 +30,30 @@ export function strengthKeyOf(score: number, hasValue: boolean) {
 
 function segmentToneClass(score: number, active: boolean) {
   if (!active) return "bg-track"
-  if (score <= 1) return "bg-danger"
-  if (score === 2) return "bg-warn"
-  if (score === 3) return "bg-info"
-  return "bg-ok"
+  if (score <= 1) return "bg-chart-danger"
+  if (score === 2) return "bg-chart-warn"
+  if (score === 3) return "bg-chart-info"
+  return "bg-chart-ok"
 }
 
 /**
- * 4-segment semantic passphrase strength meter (Option A from vault-ui-ux-r1).
- * Always renders at a fixed height so layout never shifts as the user types.
+ * 4-segment semantic passphrase strength meter (Option A from vault-ui-ux-r2).
+ * Calm empty state (no "Not set" pill noise) while keeping a fixed vertical
+ * footprint so layout never shifts as the user types.
  */
 export function PasswordStrength({
   passphrase,
+  label = "Passphrase strength",
   emptyHint = "Use at least 10 characters; keys derive locally with Argon2id.",
   showHint = true,
+  hideDescription = false,
 }: {
   passphrase: string
+  label?: string
   emptyHint?: string
   showHint?: boolean
+  /** Suppresses FieldDescription while a sibling FieldError is shown. */
+  hideDescription?: boolean
 }) {
   const strength = assessPassphraseStrength(passphrase)
   const hasValue = passphrase.length > 0
@@ -56,20 +62,26 @@ export function PasswordStrength({
 
   return (
     <div className="grid gap-1.5 pt-1">
-      <div className="flex items-center justify-between gap-2">
-        <StatusBadge look={look} />
+      <div className="flex min-h-5 items-center justify-between gap-2">
+        {hasValue ? (
+          <StatusBadge look={look} size="compact" />
+        ) : (
+          <span className="text-xs text-muted-foreground">
+            Minimum 10 characters
+          </span>
+        )}
         <span className="text-xs text-muted-foreground tabular-nums">
-          {hasValue ? `~${strength.entropyBits} bits` : "10+ characters"}
+          {hasValue ? `~${strength.entropyBits} bits` : "Argon2id"}
         </span>
       </div>
       <div
         role="meter"
-        aria-label="Passphrase strength"
+        aria-label={label}
         aria-valuemin={0}
         aria-valuemax={4}
         aria-valuenow={hasValue ? strength.score : 0}
         aria-valuetext={
-          hasValue ? `${look.label} (${strength.score} of 4)` : "Not set"
+          hasValue ? `${look.label} (${strength.score} of 4)` : "Not entered"
         }
         className="grid grid-cols-4 gap-1"
       >
@@ -83,7 +95,7 @@ export function PasswordStrength({
           />
         ))}
       </div>
-      {showHint ? (
+      {showHint && !hideDescription ? (
         <FieldDescription>
           {hasValue ? strength.hint : emptyHint}
         </FieldDescription>
@@ -102,20 +114,20 @@ export function PassphraseMatchIndicator({
   const matches = confirm.length > 0 && confirm === passphrase
 
   return (
-    <div className="flex items-center justify-between gap-2 text-xs">
-      <span className="text-muted-foreground">Confirmation</span>
+    <div className="flex min-h-4 items-center justify-between gap-2 pt-0.5 text-xs">
+      <span className="text-muted-foreground">
+        {confirm.length > 0 ? "Confirmation" : ""}
+      </span>
       {confirm.length > 0 ? (
         matches ? (
-          <span className="inline-flex items-center gap-1 text-ok-fg">
-            <CheckIcon className="size-3.5" aria-hidden />
+          <span className="inline-flex items-center gap-1 text-ok-label">
+            <CheckIcon className="size-3.5 text-ok-icon" aria-hidden />
             Passphrases match
           </span>
         ) : (
-          <span className="text-danger-fg">Does not match yet</span>
+          <span className="text-danger-label">Does not match yet</span>
         )
-      ) : (
-        <span className="text-muted-foreground">Pending</span>
-      )}
+      ) : null}
     </div>
   )
 }

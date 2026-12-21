@@ -442,5 +442,17 @@ describe("Ashy typography ESLint guardrails (FIX-16)", () => {
       SCREEN_PATH
     )
     expect(badInlineStatus.some((m) => m.message.includes("defineStatuses()"))).toBe(true)
+
+    const badDialogViewportCols = await lint(
+      `export function S() { return <DialogContent><div className="grid sm:grid-cols-3" /></DialogContent> }\n`,
+      SCREEN_PATH
+    )
+    expect(badDialogViewportCols.some((m) => m.message.includes("viewport grid-cols-*"))).toBe(true)
+
+    const badStatusOverride = await lint(
+      `export function S(L: any) { return <StatusBadge look={L.ok}>v3</StatusBadge> }\n`,
+      SCREEN_PATH
+    )
+    expect(badStatusOverride.some((m) => m.message.includes("pass title"))).toBe(true)
   })
 })

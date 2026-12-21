@@ -144,7 +144,7 @@ function VaultPaletteEffects() {
             label: t.issuer,
             secondary: t.account || undefined,
             detail: `${t.digits}d · ${t.period}s`,
-            href: `/authenticator?q=${encodeURIComponent(t.issuer)}`,
+            href: `/authenticator?q=${encodeURIComponent(t.account || t.issuer)}`,
           }))
       },
     }),

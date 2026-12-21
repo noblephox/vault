@@ -19,6 +19,7 @@ export function CopyButton({
   text,
   size,
   variant = "ghost",
+  onCopy,
   className,
   "aria-label": ariaLabel,
 }: {
@@ -29,6 +30,8 @@ export function CopyButton({
   text?: string
   size?: React.ComponentProps<typeof Button>["size"]
   variant?: React.ComponentProps<typeof Button>["variant"]
+  /** Optional custom copy handler (e.g. secret clipboard auto-clear). Return `false` to skip copied tick. */
+  onCopy?: (value: string) => Promise<boolean | void> | boolean | void
   className?: string
   "aria-label"?: string
 }) {
@@ -43,12 +46,17 @@ export function CopyButton({
   )
 
   async function copy() {
-    try {
-      await navigator.clipboard.writeText(value)
-    } catch {
-      // No permission or an insecure context: say so rather than doing nothing.
-      toast.add({ title: `Couldn’t copy ${label}`, type: "error" })
-      return
+    if (onCopy) {
+      const ok = await onCopy(value)
+      if (ok === false) return
+    } else {
+      try {
+        await navigator.clipboard.writeText(value)
+      } catch {
+        // No permission or an insecure context: say so rather than doing nothing.
+        toast.add({ title: `Couldn’t copy ${label}`, type: "error" })
+        return
+      }
     }
     setCopied(true)
     if (timer.current) clearTimeout(timer.current)

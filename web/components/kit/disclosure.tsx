@@ -28,6 +28,8 @@ export function Disclosure({
   meta,
   children,
   defaultOpen = false,
+  open,
+  onOpenChange,
   className,
   contentClassName,
 }: {
@@ -36,12 +38,17 @@ export function Disclosure({
   meta?: React.ReactNode
   children: React.ReactNode
   defaultOpen?: boolean
+  /** Controlled open state (avoids remounting via `key` when toggling from state). */
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
   className?: string
   contentClassName?: string
 }) {
   return (
     <Collapsible
-      defaultOpen={defaultOpen}
+      defaultOpen={open === undefined ? defaultOpen : undefined}
+      open={open}
+      onOpenChange={onOpenChange}
       className={cn("group/disclosure min-w-0", className)}
     >
       {/* Touch: a 40px hit area (`touch-hit`), same look. */}

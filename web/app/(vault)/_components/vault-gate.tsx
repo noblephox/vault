@@ -3,6 +3,7 @@
 import * as React from "react"
 import {
   AlertCircleIcon,
+  AlertTriangleIcon,
   InfoIcon,
   KeyRoundIcon,
   LockIcon,
@@ -10,6 +11,7 @@ import {
   ShieldCheckIcon,
 } from "lucide-react"
 
+import { ActionButton } from "@/components/kit/action-button"
 import { GateShell } from "@/components/kit/gate-shell"
 import { SelectField } from "@/components/kit/select-field"
 import { ErrorState, LoadingState } from "@/components/kit/states"
@@ -30,7 +32,6 @@ import {
   FieldGroup,
   FieldLabel,
 } from "@/components/ui/field"
-import { Spinner } from "@/components/ui/spinner"
 import {
   Tooltip,
   TooltipContent,
@@ -90,12 +91,16 @@ export function VaultGate() {
           </CardContent>
         </Card>
       ) : statusError && !status ? (
-        <ErrorState
-          title="Vault backend unreachable"
-          message={statusError}
-          retrying={statusLoading}
-          onRetry={() => refreshStatus()}
-        />
+        <Card>
+          <CardContent>
+            <ErrorState
+              title="Vault backend unreachable"
+              message={statusError}
+              retrying={statusLoading}
+              onRetry={() => refreshStatus()}
+            />
+          </CardContent>
+        </Card>
       ) : status && !status.initialized ? (
         <InitVaultForm onInit={initializeVault} />
       ) : status && status.initialized ? (
@@ -111,7 +116,18 @@ export function VaultGate() {
           onUnlock={unlockVault}
           onRefresh={() => void refreshStatus()}
         />
-      ) : null}
+      ) : (
+        <Card>
+          <CardContent>
+            <ErrorState
+              title="Vault status unavailable"
+              message="Could not determine vault initialization state."
+              retrying={statusLoading}
+              onRetry={() => refreshStatus()}
+            />
+          </CardContent>
+        </Card>
+      )}
     </GateShell>
   )
 }
@@ -202,7 +218,10 @@ function InitVaultForm({
                 }}
               />
               {passError ? <FieldError>{passError}</FieldError> : null}
-              <PasswordStrength passphrase={passphrase} />
+              <PasswordStrength
+                passphrase={passphrase}
+                hideDescription={Boolean(passError)}
+              />
             </Field>
 
             <Field data-invalid={confirmError ? "true" : undefined}>
@@ -234,11 +253,12 @@ function InitVaultForm({
             </Field>
 
             <Field>
-              <FieldLabel htmlFor={`${id}-kdf`}>
+              <FieldLabel id={`${id}-kdf-label`}>
                 Key derivation hardness
               </FieldLabel>
               <SelectField
                 id={`${id}-kdf`}
+                labelledBy={`${id}-kdf-label`}
                 value={presetId}
                 disabled={busy}
                 options={KDF_PRESETS.map((item) => ({
@@ -253,19 +273,14 @@ function InitVaultForm({
             </Field>
           </FieldGroup>
 
-          <Button type="submit" disabled={busy} className="w-full">
-            {busy ? (
-              <>
-                <Spinner data-slot="spinner" aria-hidden />
-                Deriving key with Argon2id...
-              </>
-            ) : (
-              <>
-                <ShieldCheckIcon data-icon="inline-start" aria-hidden />
-                Create encrypted vault
-              </>
-            )}
-          </Button>
+          <ActionButton
+            type="submit"
+            busy={busy}
+            icon={<ShieldCheckIcon />}
+            className="w-full max-sm:h-10 pointer-coarse:h-10"
+          >
+            Create encrypted vault
+          </ActionButton>
         </form>
       </CardContent>
     </Card>
@@ -313,8 +328,6 @@ function UnlockVaultForm({
     }
   }, [])
 
-  // Single interval anchored to a wall-clock deadline so ticks stay accurate
-  // and auto-clear the rate-limit banner cleanly when the cooldown reaches 0.
   React.useEffect(() => {
     if (cooldownUntil === null) return
     const sync = () => {
@@ -338,6 +351,7 @@ function UnlockVaultForm({
     if (busy || cooldownSec > 0) return
     setError(null)
     setFieldError(null)
+    if (lockedReason) onDismissLockedReason()
 
     if (!passphrase) {
       setFieldError("Enter your master passphrase to unlock the vault.")
@@ -374,9 +388,36 @@ function UnlockVaultForm({
       <CardHeader>
         <CardTitle as="h2">Unlock vault</CardTitle>
         <CardAction>
-          <StatusBadge look={VAULT_META_STATUS.sealed} className="tabular-nums">
-            v{version} · {bytes(blobBytes)}
-          </StatusBadge>
+          <div className="flex items-center gap-1.5">
+            <StatusBadge
+              look={VAULT_META_STATUS.sealed}
+              title={`Sealed · v${version} · ${bytes(blobBytes)}`}
+              className="tabular-nums"
+            >
+              v{version} · {bytes(blobBytes)}
+            </StatusBadge>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    className="text-muted-foreground hover:text-foreground"
+                    aria-label="Refresh vault status"
+                    disabled={busy || statusLoading}
+                    onClick={onRefresh}
+                  >
+                    <RefreshCwIcon
+                      className={cn(statusLoading && "animate-spin")}
+                      aria-hidden
+                    />
+                  </Button>
+                }
+              />
+              <TooltipContent>Refresh vault status</TooltipContent>
+            </Tooltip>
+          </div>
         </CardAction>
       </CardHeader>
       <CardContent>
@@ -394,9 +435,9 @@ function UnlockVaultForm({
 
           {cooldownSec > 0 ? (
             <Alert variant="warn">
-              <AlertCircleIcon aria-hidden />
+              <AlertTriangleIcon aria-hidden />
               <AlertTitle>Too many attempts</AlertTitle>
-              <AlertDescription>
+              <AlertDescription className="tabular-nums">
                 Try again in {cooldownSec}s. You can re-type your passphrase
                 while waiting.
               </AlertDescription>
@@ -409,7 +450,7 @@ function UnlockVaultForm({
             </Alert>
           ) : statusError ? (
             <Alert variant="warn">
-              <AlertCircleIcon aria-hidden />
+              <AlertTriangleIcon aria-hidden />
               <AlertTitle>Status refresh failed</AlertTitle>
               <AlertDescription>{statusError}</AlertDescription>
             </Alert>
@@ -429,61 +470,28 @@ function UnlockVaultForm({
                 setPassphrase(next)
                 setFieldError(null)
                 if (cooldownSec === 0) setError(null)
-                if (lockedReason) onDismissLockedReason()
               }}
             />
-            {fieldError ? <FieldError>{fieldError}</FieldError> : null}
-            <FieldDescription>
-              <span className="font-mono text-xs" translate="no">
-                {kdfSummary}
-              </span>
-            </FieldDescription>
+            {fieldError ? (
+              <FieldError>{fieldError}</FieldError>
+            ) : (
+              <FieldDescription>
+                <span className="font-mono text-xs" translate="no">
+                  {kdfSummary}
+                </span>
+              </FieldDescription>
+            )}
           </Field>
 
-          <div className="flex items-center gap-2">
-            <Button
-              type="submit"
-              disabled={busy || cooldownSec > 0}
-              className="flex-1"
-            >
-              {busy ? (
-                <>
-                  <Spinner data-slot="spinner" aria-hidden />
-                  Deriving key and verifying...
-                </>
-              ) : cooldownSec > 0 ? (
-                <>
-                  <LockIcon data-icon="inline-start" aria-hidden />
-                  Retry in {cooldownSec}s
-                </>
-              ) : (
-                <>
-                  <KeyRoundIcon data-icon="inline-start" aria-hidden />
-                  Unlock vault
-                </>
-              )}
-            </Button>
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="icon"
-                    aria-label="Refresh vault status"
-                    disabled={busy || statusLoading}
-                    onClick={onRefresh}
-                  >
-                    <RefreshCwIcon
-                      className={cn(statusLoading && "animate-spin")}
-                      aria-hidden
-                    />
-                  </Button>
-                }
-              />
-              <TooltipContent>Refresh vault status</TooltipContent>
-            </Tooltip>
-          </div>
+          <ActionButton
+            type="submit"
+            busy={busy}
+            disabled={cooldownSec > 0}
+            icon={cooldownSec > 0 ? <LockIcon /> : <KeyRoundIcon />}
+            className="w-full tabular-nums max-sm:h-10 pointer-coarse:h-10"
+          >
+            {cooldownSec > 0 ? `Retry in ${cooldownSec}s` : "Unlock vault"}
+          </ActionButton>
         </form>
       </CardContent>
     </Card>

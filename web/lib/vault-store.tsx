@@ -100,12 +100,16 @@ export type VaultContextValue = {
   upsertCredential: (
     entry: Omit<CredentialEntry, "id" | "created_at" | "updated_at"> & {
       id?: string
+      created_at?: string
+      updated_at?: string
     }
   ) => Promise<CredentialEntry>
   deleteCredentials: (ids: readonly string[]) => Promise<void>
   upsertTotp: (
     entry: Omit<TotpEntry, "id" | "created_at" | "updated_at"> & {
       id?: string
+      created_at?: string
+      updated_at?: string
     }
   ) => Promise<TotpEntry>
   deleteTotps: (ids: readonly string[]) => Promise<void>
@@ -476,6 +480,8 @@ export function VaultProvider({
     async (
       entry: Omit<CredentialEntry, "id" | "created_at" | "updated_at"> & {
         id?: string
+        created_at?: string
+        updated_at?: string
       }
     ) => {
       let saved!: CredentialEntry
@@ -495,8 +501,8 @@ export function VaultProvider({
           notes: entry.notes.trim(),
           tags,
           favorite: existing ? existing.favorite : entry.favorite,
-          created_at: existing?.created_at ?? nowIso,
-          updated_at: nowIso,
+          created_at: existing?.created_at ?? entry.created_at ?? nowIso,
+          updated_at: entry.updated_at ?? nowIso,
         }
         const nextList = existing
           ? prev.credentials.map((c) => (c.id === saved.id ? saved : c))
@@ -523,6 +529,8 @@ export function VaultProvider({
     async (
       entry: Omit<TotpEntry, "id" | "created_at" | "updated_at"> & {
         id?: string
+        created_at?: string
+        updated_at?: string
       }
     ) => {
       let saved!: TotpEntry
@@ -544,8 +552,8 @@ export function VaultProvider({
           notes: entry.notes.trim(),
           tags,
           favorite: existing ? existing.favorite : entry.favorite,
-          created_at: existing?.created_at ?? nowIso,
-          updated_at: nowIso,
+          created_at: existing?.created_at ?? entry.created_at ?? nowIso,
+          updated_at: entry.updated_at ?? nowIso,
         }
         const nextList = existing
           ? prev.totps.map((t) => (t.id === saved.id ? saved : t))

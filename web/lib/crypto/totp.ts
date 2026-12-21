@@ -182,29 +182,53 @@ export function parseOtpAuthUri(rawUri: string): ParsedOtpAuth {
     )
   }
 
-  const rawLabel = decodeURIComponent(url.pathname.replace(/^\/+/, ""))
+  const rawPath = url.pathname.replace(/^\/+/, "")
   let labelIssuer = ""
-  let account = rawLabel
-  const colonIdx = rawLabel.indexOf(":")
-  if (colonIdx !== -1) {
-    labelIssuer = rawLabel.slice(0, colonIdx).trim()
-    account = rawLabel.slice(colonIdx + 1).trim()
+  let account = ""
+  try {
+    const colonIdx = rawPath.indexOf(":")
+    if (colonIdx !== -1) {
+      labelIssuer = decodeURIComponent(rawPath.slice(0, colonIdx)).trim()
+      account = decodeURIComponent(rawPath.slice(colonIdx + 1)).trim()
+    } else {
+      account = decodeURIComponent(rawPath).trim()
+    }
+  } catch {
+    throw new Error("Invalid URL encoding in otpauth label.")
   }
 
-  const issuer = (url.searchParams.get("issuer")?.trim() || labelIssuer || "Authenticator").trim()
+  const issuer = (
+    url.searchParams.get("issuer")?.trim() ||
+    labelIssuer ||
+    "Authenticator"
+  ).trim()
 
-  const algRaw = (url.searchParams.get("algorithm") ?? "SHA1").toUpperCase().replace("-", "")
-  const algorithm: TotpAlgorithm =
-    algRaw === "SHA256" || algRaw === "SHA512" ? algRaw : "SHA1"
+  const algParam = url.searchParams.get("algorithm")
+  const algRaw = (algParam ?? "SHA1").toUpperCase().replace("-", "")
+  if (algRaw !== "SHA1" && algRaw !== "SHA256" && algRaw !== "SHA512") {
+    throw new Error(
+      `Unsupported TOTP algorithm '${algParam}'. Supported: SHA1, SHA256, SHA512.`
+    )
+  }
+  const algorithm: TotpAlgorithm = algRaw
 
-  const digitsRaw = Number(url.searchParams.get("digits") ?? "6")
-  const digits: TotpDigits = digitsRaw === 8 ? 8 : 6
+  const digitsParam = url.searchParams.get("digits")
+  const digitsRaw = digitsParam === null ? 6 : Number(digitsParam)
+  if (digitsRaw !== 6 && digitsRaw !== 8) {
+    throw new Error(
+      `Unsupported TOTP digits '${digitsParam}'. Only 6 or 8 digits are supported.`
+    )
+  }
+  const digits: TotpDigits = digitsRaw
 
-  const periodRaw = Number(url.searchParams.get("period") ?? "30")
-  const period =
-    Number.isFinite(periodRaw) && periodRaw >= 15 && periodRaw <= 120
-      ? Math.round(periodRaw)
-      : 30
+  const periodParam = url.searchParams.get("period")
+  const periodRaw = periodParam === null ? 30 : Number(periodParam)
+  if (!Number.isFinite(periodRaw) || periodRaw < 15 || periodRaw > 120) {
+    throw new Error(
+      `Unsupported TOTP period '${periodParam}'. Period must be 15-120 seconds.`
+    )
+  }
+  const period = Math.round(periodRaw)
 
   return {
     issuer,

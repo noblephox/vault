@@ -491,6 +491,18 @@ const SCREEN_RULES = [
     message:
       "Do not place <Switch> inside a bordered frame: render unframed <Field orientation=\"horizontal\"> rows (.agents/skills/ashy/SKILL.md §3).",
   },
+  {
+    selector:
+      "JSXElement[openingElement.name.name='DialogContent'] JSXOpeningElement > JSXAttribute[name.name='className'] :matches(Literal[value=/(^|\\s)(sm|md|lg|xl|2xl):grid-cols-/], TemplateElement[value.raw=/(^|\\s)(sm|md|lg|xl|2xl):grid-cols-/])",
+    message:
+      "Do not use viewport grid-cols-* (sm:/md:/lg:grid-cols-*) inside DialogContent: use container queries (@[26rem]:grid-cols-*) so dialog columns respond to modal width (.agents/skills/ashy/SKILL.md §1).",
+  },
+  {
+    selector:
+      "JSXElement[openingElement.name.name='StatusBadge'][children.length>0]:not(:has(JSXOpeningElement[name.name='StatusBadge'] > JSXAttribute[name.name='title']))",
+    message:
+      "When overriding StatusBadge children (e.g. a version/count), pass title so the underlying state label remains accessible to screen readers (components/kit/status-badge.tsx).",
+  },
 ]
 
 const SCREEN_IMPORT_RULES = {
