@@ -38,7 +38,7 @@ function CardHeader({ className, ...props }: React.ComponentProps<"div">) {
     <div
       data-slot="card-header"
       className={cn(
-        "group/card-header @container/card-header grid auto-rows-min items-start gap-x-3 gap-y-0.5 rounded-t-xl px-(--card-spacing) has-data-[slot=card-action]:grid-cols-[minmax(0,1fr)_auto] has-data-[slot=card-description]:grid-rows-[auto_auto] [.border-b]:pb-(--card-spacing)",
+        "group/card-header @container/card-header grid auto-rows-min items-start gap-x-3 gap-y-0.5 rounded-t-xl px-(--card-spacing) has-data-[slot=card-action]:grid-cols-[minmax(0,1fr)_auto] has-[>[data-slot=card-description]]:grid-rows-[auto_auto] [.border-b]:pb-(--card-spacing)",
         className
       )}
       {...props}
@@ -85,7 +85,7 @@ function CardAction({ className, ...props }: React.ComponentProps<"div">) {
     <div
       data-slot="card-action"
       className={cn(
-        "col-start-2 row-span-2 row-start-1 -my-1 flex min-h-8 items-center self-start justify-self-end group-data-[size=sm]/card:-my-1.5 pointer-coarse:-my-2 pointer-coarse:min-h-10 group-data-[size=sm]/card:pointer-coarse:-my-2.5 group-not-has-data-[slot=card-description]/card-header:row-span-1",
+        "col-start-2 row-span-2 row-start-1 -my-1 flex min-h-8 items-center self-start justify-self-end group-data-[size=sm]/card:-my-1.5 pointer-coarse:-my-2 pointer-coarse:min-h-10 group-data-[size=sm]/card:pointer-coarse:-my-2.5 group-not-has-[>[data-slot=card-description]]/card-header:row-span-1",
         className
       )}
       {...props}

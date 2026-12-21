@@ -603,15 +603,21 @@ export function TotpEditorDialog({
                         Live preview
                       </span>
                       <span
-                        className="font-mono text-lg font-medium whitespace-nowrap text-foreground tabular-nums [word-spacing:0.2em]"
+                        className="inline-flex items-baseline gap-1.5 font-mono text-lg font-medium whitespace-nowrap text-foreground tabular-nums"
                         translate="no"
                       >
-                        {activePreview.formatted}
+                        {activePreview.formatted
+                          .trim()
+                          .split(/\s+/)
+                          .map((part, idx) => (
+                            <span key={idx}>{part}</span>
+                          ))}
                       </span>
                     </div>
                     <div className="flex min-w-0 flex-1 items-center gap-2">
                       <div
                         role="meter"
+                        data-slot="progress-track"
                         aria-label="Preview code expiry"
                         aria-valuemin={0}
                         aria-valuemax={activePreview.periodSec}
@@ -624,7 +630,7 @@ export function TotpEditorDialog({
                             "h-full rounded-full motion-reduce:transition-none",
                             activePreview.justRolled
                               ? "transition-none"
-                              : "transition-[width,background-color] duration-200 ease-out",
+                              : "transition-[width,background-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]",
                             previewDanger
                               ? "bg-chart-danger"
                               : previewWarn

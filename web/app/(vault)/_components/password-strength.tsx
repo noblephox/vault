@@ -76,6 +76,7 @@ export function PasswordStrength({
       </div>
       <div
         role="meter"
+        data-slot="progress-track"
         aria-label={label}
         aria-valuemin={0}
         aria-valuemax={4}

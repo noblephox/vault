@@ -472,7 +472,7 @@ export function CredentialEditorDialog({
                           <PopoverContent
                             align="end"
                             collisionPadding={genPopoverLayout.collisionPadding}
-                            className="grid gap-3"
+                            className="gap-3"
                           >
                             <PopoverHeader>
                               <PopoverTitle>Password generator</PopoverTitle>

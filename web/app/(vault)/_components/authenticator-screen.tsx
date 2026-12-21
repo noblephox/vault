@@ -30,7 +30,6 @@ import {
   Card,
   CardAction,
   CardContent,
-  CardDescription,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
@@ -149,29 +148,48 @@ function TotpCard({
   }
 
   const isEightDigits = entry.digits === 8
+  const splitHalves = (formatted: string | undefined): [string, string] => {
+    if (!formatted) return isEightDigits ? ["••••", "••••"] : ["•••", "•••"]
+    const parts = formatted.trim().split(/\s+/)
+    if (parts.length >= 2) return [parts[0], parts.slice(1).join(" ")]
+    const mid = Math.ceil(formatted.length / 2)
+    return [formatted.slice(0, mid), formatted.slice(mid)]
+  }
+  const renderSplitCode = (formatted: string | undefined) => {
+    const [left, right] = splitHalves(formatted)
+    return (
+      <span
+        className="inline-flex items-baseline gap-1.5 whitespace-nowrap tabular-nums"
+        translate="no"
+      >
+        <span>{left}</span>
+        <span>{right}</span>
+      </span>
+    )
+  }
 
   return (
-    <Card className="flex flex-col overflow-clip">
+    <Card>
       <CardHeader>
         <div className="flex min-w-0 items-center gap-2.5">
           <EntryIcon name={entry.issuer} />
-          <div className="flex min-w-0 flex-1 flex-col">
+          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             <CardTitle as="h2" className="min-w-0">
               <CutText className="block">{entry.issuer}</CutText>
             </CardTitle>
-            <CardDescription className="leading-4">
+            <div className="min-w-0 text-xs leading-4 text-muted-foreground">
               <CutText
-                className="block text-xs text-muted-foreground"
+                className="block"
                 translate={entry.account ? "no" : undefined}
               >
                 {entry.account || "Single account"}
               </CutText>
-            </CardDescription>
+            </div>
           </div>
         </div>
-        <CardAction className="self-center">
+        <CardAction className="-mr-1.5">
           <RowMenu
-            size="icon"
+            size="icon-sm"
             label={`Actions for ${labelWithAccount}`}
             items={[
               {
@@ -202,8 +220,8 @@ function TotpCard({
 
       <CardContent className="flex flex-1 flex-col">
         <div className="flex flex-1 flex-col gap-3">
-          {/* Option A: Recessed bg-control-readonly well + contextual Next copy pill + h-1.5 draining bar */}
-          <div className="grid gap-1.5 overflow-clip rounded-lg border border-border bg-control-readonly p-1.5">
+          {/* Option C (R3): Split-zone divide-y TOTP well matching Credentials well geometry */}
+          <div className="grid divide-y divide-border overflow-clip rounded-lg border border-border bg-control-readonly">
             <Tooltip>
               <TooltipTrigger
                 closeOnClick={false}
@@ -213,51 +231,33 @@ function TotpCard({
                     disabled={!live}
                     aria-label={`Copy ${labelWithAccount} code`}
                     onClick={() => void handleCopyCode("now")}
-                    className="group/code flex w-full cursor-pointer items-center justify-between gap-2 rounded-md p-1.5 text-left transition-colors hover:bg-control-hover focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-halo focus-visible:outline-none disabled:cursor-default disabled:opacity-(--disabled-opacity)"
+                    className="group/code flex w-full cursor-pointer items-center justify-between gap-2 py-2.5 pr-1.5 pl-3 text-left transition-colors hover:bg-control-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset disabled:cursor-default disabled:opacity-(--disabled-opacity)"
                   >
-                    <span
-                      className={cn(
-                        "min-w-0 font-mono font-medium whitespace-nowrap text-foreground tabular-nums transition-colors duration-200",
-                        isEightDigits
-                          ? "text-2xl [word-spacing:0.12em]"
-                          : "text-3xl [word-spacing:0.2em]"
-                      )}
-                      translate="no"
-                    >
-                      {live?.formatted ?? (isEightDigits ? "•••• ••••" : "••• •••")}
+                    <span className="min-w-0 font-mono text-2xl leading-8 font-medium text-foreground">
+                      {renderSplitCode(live?.formatted)}
                     </span>
-                    <span className="flex shrink-0 items-center gap-2">
+                    <span className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors group-hover/code:text-foreground">
                       <span
-                        className={cn(
-                          "min-w-8 text-right text-xs font-medium tabular-nums transition-colors duration-200",
-                          timerToneClass
-                        )}
+                        aria-hidden
+                        className="inline-grid place-items-center"
                       >
-                        {live ? `${remaining}s` : "--"}
-                      </span>
-                      <span className="inline-flex size-7 items-center justify-center rounded-md border border-border bg-control text-muted-foreground transition-colors group-hover/code:bg-control-hover group-hover/code:text-foreground">
-                        <span
-                          aria-hidden
-                          className="inline-grid place-items-center"
-                        >
-                          <CopyIcon
-                            className={cn(
-                              "col-start-1 row-start-1 size-3.5 transition-[scale,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]",
-                              copiedTarget === "now"
-                                ? "scale-50 opacity-0"
-                                : "scale-100 opacity-100"
-                            )}
-                          />
-                          <CheckIcon
-                            data-copy-tick=""
-                            className={cn(
-                              "col-start-1 row-start-1 size-3.5 text-ok-icon transition-[scale,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]",
-                              copiedTarget === "now"
-                                ? "scale-100 opacity-100"
-                                : "scale-50 opacity-0"
-                            )}
-                          />
-                        </span>
+                        <CopyIcon
+                          className={cn(
+                            "col-start-1 row-start-1 size-3.5 transition-[scale,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]",
+                            copiedTarget === "now"
+                              ? "scale-50 opacity-0"
+                              : "scale-100 opacity-100"
+                          )}
+                        />
+                        <CheckIcon
+                          data-copy-tick=""
+                          className={cn(
+                            "col-start-1 row-start-1 size-3.5 text-ok-icon transition-[scale,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]",
+                            copiedTarget === "now"
+                              ? "scale-100 opacity-100"
+                              : "scale-50 opacity-0"
+                          )}
+                        />
                       </span>
                     </span>
                   </button>
@@ -268,47 +268,52 @@ function TotpCard({
               </TooltipContent>
             </Tooltip>
 
-            <div className="grid gap-1.5 px-1.5 pb-1">
-              <div className="flex min-h-5 items-center justify-between gap-2">
-                {showNextPill ? (
-                  <button
-                    type="button"
-                    aria-label={`Copy next ${labelWithAccount} code`}
-                    onClick={() => void handleCopyCode("next")}
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border bg-control px-1.5 py-0.5 font-mono text-xs text-foreground tabular-nums transition-colors hover:bg-control-hover focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-halo focus-visible:outline-none"
-                    translate="no"
-                  >
-                    <span className="font-sans text-muted-foreground">Next</span>
-                    <span className="[word-spacing:0.15em]">
-                      {live?.nextFormatted}
-                    </span>
-                    {copiedTarget === "next" ? (
-                      <CheckIcon
-                        data-copy-tick=""
-                        className="size-3 text-ok-icon"
-                        aria-hidden
-                      />
-                    ) : (
-                      <CopyIcon
-                        className="size-3 text-muted-foreground"
-                        aria-hidden
-                      />
-                    )}
-                  </button>
-                ) : (
+            <div className="grid">
+              <div className="flex min-h-8 items-center justify-between gap-2 px-3 py-1">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  disabled={!live?.nextCode}
+                  aria-label={`Copy next ${labelWithAccount} code`}
+                  onClick={() => void handleCopyCode("next")}
+                  className="-ml-2 text-xs text-muted-foreground hover:text-foreground"
+                >
+                  <span>Next</span>
                   <span
-                    className="truncate font-mono text-xs text-muted-foreground tabular-nums [word-spacing:0.15em]"
-                    translate="no"
+                    className={cn(
+                      "font-mono font-medium",
+                      showNextPill
+                        ? "text-foreground"
+                        : "text-muted-foreground"
+                    )}
                   >
-                    Next{" "}
-                    {live?.nextFormatted ??
-                      (isEightDigits ? "•••• ••••" : "••• •••")}
+                    {renderSplitCode(live?.nextFormatted)}
                   </span>
-                )}
+                  {copiedTarget === "next" ? (
+                    <CheckIcon
+                      data-copy-tick=""
+                      className="size-3 text-ok-icon"
+                      aria-hidden
+                    />
+                  ) : (
+                    <CopyIcon className="size-3" aria-hidden />
+                  )}
+                </Button>
+
+                <span
+                  className={cn(
+                    "shrink-0 text-xs font-medium tabular-nums transition-colors duration-200",
+                    timerToneClass
+                  )}
+                >
+                  {live ? `${remaining}s` : "--"}
+                </span>
               </div>
 
               <div
                 role="meter"
+                data-slot="progress-track"
                 aria-label={`${labelWithAccount} code expiry`}
                 aria-valuemin={0}
                 aria-valuemax={entry.period}
@@ -318,14 +323,14 @@ function TotpCard({
                     ? `${remaining}s remaining of ${entry.period}s`
                     : "Calculating code"
                 }
-                className="h-1.5 w-full overflow-hidden rounded-full bg-track"
+                className="h-1 w-full overflow-hidden bg-track"
               >
                 <div
                   className={cn(
-                    "h-full rounded-full motion-reduce:transition-none",
+                    "h-full motion-reduce:transition-none",
                     !live || live.justRolled
                       ? "transition-none"
-                      : "transition-[width,background-color] duration-200 ease-out",
+                      : "transition-[width,background-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]",
                     barFillClass
                   )}
                   style={{ width: `${pctRemaining}%` }}
@@ -345,19 +350,22 @@ function TotpCard({
                   </OverflowList>
                 ) : null}
               </div>
-              <div className="flex shrink-0 items-center gap-2">
-                {paramsLabel ? (
-                  <span
-                    className="font-mono text-xs text-muted-foreground tabular-nums"
-                    translate="no"
-                  >
-                    {paramsLabel}
-                  </span>
-                ) : null}
-                {hasNotes ? (
-                  <EntryNotes name={labelWithAccount} notes={entry.notes} />
-                ) : null}
-              </div>
+              {paramsLabel || hasNotes ? (
+                <div className="flex shrink-0 items-center gap-2">
+                  {paramsLabel ? (
+                    <span
+                      title={paramsLabel}
+                      className="max-w-32 truncate font-mono text-xs text-muted-foreground tabular-nums"
+                      translate="no"
+                    >
+                      {paramsLabel}
+                    </span>
+                  ) : null}
+                  {hasNotes ? (
+                    <EntryNotes name={labelWithAccount} notes={entry.notes} />
+                  ) : null}
+                </div>
+              ) : null}
             </div>
           ) : null}
         </div>
@@ -609,7 +617,7 @@ export function AuthenticatorScreen() {
           {filtered.length === 0 ? (
             <NoMatches what="TOTP keys" />
           ) : (
-            <CardGrid density="entries" cols={4} min="16rem">
+            <CardGrid density="entries" cols={3} min="20rem">
               {filtered.map((entry) => (
                 <TotpCard
                   key={entry.id}

@@ -454,5 +454,47 @@ describe("Ashy typography ESLint guardrails (FIX-16)", () => {
       SCREEN_PATH
     )
     expect(badStatusOverride.some((m) => m.message.includes("pass title"))).toBe(true)
+
+    const badWordSpacing = await lint(
+      `export function S() { return <span className="font-mono [word-spacing:0.2em]">123 456</span> }\n`,
+      SCREEN_PATH
+    )
+    expect(badWordSpacing.some((m) => m.message.includes("arbitrary typography bracket"))).toBe(true)
+
+    const badCardDescTypo = await lint(
+      `export function S() { return <CardDescription className="leading-4">sub</CardDescription> }\n`,
+      SCREEN_PATH
+    )
+    expect(badCardDescTypo.some((m) => m.message.includes("CardDescription"))).toBe(true)
+
+    const badCardActionCenter = await lint(
+      `export function S() { return <CardAction className="self-center">x</CardAction> }\n`,
+      SCREEN_PATH
+    )
+    expect(badCardActionCenter.some((m) => m.message.includes("self-center"))).toBe(true)
+
+    const badPopoverGrid = await lint(
+      `export function S() { return <PopoverContent className="grid w-72">hi</PopoverContent> }\n`,
+      SCREEN_PATH
+    )
+    expect(badPopoverGrid.some((m) => m.message.includes("PopoverContent display with grid"))).toBe(true)
+
+    const badControlBorder = await lint(
+      `export function S() { return <span className="border border-border bg-control">x</span> }\n`,
+      SCREEN_PATH
+    )
+    expect(badControlBorder.some((m) => m.message.includes("bg-control"))).toBe(true)
+
+    const badRawMeter = await lint(
+      `export function S() { return <div role="meter" aria-valuenow={50} className="h-1 bg-track" /> }\n`,
+      SCREEN_PATH
+    )
+    expect(badRawMeter.some((m) => m.message.includes('data-slot="progress-track"'))).toBe(true)
+
+    const badBorderlessFocus = await lint(
+      `export function S() { return <button type="button" className="focus-visible:border-ring focus-visible:ring-halo">x</button> }\n`,
+      SCREEN_PATH
+    )
+    expect(badBorderlessFocus.some((m) => m.message.includes("borderless element"))).toBe(true)
   })
 })

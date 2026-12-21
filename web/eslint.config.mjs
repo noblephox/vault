@@ -38,7 +38,7 @@ const LINE_ALPHA_RE =
 
 const UNDERLINE_RE = "/(^|\\s|\\S:)(hover:)?underline(\\s|$)/"
 const ARBITRARY_TYPO_RE =
-  "/(^|\\s|:)(?:text-\\[[^\\]]+\\]|leading-\\[(?!inherit\\])[^\\]]+\\]|tracking-\\[[^\\]]+\\])/"
+  "/(^|\\s|:)(?:text-\\[[^\\]]+\\]|leading-\\[(?!inherit\\])[^\\]]+\\]|tracking-\\[[^\\]]+\\]|\\[word-spacing:[^\\]]+\\])/"
 const UPPERCASE_RE = "/(^|\\s|:)uppercase(\\s|$)/"
 const TRACKING_WIDE_RE = "/(^|\\s|:)tracking-(wide|wider|widest)(\\s|$)/"
 const OFF_SCALE_WEIGHT_RE =
@@ -302,9 +302,9 @@ const SCREEN_RULES = [
       "No raw <h1>-<h6> headings in screens: use PageHeader, Section, CardTitle, or overlay title primitives (docs/DESIGN_GUIDELINES.md §1).",
   },
   {
-    selector: `JSXOpeningElement[name.name=/^(CardTitle|DialogTitle|AlertDialogTitle|SheetTitle|DrawerTitle|Section|ItemDescription)$/] > JSXAttribute[name.name='className'] :matches(Literal[value=${PRIMITIVE_TYPO_OVERRIDE_RE}], TemplateElement[value.raw=${PRIMITIVE_TYPO_OVERRIDE_RE}])`,
+    selector: `JSXOpeningElement[name.name=/^(CardTitle|CardDescription|DialogTitle|AlertDialogTitle|SheetTitle|DrawerTitle|Section|ItemDescription)$/] > JSXAttribute[name.name='className'] :matches(Literal[value=${PRIMITIVE_TYPO_OVERRIDE_RE}], TemplateElement[value.raw=${PRIMITIVE_TYPO_OVERRIDE_RE}])`,
     message:
-      "No typography overrides (text-xs/sm/base/lg/xl, font-*, leading-*, tracking-*) on CardTitle, DialogTitle, AlertDialogTitle, SheetTitle, DrawerTitle, Section, or ItemDescription in screens: use semantic color tokens or the primitive's built-in scale (docs/DESIGN_GUIDELINES.md §1).",
+      "No typography overrides (text-xs/sm/base/lg/xl, font-*, leading-*, tracking-*) on CardTitle, CardDescription, DialogTitle, AlertDialogTitle, SheetTitle, DrawerTitle, Section, or ItemDescription in screens: use semantic color tokens or the primitive's built-in scale (docs/DESIGN_GUIDELINES.md §1).",
   },
   {
     selector: `JSXOpeningElement[name.name=/^(Card|CardHeader|CardContent|CardFooter|AccordionTrigger|AccordionContent|Item|TabsContent|DialogHeader|DialogFooter|PopoverContent|Section|Facts)$/] > JSXAttribute[name.name='className'] :matches(Literal[value=${PADDING_OVERRIDE_RE}], TemplateElement[value.raw=${PADDING_OVERRIDE_RE}])`,
@@ -502,6 +502,36 @@ const SCREEN_RULES = [
       "JSXElement[openingElement.name.name='StatusBadge'][children.length>0]:not(:has(JSXOpeningElement[name.name='StatusBadge'] > JSXAttribute[name.name='title']))",
     message:
       "When overriding StatusBadge children (e.g. a version/count), pass title so the underlying state label remains accessible to screen readers (components/kit/status-badge.tsx).",
+  },
+  {
+    selector:
+      "JSXOpeningElement[name.name='CardAction'] > JSXAttribute[name.name='className'] :matches(Literal[value=/(^|\\s)self-center(\\s|$)/], TemplateElement[value.raw=/(^|\\s)self-center(\\s|$)/])",
+    message:
+      "Do not override CardAction with self-center: CardAction stays line-1 aligned (self-start with -my-1 overhang; docs/DESIGN_GUIDELINES.md §1).",
+  },
+  {
+    selector:
+      "JSXOpeningElement[name.name='PopoverContent'] > JSXAttribute[name.name='className'] :matches(Literal[value=/(^|\\s)grid(\\s|$)/], TemplateElement[value.raw=/(^|\\s)grid(\\s|$)/])",
+    message:
+      "Do not override PopoverContent display with grid: PopoverContent relies on flex flex-col for --available-height scroll containment (docs/DESIGN_GUIDELINES.md §2).",
+  },
+  {
+    selector:
+      "JSXOpeningElement > JSXAttribute[name.name='className'] :matches(Literal[value=/(?=.*(^|\\s)bg-control(\\s|$))(?=.*(^|\\s)border-border(\\s|$))/], TemplateElement[value.raw=/(?=.*(^|\\s)bg-control(\\s|$))(?=.*(^|\\s)border-border(\\s|$))/])",
+    message:
+      "Do not pair interactive bg-control with static separator border-border: use border-input or border-action-line with bg-clip-padding, or an Ashy Button variant (docs/DESIGN_GUIDELINES.md §2).",
+  },
+  {
+    selector:
+      "JSXOpeningElement:has(JSXAttribute[name.name='role'][value.value=/^(meter|progressbar)$/]):not(:has(JSXAttribute[name.name='data-slot'][value.value='progress-track']))",
+    message:
+      "Custom role=\"meter\" or role=\"progressbar\" tracks in screens must carry data-slot=\"progress-track\" so Windows forced-colors keeps the track outline (docs/DESIGN_GUIDELINES.md §2).",
+  },
+  {
+    selector:
+      "JSXOpeningElement > JSXAttribute[name.name='className'] :matches(Literal[value=/(?=.*(^|\\s)focus-visible:border-ring(\\s|$))(?=.*(^|\\s)focus-visible:ring-halo(\\s|$))(?!.*(^|\\s)border(\\s|$))/], TemplateElement[value.raw=/(?=.*(^|\\s)focus-visible:border-ring(\\s|$))(?=.*(^|\\s)focus-visible:ring-halo(\\s|$))(?!.*(^|\\s)border(\\s|$))/])",
+    message:
+      "Do not combine focus-visible:border-ring + focus-visible:ring-halo on a borderless element (Light mode falls back to a 16% halo with no visible border): use focus-visible:ring-2 focus-visible:ring-ring instead (app/kit.css).",
   },
 ]
 

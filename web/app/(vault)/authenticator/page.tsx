@@ -8,10 +8,10 @@ import { AuthenticatorScreen } from "../_components/authenticator-screen"
 function AuthenticatorFallback() {
   return (
     <PageSkeleton actions filters={1}>
-      <CardGrid density="entries" cols={3} min="16rem">
-        <SkeletonCard className="h-44" />
-        <SkeletonCard className="h-44" />
-        <SkeletonCard className="h-44" />
+      <CardGrid density="entries" cols={3} min="20rem">
+        <SkeletonCard className="h-52" />
+        <SkeletonCard className="h-52" />
+        <SkeletonCard className="h-52" />
       </CardGrid>
     </PageSkeleton>
   )

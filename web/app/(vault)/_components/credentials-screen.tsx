@@ -33,7 +33,6 @@ import {
   Card,
   CardAction,
   CardContent,
-  CardDescription,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
@@ -120,42 +119,50 @@ function CredentialCard({
   onUndoDelete: (entry: CredentialEntry) => Promise<void>
 }) {
   const [revealed, setRevealed] = React.useState(false)
+  const [revealSecondsLeft, setRevealSecondsLeft] = React.useState(
+    Math.round(PASSWORD_AUTO_MASK_MS / 1000)
+  )
   const [copiedField, setCopiedField] = React.useState<"user" | "pass" | null>(
     null
   )
   const copyTimerRef = React.useRef<number | null>(null)
-  const maskTimerRef = React.useRef<number | null>(null)
 
   React.useEffect(() => {
     return () => {
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current)
       }
-      if (maskTimerRef.current !== null) {
-        window.clearTimeout(maskTimerRef.current)
-      }
     }
   }, [])
+
+  React.useEffect(() => {
+    if (!revealed) return
+    const totalSec = Math.round(PASSWORD_AUTO_MASK_MS / 1000)
+    const expiresAt = Date.now() + PASSWORD_AUTO_MASK_MS
+
+    const id = window.setInterval(() => {
+      const left = Math.ceil((expiresAt - Date.now()) / 1000)
+      if (left <= 0) {
+        setRevealed(false)
+        setRevealSecondsLeft(totalSec)
+        window.clearInterval(id)
+      } else {
+        setRevealSecondsLeft(left)
+      }
+    }, 250)
+
+    return () => {
+      window.clearInterval(id)
+    }
+  }, [revealed])
 
   const host = hostOf(entry.url)
   const externalHref = safeExternalUrl(entry.url)
   const hasNotes = entry.notes.trim().length > 0
 
   function toggleReveal() {
-    setRevealed((prev) => {
-      const next = !prev
-      if (maskTimerRef.current !== null) {
-        window.clearTimeout(maskTimerRef.current)
-        maskTimerRef.current = null
-      }
-      if (next) {
-        maskTimerRef.current = window.setTimeout(() => {
-          setRevealed(false)
-          maskTimerRef.current = null
-        }, PASSWORD_AUTO_MASK_MS)
-      }
-      return next
-    })
+    setRevealSecondsLeft(Math.round(PASSWORD_AUTO_MASK_MS / 1000))
+    setRevealed((prev) => !prev)
   }
 
   async function handleCopy(
@@ -176,45 +183,40 @@ function CredentialCard({
   }
 
   return (
-    <Card className="flex flex-col overflow-clip">
+    <Card>
       <CardHeader>
         <div className="flex min-w-0 items-center gap-2.5">
           <EntryIcon name={entry.title} url={entry.url} />
-          <div className="flex min-w-0 flex-1 flex-col">
+          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             <CardTitle as="h2" className="min-w-0">
               <CutText className="block">{entry.title}</CutText>
             </CardTitle>
-            <CardDescription className="leading-4">
-              <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-                {host ? (
-                  <>
-                    <CutText
-                      className="min-w-0 text-xs text-muted-foreground"
-                      translate="no"
-                    >
-                      {host}
-                    </CutText>
-                    <span aria-hidden>·</span>
-                  </>
-                ) : null}
-                <Time
-                  iso={entry.updated_at}
-                  mode="ago"
-                  className="shrink-0 text-xs text-muted-foreground"
-                />
-              </span>
-            </CardDescription>
+            <div className="flex min-w-0 items-center gap-1.5 text-xs leading-4 text-muted-foreground">
+              {host ? (
+                <>
+                  <CutText className="min-w-0" translate="no">
+                    {host}
+                  </CutText>
+                  <span aria-hidden>·</span>
+                </>
+              ) : null}
+              <Time
+                iso={entry.updated_at}
+                mode="ago"
+                className="shrink-0 text-xs text-muted-foreground"
+              />
+            </div>
           </div>
         </div>
-        <CardAction className="self-center">
-          <div className="flex items-center gap-1 pointer-coarse:gap-3">
+        <CardAction className="-mr-1.5">
+          <div className="flex items-center gap-0.5 pointer-coarse:gap-2">
             {externalHref && host ? (
               <Tooltip>
                 <TooltipTrigger
                   render={
                     <Button
                       variant="ghost"
-                      size="icon"
+                      size="icon-sm"
                       className="text-muted-foreground hover:text-foreground"
                       nativeButton={false}
                       render={
@@ -234,7 +236,7 @@ function CredentialCard({
               </Tooltip>
             ) : null}
             <RowMenu
-              size="icon"
+              size="icon-sm"
               label={`Actions for ${entry.title}`}
               items={[
                 {
@@ -270,7 +272,7 @@ function CredentialCard({
 
       <CardContent className="flex flex-1 flex-col">
         <div className="flex flex-1 flex-col gap-3">
-          {/* Option A: Refined recessed secret well with unified size-7 icon axis */}
+          {/* Option A (R3): Refined symmetric divide-y well with bright masked dots & ticking reveal countdown */}
           <div className="grid divide-y divide-border overflow-clip rounded-lg border border-border bg-control-readonly">
             {entry.username ? (
               <Tooltip>
@@ -283,7 +285,7 @@ function CredentialCard({
                       onClick={() =>
                         void handleCopy("user", entry.username, "username")
                       }
-                      className="group/row flex w-full cursor-pointer items-center justify-between gap-2 py-1.5 pr-1.5 pl-2.5 text-left transition-colors hover:bg-control-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
+                      className="group/row flex w-full cursor-pointer items-center justify-between gap-1.5 py-2 pr-1.5 pl-3 text-left transition-colors hover:bg-control-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
                     >
                       <span className="min-w-0 flex-1 space-y-0.5">
                         <span className="block text-xs leading-4 text-muted-foreground">
@@ -308,27 +310,27 @@ function CredentialCard({
               </Tooltip>
             ) : null}
 
-            {/* Password row: readable/selectable when revealed; both Eye & Copy inside the same field */}
-            <div className="flex items-center gap-1 py-1.5 pr-1.5 pl-2.5">
+            {/* Password row: single-line scrollable when revealed (0px card jump); Eye & Copy inside same field */}
+            <div className="flex items-center gap-1.5 py-2 pr-1.5 pl-3">
               <div className="min-w-0 flex-1 space-y-0.5">
                 <div className="flex items-center gap-1.5 text-xs leading-4 text-muted-foreground">
                   <span>Password</span>
                   {revealed ? (
                     <span className="text-xs text-warn-label tabular-nums">
-                      · 15s
+                      · {revealSecondsLeft}s
                     </span>
                   ) : null}
                 </div>
                 {revealed ? (
                   <span
-                    className="block font-mono text-xs leading-4 font-medium break-all text-foreground select-text"
+                    className="block overflow-x-auto font-mono text-xs leading-4 font-medium whitespace-nowrap text-foreground select-text"
                     translate="no"
                   >
                     {entry.password}
                   </span>
                 ) : (
                   <span
-                    className="block font-mono text-xs leading-4 text-muted-foreground"
+                    className="block font-mono text-xs leading-4 font-medium text-foreground"
                     translate="no"
                   >
                     ••••••••••••
@@ -661,7 +663,7 @@ export function CredentialsScreen() {
           {filtered.length === 0 ? (
             <NoMatches what="credentials" />
           ) : (
-            <CardGrid density="entries" cols={4} min="16rem">
+            <CardGrid density="entries" cols={3} min="20rem">
               {filtered.map((entry) => (
                 <CredentialCard
                   key={entry.id}

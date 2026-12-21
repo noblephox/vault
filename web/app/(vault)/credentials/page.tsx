@@ -8,10 +8,10 @@ import { CredentialsScreen } from "../_components/credentials-screen"
 function CredentialsFallback() {
   return (
     <PageSkeleton actions filters={1}>
-      <CardGrid density="entries" cols={3} min="16rem">
-        <SkeletonCard className="h-52" />
-        <SkeletonCard className="h-52" />
-        <SkeletonCard className="h-52" />
+      <CardGrid density="entries" cols={3} min="20rem">
+        <SkeletonCard className="h-56" />
+        <SkeletonCard className="h-56" />
+        <SkeletonCard className="h-56" />
       </CardGrid>
     </PageSkeleton>
   )

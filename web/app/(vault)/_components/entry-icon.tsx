@@ -18,9 +18,9 @@ function initialsOf(name: string): string {
 }
 
 /**
- * Option B (vault-ui-ux-r2): compact circular chip (`size-8 bg-chip border`)
- * beside a credential or TOTP title so entry grids stay calm and the single
- * primary CTA owns accent color.
+ * Option A (vault-ui-ux-r3): `size-9` (`36px`) rounded squircle tile on
+ * passive `bg-muted` with `18px` brand SVG or initials, harmonizing with
+ * `--radius` cards/wells and keeping accent color on the single primary CTA.
  */
 export function EntryIcon({ name, url }: { name: string; url?: string }) {
   const brand = useBrandIcon(name, url)
@@ -29,10 +29,10 @@ export function EntryIcon({ name, url }: { name: string; url?: string }) {
       aria-hidden
       data-slot="entry-icon"
       data-brand={brand?.slug}
-      className="flex size-8 shrink-0 items-center justify-center rounded-full border border-border bg-chip text-xs font-medium text-foreground"
+      className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border bg-muted text-xs font-medium text-foreground"
     >
       {brand ? (
-        <svg viewBox="0 0 24 24" className="size-4" fill="currentColor">
+        <svg viewBox="0 0 24 24" className="size-4.5" fill="currentColor">
           <path d={brand.path} />
         </svg>
       ) : (

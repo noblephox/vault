@@ -1,5 +1,6 @@
 "use client"
 
+import * as React from "react"
 import { FileTextIcon } from "lucide-react"
 
 import { FadeScroll } from "@/components/kit/capped-list"
@@ -20,6 +21,7 @@ import { useSecretCopy } from "@/lib/use-clipboard-clear"
  */
 export function EntryNotes({ name, notes }: { name: string; notes: string }) {
   const copySecret = useSecretCopy()
+  const bodyRef = React.useRef<HTMLDivElement>(null)
 
   return (
     <Popover>
@@ -37,21 +39,28 @@ export function EntryNotes({ name, notes }: { name: string; notes: string }) {
           </Button>
         }
       />
-      <PopoverContent align="end" className="grid w-80 gap-2">
+      <PopoverContent
+        align="end"
+        initialFocus={bodyRef}
+        className="w-72 gap-2"
+      >
         <PopoverHeader className="flex-row items-center justify-between gap-2">
-          <PopoverTitle>Notes</PopoverTitle>
+          <PopoverTitle className="min-w-0 truncate">{name} notes</PopoverTitle>
           <CopyButton
             value={notes}
             label={`${name} notes`}
-            size="icon-sm"
+            size="icon-xs"
+            className="-my-1 -mr-1 shrink-0"
             onCopy={(val) => copySecret(val, `${name} notes`)}
           />
         </PopoverHeader>
-        <FadeScroll label={`${name} notes`} contain className="max-h-64">
-          <p className="text-sm break-words whitespace-pre-wrap text-foreground">
-            {notes}
-          </p>
-        </FadeScroll>
+        <div ref={bodyRef} tabIndex={-1} className="min-h-0 outline-none">
+          <FadeScroll label={`${name} notes`} contain className="max-h-56">
+            <p className="text-sm break-words whitespace-pre-wrap text-foreground">
+              {notes}
+            </p>
+          </FadeScroll>
+        </div>
       </PopoverContent>
     </Popover>
   )
