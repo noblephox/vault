@@ -13,7 +13,7 @@ RUN apt-get update \
     && echo "${TARGET}" > /tmp/rust-target \
     && rustup target add "${TARGET}"
 
-ENV RUSTFLAGS="-C target-feature=+crt-static" \
+ENV RUSTFLAGS="-C target-feature=+crt-static -C relocation-model=static" \
     CC_x86_64_unknown_linux_musl=musl-gcc \
     CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc \
     CC_aarch64_unknown_linux_musl=musl-gcc \
