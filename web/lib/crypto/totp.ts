@@ -17,6 +17,8 @@ export type TotpCodeResult = {
 }
 
 const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f]/
+const MAX_LABEL_FIELD_LENGTH = 256
 
 /**
  * Normalize a user-supplied Base32 secret (strip spaces, hyphens, padding, uppercase).
@@ -36,6 +38,9 @@ export function decodeBase32(input: string): Uint8Array<ArrayBuffer> {
   const clean = normalizeBase32Secret(input)
   if (!clean.length) {
     throw new Error("TOTP secret cannot be empty.")
+  }
+  if ([1, 3, 6].includes(clean.length % 8)) {
+    throw new Error("Invalid Base32 length in TOTP secret.")
   }
 
   let bits = 0
@@ -57,6 +62,10 @@ export function decodeBase32(input: string): Uint8Array<ArrayBuffer> {
     }
   }
 
+  if (bits > 0 && (value & ((1 << bits) - 1)) !== 0) {
+    throw new Error("Invalid trailing padding bits in Base32 secret.")
+  }
+
   if (bytes.length === 0) {
     throw new Error("TOTP secret is too short.")
   }
@@ -70,7 +79,11 @@ export function decodeBase32(input: string): Uint8Array<ArrayBuffer> {
 export function isValidBase32Secret(input: string): boolean {
   try {
     const bytes = decodeBase32(input)
-    return bytes.byteLength >= 10
+    try {
+      return bytes.byteLength >= 10
+    } finally {
+      bytes.fill(0)
+    }
   } catch {
     return false
   }
@@ -109,39 +122,45 @@ export async function generateTotpCode(
   const progress = (remainingSec / periodSec) * 100
 
   const keyBytes = decodeBase32(params.secret)
-  const counterBuf = new ArrayBuffer(8)
-  const view = new DataView(counterBuf)
-  const high = Math.floor(counter / 0x100000000)
-  const low = counter >>> 0
-  view.setUint32(0, high, false)
-  view.setUint32(4, low, false)
+  let hmac: Uint8Array | null = null
+  try {
+    const counterBuf = new ArrayBuffer(8)
+    const view = new DataView(counterBuf)
+    const high = Math.floor(counter / 0x100000000)
+    const low = counter >>> 0
+    view.setUint32(0, high, false)
+    view.setUint32(4, low, false)
 
-  const hmacKey = await crypto.subtle.importKey(
-    "raw",
-    keyBytes,
-    { name: "HMAC", hash: webCryptoHashName(params.algorithm) },
-    false,
-    ["sign"]
-  )
-  const hmacBuf = await crypto.subtle.sign("HMAC", hmacKey, counterBuf)
-  const hmac = new Uint8Array(hmacBuf)
+    const hmacKey = await crypto.subtle.importKey(
+      "raw",
+      keyBytes,
+      { name: "HMAC", hash: webCryptoHashName(params.algorithm) },
+      false,
+      ["sign"]
+    )
+    const hmacBuf = await crypto.subtle.sign("HMAC", hmacKey, counterBuf)
+    hmac = new Uint8Array(hmacBuf)
 
-  const offset = hmac[hmac.length - 1] & 0x0f
-  const binary =
-    ((hmac[offset] & 0x7f) << 24) |
-    ((hmac[offset + 1] & 0xff) << 16) |
-    ((hmac[offset + 2] & 0xff) << 8) |
-    (hmac[offset + 3] & 0xff)
+    const offset = hmac[hmac.length - 1] & 0x0f
+    const binary =
+      ((hmac[offset] & 0x7f) << 24) |
+      ((hmac[offset + 1] & 0xff) << 16) |
+      ((hmac[offset + 2] & 0xff) << 8) |
+      (hmac[offset + 3] & 0xff)
 
-  const mod = 10 ** digits
-  const code = String(binary % mod).padStart(digits, "0")
+    const mod = 10 ** digits
+    const code = String(binary % mod).padStart(digits, "0")
 
-  return {
-    code,
-    formatted: formatTotpCode(code),
-    remainingSec,
-    periodSec,
-    progress,
+    return {
+      code,
+      formatted: formatTotpCode(code),
+      remainingSec,
+      periodSec,
+      progress,
+    }
+  } finally {
+    keyBytes.fill(0)
+    hmac?.fill(0)
   }
 }
 
@@ -168,6 +187,9 @@ export function parseOtpAuthUri(rawUri: string): ParsedOtpAuth {
   if (url.protocol !== "otpauth:") {
     throw new Error("URI must start with otpauth://.")
   }
+  if (url.username || url.password || url.port || url.hash) {
+    throw new Error("Unsupported URI components in otpauth URI.")
+  }
   const otpType = url.hostname.toLowerCase()
   if (otpType !== "totp") {
     throw new Error(`Only TOTP URIs are supported (received '${otpType}').`)
@@ -176,32 +198,63 @@ export function parseOtpAuthUri(rawUri: string): ParsedOtpAuth {
   const secretRaw = url.searchParams.get("secret") ?? ""
   const secret = normalizeBase32Secret(secretRaw)
   const decodedSecret = decodeBase32(secret)
-  if (decodedSecret.byteLength < 10) {
-    throw new Error(
-      "TOTP secret must decode to at least 10 bytes (16 Base32 characters)."
-    )
+  try {
+    if (decodedSecret.byteLength < 10) {
+      throw new Error(
+        "TOTP secret must decode to at least 10 bytes (16 Base32 characters)."
+      )
+    }
+  } finally {
+    decodedSecret.fill(0)
   }
 
   const rawPath = url.pathname.replace(/^\/+/, "")
+  const queryIssuer = url.searchParams.get("issuer")?.trim() ?? ""
   let labelIssuer = ""
   let account = ""
   try {
-    const colonIdx = rawPath.indexOf(":")
-    if (colonIdx !== -1) {
-      labelIssuer = decodeURIComponent(rawPath.slice(0, colonIdx)).trim()
-      account = decodeURIComponent(rawPath.slice(colonIdx + 1)).trim()
+    const decodedWhole = !rawPath.includes(":")
+      ? decodeURIComponent(rawPath).trim()
+      : null
+    if (queryIssuer && decodedWhole !== null && decodedWhole === queryIssuer) {
+      labelIssuer = queryIssuer
+      account = ""
     } else {
-      account = decodeURIComponent(rawPath).trim()
+      const literalColon = rawPath.indexOf(":")
+      if (literalColon !== -1) {
+        labelIssuer = decodeURIComponent(rawPath.slice(0, literalColon)).trim()
+        account = decodeURIComponent(rawPath.slice(literalColon + 1)).trim()
+      } else {
+        const encodedColon = /%3a/i.exec(rawPath)
+        if (encodedColon) {
+          labelIssuer = decodeURIComponent(
+            rawPath.slice(0, encodedColon.index)
+          ).trim()
+          account = decodeURIComponent(
+            rawPath.slice(encodedColon.index + encodedColon[0].length)
+          ).trim()
+        } else {
+          account = decodedWhole ?? decodeURIComponent(rawPath).trim()
+        }
+      }
     }
   } catch {
     throw new Error("Invalid URL encoding in otpauth label.")
   }
 
-  const issuer = (
-    url.searchParams.get("issuer")?.trim() ||
-    labelIssuer ||
-    "Authenticator"
-  ).trim()
+  const issuer = (queryIssuer || labelIssuer || "Authenticator").trim()
+
+  if (CONTROL_CHARS_RE.test(issuer) || CONTROL_CHARS_RE.test(account)) {
+    throw new Error("TOTP issuer and account must not contain control characters.")
+  }
+  if (
+    issuer.length > MAX_LABEL_FIELD_LENGTH ||
+    account.length > MAX_LABEL_FIELD_LENGTH
+  ) {
+    throw new Error(
+      `TOTP issuer and account must be ${MAX_LABEL_FIELD_LENGTH} characters or fewer.`
+    )
+  }
 
   const algParam = url.searchParams.get("algorithm")
   const algRaw = (algParam ?? "SHA1").toUpperCase().replace("-", "")
@@ -223,12 +276,12 @@ export function parseOtpAuthUri(rawUri: string): ParsedOtpAuth {
 
   const periodParam = url.searchParams.get("period")
   const periodRaw = periodParam === null ? 30 : Number(periodParam)
-  if (!Number.isFinite(periodRaw) || periodRaw < 15 || periodRaw > 120) {
+  if (!Number.isInteger(periodRaw) || periodRaw < 15 || periodRaw > 120) {
     throw new Error(
-      `Unsupported TOTP period '${periodParam}'. Period must be 15-120 seconds.`
+      `Unsupported TOTP period '${periodParam}'. Period must be an integer between 15 and 120 seconds.`
     )
   }
-  const period = Math.round(periodRaw)
+  const period = periodRaw
 
   return {
     issuer,

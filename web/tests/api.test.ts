@@ -199,7 +199,7 @@ describe("backend (lib/server-api)", () => {
       async () =>
         new Headers({
           "x-proxy-secret": "proxy-sec",
-          "x-ashy-username": "alice",
+          "x-forwarded-user": "alice",
         })
     )
     const fetch = respond(JSON.stringify({ ok: true }), { status: 200 })
@@ -210,7 +210,7 @@ describe("backend (lib/server-api)", () => {
     expect(init.redirect).toBe("manual")
     const sent = new Headers(init.headers)
     expect(sent.get("authorization")).toBe("Bearer secret-token")
-    expect(sent.get("x-ashy-username")).toBe("alice")
+    expect(sent.get("x-forwarded-user")).toBe("alice")
   })
 
   it("maps TimeoutError to 504 and caller AbortError to 499", async () => {

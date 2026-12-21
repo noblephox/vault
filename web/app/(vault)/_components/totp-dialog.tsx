@@ -109,10 +109,14 @@ const SPEC: FormSpec<TotpDraft> = {
       if (!v.trim()) return "Base32 secret key is required."
       try {
         const bytes = decodeBase32(v)
-        if (bytes.byteLength < 10) {
-          return "Secret must decode to at least 10 bytes (16 Base32 characters)."
+        try {
+          if (bytes.byteLength < 10) {
+            return "Secret must decode to at least 10 bytes (16 Base32 characters)."
+          }
+          return null
+        } finally {
+          bytes.fill(0)
         }
-        return null
       } catch (caught) {
         return caught instanceof Error
           ? caught.message
@@ -204,14 +208,17 @@ export function TotpEditorDialog({
   const copyTimerRef = React.useRef<number | null>(null)
   const tagsInputRef = React.useRef<HTMLInputElement>(null)
 
-  React.useEffect(
-    () => () => {
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current)
-      }
-    },
-    []
-  )
+  const clearTimers = React.useCallback(() => {
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = null
+    }
+  }, [])
+
+  React.useEffect(() => {
+    clearTimers()
+    return clearTimers
+  }, [session, clearTimers])
 
   // Reset form AND all controlled disclosure/secret states on every session open.
   const [lastSession, setLastSession] = React.useState(session)
@@ -247,7 +254,10 @@ export function TotpEditorDialog({
   const digitsVal = form.draft.digits
   const periodVal = form.draft.period
 
-  const validPreviewInput = open && isValidBase32Secret(secretVal)
+  const validPeriod =
+    Number.isInteger(periodVal) && periodVal >= 15 && periodVal <= 120
+  const validPreviewInput =
+    open && isValidBase32Secret(secretVal) && validPeriod
   const previewParams = React.useMemo(
     () =>
       validPreviewInput
@@ -267,7 +277,10 @@ export function TotpEditorDialog({
     if (
       !entry ||
       !isValidBase32Secret(form.draft.secret) ||
-      !form.draft.issuer.trim()
+      !form.draft.issuer.trim() ||
+      !Number.isInteger(form.draft.period) ||
+      form.draft.period < 15 ||
+      form.draft.period > 120
     ) {
       return ""
     }
@@ -457,10 +470,14 @@ export function TotpEditorDialog({
   return (
     <Dialog
       open={open}
-      onOpenChange={closeGuard.onOpenChange}
+      onOpenChange={(next) => {
+        if (!next && saving) return
+        closeGuard.onOpenChange(next)
+      }}
       onOpenChangeComplete={(isOpen) => {
         if (!isOpen) {
-          form.discard()
+          clearTimers()
+          form.saveAs(draftFromTotp(null))
           setUriInput("")
           setUriError(null)
           setUriDisclosureOpen(false)

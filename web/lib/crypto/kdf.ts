@@ -1,13 +1,14 @@
 import { argon2id } from "hash-wasm"
 
 import { fromBase64Url } from "@/lib/crypto/encoding"
+import {
+  KDF_LIMITS,
+  type KdfParams,
+  validateKdfParams,
+  validateSaltBytes,
+} from "@/lib/crypto/kdf-params"
 
-export type KdfParams = {
-  algorithm: "argon2id"
-  memory_kib: number
-  iterations: number
-  parallelism: number
-}
+export { KDF_LIMITS, type KdfParams, validateKdfParams, validateSaltBytes }
 
 export type KdfPresetId = "standard" | "strong" | "paranoid"
 
@@ -97,18 +98,25 @@ function copyToArrayBuffer(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
 export async function deriveMasterKey(
   passphrase: string,
   saltB64: string,
-  params: KdfParams
+  params: KdfParams,
+  options?: { allowTestParams?: boolean }
 ): Promise<DeriveMasterKeyResult> {
-  if (params.algorithm !== "argon2id") {
-    throw new Error(`Unsupported KDF algorithm: ${params.algorithm}`)
-  }
+  const validated = validateKdfParams(params, options)
   const salt = fromBase64Url(saltB64)
+  validateSaltBytes(salt)
 
   if (typeof window !== "undefined" && typeof Worker !== "undefined") {
+    let worker: Worker | null = null
     try {
-      return await deriveInWorker(passphrase, salt, params)
+      worker = new Worker(new URL("./kdf.worker.ts", import.meta.url), {
+        type: "module",
+      })
     } catch {
-      // Fallback if worker instantiation is blocked in a restricted environment.
+      // Fallback only if worker instantiation itself fails synchronously.
+      worker = null
+    }
+    if (worker) {
+      return await deriveInWorker(worker, passphrase, salt, validated)
     }
   }
 
@@ -116,27 +124,28 @@ export async function deriveMasterKey(
   const raw = await argon2id({
     password: passphrase,
     salt,
-    memorySize: params.memory_kib,
-    iterations: params.iterations,
-    parallelism: params.parallelism,
+    memorySize: validated.memory_kib,
+    iterations: validated.iterations,
+    parallelism: validated.parallelism,
     hashLength: 32,
     outputType: "binary",
   })
   const durationMs = Math.round(performance.now() - started)
-  const masterKey = copyToArrayBuffer(raw)
-  raw.fill(0)
-  return { masterKey, durationMs }
+  try {
+    const masterKey = copyToArrayBuffer(raw)
+    return { masterKey, durationMs }
+  } finally {
+    raw.fill(0)
+  }
 }
 
 function deriveInWorker(
+  worker: Worker,
   passphrase: string,
   salt: Uint8Array,
   params: KdfParams
 ): Promise<DeriveMasterKeyResult> {
   return new Promise((resolve, reject) => {
-    const worker = new Worker(new URL("./kdf.worker.ts", import.meta.url), {
-      type: "module",
-    })
     const id = ++workerSeq
 
     const cleanup = () => {
@@ -156,8 +165,10 @@ function deriveInWorker(
         reject(new Error(msg.error))
         return
       }
+      const masterKey = copyToArrayBuffer(msg.key)
+      msg.key.fill(0)
       resolve({
-        masterKey: copyToArrayBuffer(msg.key),
+        masterKey,
         durationMs: msg.durationMs,
       })
     }
@@ -167,14 +178,28 @@ function deriveInWorker(
       reject(new Error(err.message || "KDF worker error"))
     }
 
-    worker.postMessage({
-      id,
-      passphrase,
-      salt,
-      memoryKiB: params.memory_kib,
-      iterations: params.iterations,
-      parallelism: params.parallelism,
-      hashLength: 32,
-    })
+    worker.onmessageerror = () => {
+      cleanup()
+      reject(new Error("KDF worker message deserialization error"))
+    }
+
+    try {
+      worker.postMessage({
+        id,
+        passphrase,
+        salt,
+        memoryKiB: params.memory_kib,
+        iterations: params.iterations,
+        parallelism: params.parallelism,
+        hashLength: 32,
+      })
+    } catch (err) {
+      cleanup()
+      reject(
+        err instanceof Error
+          ? err
+          : new Error("Failed to send message to KDF worker")
+      )
+    }
   })
 }

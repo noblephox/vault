@@ -45,16 +45,16 @@ function digest(value: string): Buffer {
 }
 
 /**
- * True when the request carries the proxy's secret (or when `AUTH_MODE=public`
- * with no `PROXY_SECRET` configured).
+ * True when the request carries the proxy's secret (or in non-production when
+ * no `PROXY_SECRET` is configured).
  *
- * Fails CLOSED in production when `PROXY_SECRET` is unset in `headers`/`proxy`
- * modes, unless `ALLOW_UNAUTHENTICATED_PROXY === "1"` is explicitly set.
+ * Fails CLOSED in production (`NODE_ENV === "production"`) across ALL auth
+ * modes (including `public`) when `PROXY_SECRET` is unset, unless
+ * `ALLOW_UNAUTHENTICATED_PROXY === "1"` is explicitly set.
  */
 export function fromProxy(headers: Headers): boolean {
   const secret = process.env.PROXY_SECRET
   if (!secret) {
-    if (getAuthMode() === "public") return true
     if (process.env.NODE_ENV === "production") {
       if (process.env.ALLOW_UNAUTHENTICATED_PROXY === "1") {
         warnOnce(
@@ -71,6 +71,7 @@ export function fromProxy(headers: Headers): boolean {
       )
       return false
     }
+    if (getAuthMode() === "public") return true
     if (process.env.NODE_ENV === "development") {
       warnOnce(
         "dev",
@@ -162,7 +163,7 @@ export function operatorName(value: string | null | undefined): string {
 
 /**
  * True when `name` matches the panel's configured upstream identity header
- * (`ashyMeta.operatorHeader`, default `X-Ashy-Username`). Wildcard header
+ * (`ashyMeta.operatorHeader`, default `X-Forwarded-User`). Wildcard header
  * patterns are intentionally rejected so reverse proxies can strip a single
  * exact header name cleanly.
  */
@@ -180,7 +181,7 @@ export function isIdentityHeader(
  * Reads the username from the verified upstream identity header in a single
  * fail-closed pass, or returns `null`.
  *
- * By default inspects ONLY `ashyMeta.operatorHeader` (`X-Ashy-Username`, no
+ * By default inspects ONLY `ashyMeta.operatorHeader` (`X-Forwarded-User`, no
  * wildcards). Pass an explicit header name, RegExp, or predicate to match a
  * custom header.
  *

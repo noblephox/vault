@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# Admin panel image: Next standalone output on node alpine, run as nobody.
+# Vault web UI image: Next.js standalone output on node alpine, run as nobody.
 # Bump the digest with: docker buildx imagetools inspect node:24-alpine
 
 FROM node:24-alpine@sha256:ebfe2f90462722a7a4de65e91990e97fe0d401c70e0e762c5b53302f905ec1c1 AS deps
@@ -23,12 +23,15 @@ COPY --from=builder /app/.next/standalone ./
 COPY --from=builder /app/.next/static ./.next/static
 COPY --from=builder /app/public ./public
 
-# nobody: the panel is stateless and owns no files. Never root, and never a
-# host UID (1000, 1001…) that could own files on the host.
+# nobody: the web frontend is stateless and owns no files. Never root, and never
+# a host UID (1000, 1001…) that could own files on the host.
 USER 65534:65534
 
 ENV HOSTNAME=0.0.0.0
 ENV PORT=3000
 EXPOSE 3000
+
+HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
+  CMD ["wget", "-qO-", "http://127.0.0.1:3000/healthz"]
 
 CMD ["node", "server.js"]

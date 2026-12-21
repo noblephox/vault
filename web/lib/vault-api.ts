@@ -86,7 +86,10 @@ export type RekeyVaultResponse = {
 export function createVaultApi(fetcher: Fetcher) {
   return {
     status: (init?: RequestOptions) =>
-      fetcher<VaultStatusResponse>("/v1/vault/status", init),
+      fetcher<VaultStatusResponse>("/v1/vault/status", {
+        ...init,
+        cache: "no-store",
+      }),
 
     challenge: (init?: RequestOptions) =>
       fetcher<ChallengeResponse>("/v1/vault/challenge", {

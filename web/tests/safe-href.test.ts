@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { safeHref } from "@/lib/safe-href"
+import { safeExternalUrl, safeHref } from "@/lib/safe-href"
 
 describe("safeHref", () => {
   it("allows same-origin app paths", () => {
@@ -78,6 +78,46 @@ describe("safeHref", () => {
       ["#list-table"],
     ]) {
       expect(safeHref(bad), String(bad)).toBeUndefined()
+    }
+  })
+})
+
+describe("safeExternalUrl (S3-08)", () => {
+  it("allows clean http and https URLs", () => {
+    expect(safeExternalUrl("https://github.com/login")).toBe(
+      "https://github.com/login"
+    )
+    expect(safeExternalUrl("http://localhost:8080/app?q=1#top")).toBe(
+      "http://localhost:8080/app?q=1#top"
+    )
+    expect(safeExternalUrl("  https://example.com  ")).toBe(
+      "https://example.com/"
+    )
+  })
+
+  it("rejects embedded credentials, non-http(s) schemes, and ASCII control chars", () => {
+    for (const bad of [
+      "https://user:pass@example.com",
+      "https://user@example.com",
+      "https://:pass@example.com",
+      "javascript:alert(1)",
+      "JAVASCRIPT:alert(1)",
+      "data:text/html,<script>alert(1)</script>",
+      "vbscript:msgbox(1)",
+      "file:///etc/passwd",
+      "ftp://example.com/file",
+      "mailto:user@example.com",
+      "https://example.com/a\nb",
+      "https://example.com/a\rb",
+      "https://example.com/a\tb",
+      "https://example.com/a\u0000b",
+      "https://example.com/a\u007fb",
+      "",
+      "   ",
+      "/relative/path",
+      "example.com",
+    ]) {
+      expect(safeExternalUrl(bad), bad).toBeNull()
     }
   })
 })

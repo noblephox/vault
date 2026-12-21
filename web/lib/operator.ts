@@ -17,10 +17,10 @@ import {
  * (`lib/auth.ts`, `docs/AUTH.md`):
  *
  * - `public`: no login; `getOperator()` always returns `null`.
- * - `headers`: upstream authenticates and injects `X-Ashy-Username` (or
+ * - `headers`: upstream authenticates and injects `X-Forwarded-User` (or
  *   `ashyMeta.operatorHeader`; no wildcards).
  * - `proxy`: upstream handles `/_auth/login` + `/_auth/logout` cookies (single-host
- *   or scoped `*.domain.com` SSO) and injects `X-Ashy-Username` on verified requests.
+ *   or scoped `*.domain.com` SSO) and injects `X-Forwarded-User` on verified requests.
  *
  * Groups are NOT checked by default — add group header parsing on demand when
  * a specific panel requires role checks.

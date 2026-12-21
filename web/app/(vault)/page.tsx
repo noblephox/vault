@@ -1,4 +1,8 @@
+import type { Metadata } from "next"
+
 import { OverviewScreen } from "./_components/overview-screen"
+
+export const metadata: Metadata = { title: "Overview" }
 
 export default function VaultHomePage() {
   return <OverviewScreen />

@@ -25,16 +25,15 @@ export const metadata: Metadata = {
  * - In `proxy` mode with local `/login`: renders `<LoginScreen>` posting to `AUTH_LOGIN_ENDPOINT`.
  */
 function publicOriginFrom(incoming: Headers): string | null {
-  const trusted = fromProxy(incoming)
-  const forwardedHost = trusted
-    ? (incoming.get("x-forwarded-host")?.split(",")[0]?.trim() ?? "")
-    : ""
+  if (!fromProxy(incoming)) return null
+  const forwardedHost =
+    incoming.get("x-forwarded-host")?.split(",")[0]?.trim() ?? ""
   const host =
     forwardedHost || (incoming.get("host")?.split(",")[0]?.trim() ?? "")
   if (!host || /[\s/\\@?]/.test(host)) return null
 
   const lowerHost = host.toLowerCase()
-  const rawProto = trusted ? (incoming.get("x-forwarded-proto") ?? "") : ""
+  const rawProto = incoming.get("x-forwarded-proto") ?? ""
   const firstProto = rawProto.split(",")[0]?.trim().toLowerCase()
   let proto: "http" | "https"
   if (firstProto) {

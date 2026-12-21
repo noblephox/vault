@@ -81,30 +81,38 @@ export function useTotpClockSec(): number {
   )
 }
 
-// Cache HMAC output per (params, counterWindow) so WebCrypto only runs once
-// per period rather than on every 1s UI tick.
+// Cache HMAC output per (entryId, updatedAt, params, counterWindow) so WebCrypto
+// only runs once per period rather than on every 1s UI tick. Never embed raw
+// plaintext secrets in cache keys.
 const hmacCache = new Map<string, string>()
 const HMAC_CACHE_MAX = 256
+let cacheGen = 0
 
-function cacheKey(params: TotpParams, counter: number): string {
-  const periodSec = Math.max(15, Math.min(120, Math.floor(params.period || 30)))
-  const digits = params.digits === 8 ? 8 : 6
-  return `${params.secret}|${params.algorithm}|${digits}|${periodSec}|${counter}`
+/** Clears cached TOTP outputs from memory (called on vault lock/reset). */
+export function clearTotpCache(): void {
+  cacheGen += 1
+  hmacCache.clear()
 }
 
-async function computeWindowCode(
-  params: TotpParams,
+function entryCacheKey(entry: TotpEntry, counter: number): string {
+  const periodSec = Math.max(15, Math.min(120, Math.floor(entry.period || 30)))
+  const digits = entry.digits === 8 ? 8 : 6
+  return `${entry.id}|${entry.updated_at}|${entry.algorithm}|${digits}|${periodSec}|${counter}`
+}
+
+async function computeEntryWindowCode(
+  entry: TotpEntry,
   epochSec: number,
   forceSnap = false
 ): Promise<LiveTotpCode> {
-  const periodSec = Math.max(15, Math.min(120, Math.floor(params.period || 30)))
+  const periodSec = Math.max(15, Math.min(120, Math.floor(entry.period || 30)))
   const counter = Math.floor(epochSec / periodSec)
   const elapsed = epochSec % periodSec
   const remainingSec = periodSec - elapsed
   const progress = (remainingSec / periodSec) * 100
   const justRolled = forceSnap || elapsed === 0 || lastTickGapSec !== 1
 
-  const key = cacheKey(params, counter)
+  const key = entryCacheKey(entry, counter)
   const cached = hmacCache.get(key)
   if (cached !== undefined) {
     return {
@@ -117,12 +125,38 @@ async function computeWindowCode(
     }
   }
 
-  const res = await generateTotpCode(params, epochSec * 1000)
-  if (hmacCache.size >= HMAC_CACHE_MAX) {
-    const oldest = hmacCache.keys().next().value
-    if (oldest !== undefined) hmacCache.delete(oldest)
+  const gen = cacheGen
+  const res = await generateTotpCode(
+    {
+      secret: entry.secret,
+      algorithm: entry.algorithm,
+      digits: entry.digits,
+      period: entry.period,
+    },
+    epochSec * 1000
+  )
+  if (gen === cacheGen) {
+    if (hmacCache.size >= HMAC_CACHE_MAX) {
+      const oldest = hmacCache.keys().next().value
+      if (oldest !== undefined) hmacCache.delete(oldest)
+    }
+    hmacCache.set(key, res.code)
   }
-  hmacCache.set(key, res.code)
+  return {
+    ...res,
+    justRolled,
+  }
+}
+
+async function computeDirectWindowCode(
+  params: TotpParams,
+  epochSec: number,
+  forceSnap = false
+): Promise<LiveTotpCode> {
+  const periodSec = Math.max(15, Math.min(120, Math.floor(params.period || 30)))
+  const elapsed = epochSec % periodSec
+  const justRolled = forceSnap || elapsed === 0 || lastTickGapSec !== 1
+  const res = await generateTotpCode(params, epochSec * 1000)
   return {
     ...res,
     justRolled,
@@ -151,15 +185,13 @@ export function useTotpCodes(
     void Promise.all(
       entries.map(async (entry) => {
         try {
-          const params = {
-            secret: entry.secret,
-            algorithm: entry.algorithm,
-            digits: entry.digits,
-            period: entry.period,
-          }
-          const result = await computeWindowCode(params, epochSec, firstPaint)
-          const next = await computeWindowCode(
-            params,
+          const result = await computeEntryWindowCode(
+            entry,
+            epochSec,
+            firstPaint
+          )
+          const next = await computeEntryWindowCode(
+            entry,
             epochSec + result.periodSec,
             true
           )
@@ -195,8 +227,8 @@ export function useTotpCodes(
 
 /**
  * Computes a live preview code for a single TOTP draft using the shared wall-clock.
- * Tags each result with its parameter signature so stale codes from a prior entry
- * or parameter set never flash during async WebCrypto calculation.
+ * Identifies in-flight previews with a monotonic request ID ref so stale codes
+ * never flash and raw secrets are never retained in React state.
  */
 export function useSingleTotpPreview(
   params: TotpParams | null
@@ -207,27 +239,51 @@ export function useSingleTotpPreview(
   const digits = params?.digits ?? 6
   const period = params?.period ?? 30
   const active = params !== null
-  const paramsSig = active ? `${secret}|${algorithm}|${digits}|${period}` : ""
 
+  const requestIdRef = React.useRef(0)
   const [state, setState] = React.useState<{
-    sig: string
+    requestId: number
     result: LiveTotpCode
   } | null>(null)
 
+  if ((!active || !secret) && state !== null) {
+    setState(null)
+  }
+
+  // Clear preview state whenever parameters change or become inactive
+  // (without clearing on 1s epochSec ticks for the same parameters).
   React.useEffect(() => {
-    if (!active || !secret || epochSec <= 0) return
+    return () => {
+      setState(null)
+    }
+  }, [active, secret, algorithm, digits, period])
+
+  React.useEffect(() => {
+    const reqId = ++requestIdRef.current
+    if (!active || !secret || epochSec <= 0) {
+      return () => {
+        setState(null)
+      }
+    }
     let cancelled = false
-    void computeWindowCode({ secret, algorithm, digits, period }, epochSec)
+    void computeDirectWindowCode({ secret, algorithm, digits, period }, epochSec)
       .then((res) => {
-        if (!cancelled) setState({ sig: paramsSig, result: res })
+        if (!cancelled && requestIdRef.current === reqId) {
+          setState({ requestId: reqId, result: res })
+        }
       })
       .catch(() => {
-        if (!cancelled) setState(null)
+        if (!cancelled && requestIdRef.current === reqId) {
+          setState(null)
+        }
       })
     return () => {
       cancelled = true
+      if (!active || !secret) {
+        setState(null)
+      }
     }
-  }, [active, secret, algorithm, digits, period, epochSec, paramsSig])
+  }, [active, secret, algorithm, digits, period, epochSec])
 
-  return active && state?.sig === paramsSig ? state.result : null
+  return active && secret && state ? state.result : null
 }

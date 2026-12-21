@@ -1,0 +1,232 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing v* tag to build & publish (required for manual dispatch)"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  resolve-tag:
+    name: Validate release tag
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      is_stable: ${{ steps.tag.outputs.is_stable }}
+    steps:
+      - id: tag
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          TAG="${INPUT_TAG:-$REF_NAME}"
+          case "$TAG" in
+            v[0-9]*) ;;
+            *)
+              echo "error: release tag must start with 'v<digit>' (got: ${TAG})" >&2
+              exit 1
+              ;;
+          esac
+          IS_STABLE=false
+          if printf '%s' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            IS_STABLE=true
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "is_stable=${IS_STABLE}" >> "$GITHUB_OUTPUT"
+
+  test:
+    name: Verify Rust Backend & Web UI suites on tag
+    needs: [resolve-tag]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.resolve-tag.outputs.tag }}
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # stable
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: backend
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Verify Rust backend & packaging
+        run: |
+          (cd backend && cargo fmt --check && cargo clippy --all-targets --locked -- -D warnings && cargo test --locked)
+          bash -n scripts/install.sh
+          cmp AGENTS.md CLAUDE.md
+          cmp AGENTS.md GEMINI.md
+      - name: Verify Next.js web UI
+        working-directory: web
+        run: |
+          npm ci --ignore-scripts
+          npm run typecheck
+          npm run lint
+          npm test
+          npm run palette:check
+          npm run studio:check
+          npm run build
+
+  build-backend:
+    name: Build vault-server (linux-${{ matrix.arch }})
+    needs: [resolve-tag, test]
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            target: x86_64-unknown-linux-musl
+            runner: ubuntu-24.04
+          - arch: arm64
+            target: aarch64-unknown-linux-musl
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.resolve-tag.outputs.tag }}
+      - name: Install musl toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends musl-tools
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # stable
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: backend
+          key: musl-${{ matrix.arch }}
+      - name: Build static vault-server binary
+        env:
+          VAULT_VERSION: ${{ needs.resolve-tag.outputs.tag }}
+          TARGET: ${{ matrix.target }}
+          ARCH: ${{ matrix.arch }}
+          RUSTFLAGS: "-C target-feature=+crt-static"
+          CC_x86_64_unknown_linux_musl: musl-gcc
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: musl-gcc
+          CC_aarch64_unknown_linux_musl: musl-gcc
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: musl-gcc
+        run: |
+          (cd backend && cargo build --release --locked --target "${TARGET}")
+          mkdir -p dist/pkg
+          cp "backend/target/${TARGET}/release/vault-server" dist/pkg/vault-server
+          chmod 0755 dist/pkg/vault-server
+          ! readelf -l dist/pkg/vault-server | grep -q INTERP
+          ./dist/pkg/vault-server --version
+          cp LICENSE README.md dist/pkg/
+          tar -C dist/pkg -czf "dist/vault-server-linux-${ARCH}.tar.gz" vault-server LICENSE README.md
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: vault-server-linux-${{ matrix.arch }}
+          path: dist/vault-server-*.tar.gz
+
+  publish-images:
+    name: Build & push GHCR ${{ matrix.image }} image
+    needs: [resolve-tag, test]
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - context: backend
+            image: vault-backend
+          - context: web
+            image: vault-web
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.resolve-tag.outputs.tag }}
+      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Compute image tags
+        id: meta
+        env:
+          TAG: ${{ needs.resolve-tag.outputs.tag }}
+          IS_STABLE: ${{ needs.resolve-tag.outputs.is_stable }}
+          IMAGE: ${{ matrix.image }}
+        run: |
+          {
+            echo "tags<<EOF"
+            echo "ghcr.io/noblephox/${IMAGE}:${TAG}"
+            if [ "${IS_STABLE}" = "true" ]; then
+              echo "ghcr.io/noblephox/${IMAGE}:latest"
+            fi
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.context }}/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          build-args: |
+            VAULT_VERSION=${{ needs.resolve-tag.outputs.tag }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/noblephox/vault
+            org.opencontainers.image.licenses=MIT
+            org.opencontainers.image.version=${{ needs.resolve-tag.outputs.tag }}
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+
+  publish:
+    name: Publish GitHub Release
+    needs: [resolve-tag, build-backend, publish-images]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.resolve-tag.outputs.tag }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: release-assets
+          pattern: "vault-server-*"
+          merge-multiple: true
+      - name: Include installer, compose files & SHA256SUMS
+        run: |
+          cp scripts/install.sh release-assets/install.sh
+          cp deploy/docker-compose.yml release-assets/docker-compose.yml
+          cp deploy/.env.example release-assets/env.example
+          cd release-assets
+          sha256sum *.tar.gz install.sh docker-compose.yml env.example | sort -k2 > SHA256SUMS
+          cat SHA256SUMS
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.resolve-tag.outputs.tag }}
+          IS_STABLE: ${{ needs.resolve-tag.outputs.is_stable }}
+        run: |
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" release-assets/* --clobber
+          else
+            EXTRA_FLAGS=()
+            if [ "${IS_STABLE}" != "true" ]; then
+              EXTRA_FLAGS+=(--prerelease)
+            fi
+            gh release create "${TAG}" release-assets/* \
+              --title "Vault ${TAG}" \
+              --generate-notes \
+              "${EXTRA_FLAGS[@]}"
+          fi

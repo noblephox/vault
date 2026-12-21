@@ -4,9 +4,7 @@ import * as React from "react"
 import { useSearchParams } from "next/navigation"
 import {
   ArrowUpDownIcon,
-  CheckIcon,
   ClockIcon,
-  CopyIcon,
   PencilIcon,
   PlusIcon,
   QrCodeIcon,
@@ -18,13 +16,11 @@ import { CutText } from "@/components/kit/cut-text"
 import { FilterBar, FilterField, Filtered } from "@/components/kit/filter-bar"
 import { CardGrid } from "@/components/kit/layout"
 import { MultiSelect } from "@/components/kit/multi-select"
-import { OverflowList } from "@/components/kit/overflow-list"
 import { PageHeader } from "@/components/kit/page-header"
 import { RowMenu } from "@/components/kit/row-menu"
 import { SearchInput } from "@/components/kit/search-input"
 import { SelectField } from "@/components/kit/select-field"
 import { EmptyState, NoMatches } from "@/components/kit/states"
-import { Tag } from "@/components/kit/tag"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -34,13 +30,13 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import { toast } from "@/components/ui/toast"
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip"
 import { clearSearchParam, useSearchState } from "@/hooks/use-search-state"
-import { type TotpAlgorithm, buildOtpAuthUri } from "@/lib/crypto/totp"
+import { ApiError } from "@/lib/api"
+import {
+  type TotpAlgorithm,
+  buildOtpAuthUri,
+  isValidBase32Secret,
+} from "@/lib/crypto/totp"
 import type { TotpEntry } from "@/lib/crypto/vault-schema"
 import { plural } from "@/lib/format"
 import { rankTags } from "@/lib/tag-suggestions"
@@ -50,8 +46,9 @@ import { type LiveTotpCode, useTotpCodes } from "@/lib/use-totp-codes"
 import { cn } from "@/lib/utils"
 import { describeVaultError, useVault } from "@/lib/vault-store"
 
+import { CopyStateIcon } from "./copy-state-icon"
+import { EntryFooter } from "./entry-footer"
 import { EntryIcon } from "./entry-icon"
-import { EntryNotes } from "./entry-notes"
 import { TotpEditorDialog } from "./totp-dialog"
 
 const SORT_OPTIONS = [
@@ -76,14 +73,12 @@ function TotpCard({
   onEdit,
   onCopy,
   onDelete,
-  onUndoDelete,
 }: {
   entry: TotpEntry
   live: LiveTotpCode | undefined
   onEdit: (entry: TotpEntry) => void
   onCopy: (value: string, label: string) => Promise<boolean>
   onDelete: (entry: TotpEntry) => Promise<void>
-  onUndoDelete: (entry: TotpEntry) => Promise<void>
 }) {
   const [copiedTarget, setCopiedTarget] = React.useState<"now" | "next" | null>(
     null
@@ -98,11 +93,15 @@ function TotpCard({
     }
   }, [])
 
-  const remaining = live?.remainingSec ?? entry.period
-  const pctRemaining = live ? Math.max(0, Math.min(100, live.progress)) : 0
-  const isDanger = Boolean(live) && remaining <= 3
-  const isWarn = Boolean(live) && !isDanger && remaining <= 5
-  const showNextPill = Boolean(live?.nextCode) && remaining <= 10
+  const invalidSecret = !isValidBase32Secret(entry.secret)
+  const effectiveLive = invalidSecret ? undefined : live
+  const remaining = effectiveLive?.remainingSec ?? entry.period
+  const pctRemaining = effectiveLive
+    ? Math.max(0, Math.min(100, effectiveLive.progress))
+    : 0
+  const isDanger = Boolean(effectiveLive) && remaining <= 3
+  const isWarn = Boolean(effectiveLive) && !isDanger && remaining <= 5
+  const isNextSoon = Boolean(effectiveLive?.nextCode) && remaining <= 10
   const barFillClass = isDanger
     ? "bg-chart-danger"
     : isWarn
@@ -128,8 +127,8 @@ function TotpCard({
     .join(" · ")
 
   async function handleCopyCode(kind: "now" | "next") {
-    if (!live) return
-    const code = kind === "next" ? live.nextCode : live.code
+    if (!effectiveLive) return
+    const code = kind === "next" ? effectiveLive.nextCode : effectiveLive.code
     if (!code) return
     const label =
       kind === "next"
@@ -155,11 +154,17 @@ function TotpCard({
     const mid = Math.ceil(formatted.length / 2)
     return [formatted.slice(0, mid), formatted.slice(mid)]
   }
-  const renderSplitCode = (formatted: string | undefined) => {
+  const renderSplitCode = (
+    formatted: string | undefined,
+    gapClass: "gap-1" | "gap-2"
+  ) => {
     const [left, right] = splitHalves(formatted)
     return (
       <span
-        className="inline-flex items-baseline gap-1.5 whitespace-nowrap tabular-nums"
+        className={cn(
+          "inline-flex items-baseline whitespace-nowrap tabular-nums",
+          gapClass
+        )}
         translate="no"
       >
         <span>{left}</span>
@@ -171,7 +176,7 @@ function TotpCard({
   return (
     <Card>
       <CardHeader>
-        <div className="flex min-w-0 items-center gap-2.5">
+        <div className="flex min-w-0 items-center gap-3">
           <EntryIcon name={entry.issuer} />
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             <CardTitle as="h2" className="min-w-0">
@@ -200,6 +205,8 @@ function TotpCard({
               {
                 label: "Copy otpauth URI",
                 icon: QrCodeIcon,
+                disabled: invalidSecret,
+                hint: invalidSecret ? "Invalid Base32 secret" : undefined,
                 onSelect: () => {
                   void onCopy(buildOtpAuthUri(entry), "otpauth URI")
                 },
@@ -207,10 +214,7 @@ function TotpCard({
               {
                 label: "Delete",
                 icon: Trash2Icon,
-                destructive: {
-                  title: `Deleted "${labelWithAccount}"`,
-                  onUndo: () => onUndoDelete(entry),
-                },
+                destructive: "dialog",
                 onSelect: () => onDelete(entry),
               },
             ]}
@@ -218,157 +222,113 @@ function TotpCard({
         </CardAction>
       </CardHeader>
 
-      <CardContent className="flex flex-1 flex-col">
-        <div className="flex flex-1 flex-col gap-3">
-          {/* Option C (R3): Split-zone divide-y TOTP well matching Credentials well geometry */}
-          <div className="grid divide-y divide-border overflow-clip rounded-lg border border-border bg-control-readonly">
-            <Tooltip>
-              <TooltipTrigger
-                closeOnClick={false}
-                render={
-                  <button
-                    type="button"
-                    disabled={!live}
-                    aria-label={`Copy ${labelWithAccount} code`}
-                    onClick={() => void handleCopyCode("now")}
-                    className="group/code flex w-full cursor-pointer items-center justify-between gap-2 py-2.5 pr-1.5 pl-3 text-left transition-colors hover:bg-control-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset disabled:cursor-default disabled:opacity-(--disabled-opacity)"
-                  >
-                    <span className="min-w-0 font-mono text-2xl leading-8 font-medium text-foreground">
-                      {renderSplitCode(live?.formatted)}
-                    </span>
-                    <span className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors group-hover/code:text-foreground">
-                      <span
-                        aria-hidden
-                        className="inline-grid place-items-center"
-                      >
-                        <CopyIcon
-                          className={cn(
-                            "col-start-1 row-start-1 size-3.5 transition-[scale,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]",
-                            copiedTarget === "now"
-                              ? "scale-50 opacity-0"
-                              : "scale-100 opacity-100"
-                          )}
-                        />
-                        <CheckIcon
-                          data-copy-tick=""
-                          className={cn(
-                            "col-start-1 row-start-1 size-3.5 text-ok-icon transition-[scale,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]",
-                            copiedTarget === "now"
-                              ? "scale-100 opacity-100"
-                              : "scale-50 opacity-0"
-                          )}
-                        />
-                      </span>
-                    </span>
-                  </button>
-                }
-              />
-              <TooltipContent>
-                {copiedTarget === "now" ? "Copied" : "Copy current code"}
-              </TooltipContent>
-            </Tooltip>
-
-            <div className="grid">
-              <div className="flex min-h-8 items-center justify-between gap-2 px-3 py-1">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="xs"
-                  disabled={!live?.nextCode}
-                  aria-label={`Copy next ${labelWithAccount} code`}
-                  onClick={() => void handleCopyCode("next")}
-                  className="-ml-2 text-xs text-muted-foreground hover:text-foreground"
-                >
-                  <span>Next</span>
-                  <span
-                    className={cn(
-                      "font-mono font-medium",
-                      showNextPill
-                        ? "text-foreground"
-                        : "text-muted-foreground"
-                    )}
-                  >
-                    {renderSplitCode(live?.nextFormatted)}
-                  </span>
-                  {copiedTarget === "next" ? (
-                    <CheckIcon
-                      data-copy-tick=""
-                      className="size-3 text-ok-icon"
-                      aria-hidden
-                    />
-                  ) : (
-                    <CopyIcon className="size-3" aria-hidden />
-                  )}
-                </Button>
-
-                <span
-                  className={cn(
-                    "shrink-0 text-xs font-medium tabular-nums transition-colors duration-200",
-                    timerToneClass
-                  )}
-                >
-                  {live ? `${remaining}s` : "--"}
-                </span>
-              </div>
-
-              <div
-                role="meter"
-                data-slot="progress-track"
-                aria-label={`${labelWithAccount} code expiry`}
-                aria-valuemin={0}
-                aria-valuemax={entry.period}
-                aria-valuenow={live ? remaining : 0}
-                aria-valuetext={
-                  live
-                    ? `${remaining}s remaining of ${entry.period}s`
-                    : "Calculating code"
-                }
-                className="h-1 w-full overflow-hidden bg-track"
+      <CardContent className="flex flex-1 flex-col gap-2">
+        {/* Well sits on the card's left/right --card-spacing rails, matching
+            the leading icon's left inset. */}
+        <div className="grid overflow-clip rounded-lg border border-border bg-control-readonly">
+          <button
+            type="button"
+            disabled={!effectiveLive}
+            aria-label={`Copy ${labelWithAccount} code`}
+            onClick={() => void handleCopyCode("now")}
+            className="group/code flex w-full cursor-pointer items-center gap-1.5 py-2.5 pr-1.5 pl-3 text-left transition-colors hover:bg-control-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset disabled:cursor-default disabled:opacity-(--disabled-opacity)"
+          >
+            <span
+              className={cn(
+                "min-w-0 flex-1 leading-8 font-medium",
+                invalidSecret
+                  ? "text-sm text-danger-fg"
+                  : "font-mono text-2xl text-foreground"
+              )}
+            >
+              {invalidSecret
+                ? "Invalid secret"
+                : renderSplitCode(effectiveLive?.formatted, "gap-2")}
+            </span>
+            {!invalidSecret ? (
+              <span
+                className={cn(
+                  "shrink-0 text-xs font-medium tabular-nums transition-colors duration-200",
+                  timerToneClass
+                )}
               >
-                <div
-                  className={cn(
-                    "h-full motion-reduce:transition-none",
-                    !live || live.justRolled
-                      ? "transition-none"
-                      : "transition-[width,background-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]",
-                    barFillClass
-                  )}
-                  style={{ width: `${pctRemaining}%` }}
-                />
-              </div>
-            </div>
+                {effectiveLive ? `${remaining}s` : "--"}
+              </span>
+            ) : null}
+            <span className="flex size-7 shrink-0 items-center justify-center text-muted-foreground transition-colors group-hover/code:text-foreground">
+              <CopyStateIcon copied={copiedTarget === "now"} />
+            </span>
+          </button>
+
+          {/* The countdown doubles as the divider under the code it times. */}
+          <div
+            role="meter"
+            data-slot="progress-track"
+            aria-label={`${labelWithAccount} code expiry`}
+            aria-valuemin={0}
+            aria-valuemax={entry.period}
+            aria-valuenow={effectiveLive ? remaining : 0}
+            aria-valuetext={
+              effectiveLive
+                ? `${remaining}s remaining of ${entry.period}s`
+                : invalidSecret
+                  ? "Invalid Base32 secret"
+                  : "Calculating code"
+            }
+            className="h-0.5 w-full overflow-hidden bg-track"
+          >
+            <div
+              className={cn(
+                "h-full motion-reduce:transition-none",
+                !effectiveLive || effectiveLive.justRolled
+                  ? "transition-none"
+                  : "transition-[width,background-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]",
+                barFillClass
+              )}
+              style={{ width: `${pctRemaining}%` }}
+            />
           </div>
 
-          {entry.tags.length > 0 || hasNotes || paramsLabel ? (
-            <div className="mt-auto flex items-center justify-between gap-2">
-              <div className="min-w-0 flex-1">
-                {entry.tags.length > 0 ? (
-                  <OverflowList max={3} lines={1} noun="tags">
-                    {entry.tags.map((tag) => (
-                      <Tag key={tag}>{tag}</Tag>
-                    ))}
-                  </OverflowList>
-                ) : null}
-              </div>
-              {paramsLabel || hasNotes ? (
-                <div className="flex shrink-0 items-center gap-2">
-                  {paramsLabel ? (
-                    <span
-                      title={paramsLabel}
-                      className="max-w-32 truncate font-mono text-xs text-muted-foreground tabular-nums"
-                      translate="no"
-                    >
-                      {paramsLabel}
-                    </span>
-                  ) : null}
-                  {hasNotes ? (
-                    <EntryNotes name={labelWithAccount} notes={entry.notes} />
-                  ) : null}
-                </div>
-              ) : null}
-            </div>
-          ) : null}
+          <button
+            type="button"
+            disabled={!effectiveLive?.nextCode}
+            aria-label={`Copy next ${labelWithAccount} code`}
+            onClick={() => void handleCopyCode("next")}
+            className="group/next flex w-full cursor-pointer items-center gap-2 py-1 pr-1.5 pl-3 text-left transition-colors hover:bg-control-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset disabled:cursor-default disabled:opacity-(--disabled-opacity)"
+          >
+            <span className="text-xs leading-4 text-muted-foreground">
+              Next
+            </span>
+            <span
+              className={cn(
+                "min-w-0 flex-1 text-sm leading-5 font-medium transition-colors",
+                invalidSecret
+                  ? "text-muted-foreground"
+                  : cn(
+                      "font-mono",
+                      isNextSoon ? "text-foreground" : "text-muted-foreground"
+                    )
+              )}
+            >
+              {invalidSecret
+                ? "Edit key to fix"
+                : renderSplitCode(effectiveLive?.nextFormatted, "gap-1")}
+            </span>
+            <span className="flex size-7 shrink-0 items-center justify-center text-muted-foreground transition-colors group-hover/next:text-foreground">
+              <CopyStateIcon copied={copiedTarget === "next"} />
+            </span>
+          </button>
         </div>
+
+        {entry.tags.length > 0 || hasNotes || paramsLabel ? (
+          <EntryFooter
+            className="mt-auto -mr-1.5 -mb-(--card-spacing) py-1.5"
+            name={labelWithAccount}
+            tags={entry.tags}
+            notes={entry.notes}
+            params={paramsLabel}
+          />
+        ) : null}
         <span className="sr-only" aria-live="polite">
           {copiedTarget === "now"
             ? `Copied ${labelWithAccount} code`
@@ -388,7 +348,7 @@ export function AuthenticatorScreen() {
     tags: "",
     sort: "name",
   })
-  const { payload, upsertTotp, deleteTotps } = useVault()
+  const { payload, upsertTotp, deleteTotps, reloadVault } = useVault()
   const copySecret = useSecretCopy()
 
   const totps = React.useMemo(() => payload?.totps ?? [], [payload])
@@ -483,6 +443,49 @@ export function AuthenticatorScreen() {
   const activeFilters =
     (params.q.trim() ? 1 : 0) + (selectedTags.length > 0 ? 1 : 0)
 
+  const notifyVaultConflict = React.useCallback(
+    (caught: unknown) => {
+      let reloading = false
+      const id = toast.add({
+        title: "Vault updated elsewhere",
+        description: describeVaultError(caught),
+        type: "error",
+        timeout: 10_000,
+        actionProps: {
+          children: "Reload latest",
+          onClick: () => {
+            if (reloading) return
+            reloading = true
+            toast.close(id)
+            void reloadVault().catch((err: unknown) => {
+              toast.add({
+                title: "Couldn’t reload vault",
+                description: describeVaultError(err),
+                type: "error",
+              })
+            })
+          },
+        },
+      })
+    },
+    [reloadVault]
+  )
+
+  const notifyVaultMutationError = React.useCallback(
+    (title: string, caught: unknown) => {
+      if (caught instanceof ApiError && caught.status === 409) {
+        notifyVaultConflict(caught)
+        return
+      }
+      toast.add({
+        title,
+        description: describeVaultError(caught),
+        type: "error",
+      })
+    },
+    [notifyVaultConflict]
+  )
+
   const handleRestoreTotp = React.useCallback(
     async (target: TotpEntry) => {
       try {
@@ -501,14 +504,28 @@ export function AuthenticatorScreen() {
           updated_at: target.updated_at,
         })
       } catch (caught) {
-        toast.add({
-          title: `Couldn’t restore "${target.issuer}"`,
-          description: describeVaultError(caught),
-          type: "error",
-        })
+        notifyVaultMutationError(`Couldn’t restore "${target.issuer}"`, caught)
       }
     },
-    [upsertTotp]
+    [upsertTotp, notifyVaultMutationError]
+  )
+
+  const handleDeleteTotp = React.useCallback(
+    async (target: TotpEntry) => {
+      const label = target.account
+        ? `${target.issuer} (${target.account})`
+        : target.issuer
+      try {
+        await deleteTotps([target.id])
+        toastUndo({
+          title: `Deleted "${label}"`,
+          onUndo: () => handleRestoreTotp(target),
+        })
+      } catch (caught) {
+        notifyVaultMutationError(`Couldn’t delete "${label}"`, caught)
+      }
+    },
+    [deleteTotps, handleRestoreTotp, notifyVaultMutationError]
   )
 
   function openCreate() {
@@ -617,7 +634,7 @@ export function AuthenticatorScreen() {
           {filtered.length === 0 ? (
             <NoMatches what="TOTP keys" />
           ) : (
-            <CardGrid density="entries" cols={3} min="20rem">
+            <CardGrid cols={3} min="20rem">
               {filtered.map((entry) => (
                 <TotpCard
                   key={entry.id}
@@ -625,8 +642,7 @@ export function AuthenticatorScreen() {
                   live={liveCodes[entry.id]}
                   onEdit={openEdit}
                   onCopy={copySecret}
-                  onDelete={(target) => deleteTotps([target.id])}
-                  onUndoDelete={handleRestoreTotp}
+                  onDelete={handleDeleteTotp}
                 />
               ))}
             </CardGrid>
@@ -642,17 +658,31 @@ export function AuthenticatorScreen() {
         onOpenChange={setEditorOpen}
         onExited={() => setEditingEntry(null)}
         onSave={async (data) => {
-          await upsertTotp(data)
+          try {
+            await upsertTotp(data)
+          } catch (caught) {
+            if (caught instanceof ApiError && caught.status === 409) {
+              notifyVaultConflict(caught)
+            }
+            throw caught
+          }
         }}
         onDelete={async (target) => {
           const label = target.account
             ? `${target.issuer} (${target.account})`
             : target.issuer
-          await deleteTotps([target.id])
-          toastUndo({
-            title: `Deleted "${label}"`,
-            onUndo: () => handleRestoreTotp(target),
-          })
+          try {
+            await deleteTotps([target.id])
+            toastUndo({
+              title: `Deleted "${label}"`,
+              onUndo: () => handleRestoreTotp(target),
+            })
+          } catch (caught) {
+            if (caught instanceof ApiError && caught.status === 409) {
+              notifyVaultConflict(caught)
+            }
+            throw caught
+          }
         }}
       />
     </>

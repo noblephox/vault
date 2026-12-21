@@ -1,5 +1,7 @@
 import { argon2id } from "hash-wasm"
 
+import { validateKdfParams, validateSaltBytes } from "./kdf-params"
+
 type WorkerRequest = {
   id: number
   passphrase: string
@@ -18,12 +20,23 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
   const req = event.data
   const started = performance.now()
   try {
+    const valid = validateKdfParams({
+      algorithm: "argon2id",
+      memory_kib: req.memoryKiB,
+      iterations: req.iterations,
+      parallelism: req.parallelism,
+    })
+    validateSaltBytes(req.salt)
+    if (req.hashLength !== 32) {
+      throw new Error("Unsupported Argon2id hash length.")
+    }
+
     const key = await argon2id({
       password: req.passphrase,
       salt: req.salt,
-      memorySize: req.memoryKiB,
-      iterations: req.iterations,
-      parallelism: req.parallelism,
+      memorySize: valid.memory_kib,
+      iterations: valid.iterations,
+      parallelism: valid.parallelism,
       hashLength: req.hashLength,
       outputType: "binary",
     })

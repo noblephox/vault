@@ -43,7 +43,10 @@ function filterChars(chars: string, excludeAmbiguous: boolean): string {
 export function generatePassword(
   options: PasswordGenOptions = DEFAULT_PASSWORD_GEN_OPTIONS
 ): string {
-  const length = Math.max(8, Math.min(128, Math.floor(options.length)))
+  const rawLength = Number.isFinite(options.length)
+    ? options.length
+    : DEFAULT_PASSWORD_GEN_OPTIONS.length
+  const length = Math.max(8, Math.min(128, Math.floor(rawLength)))
   const pools: string[] = []
   if (options.uppercase) pools.push(filterChars(UPPER, options.excludeAmbiguous))
   if (options.lowercase) pools.push(filterChars(LOWER, options.excludeAmbiguous))
@@ -52,7 +55,10 @@ export function generatePassword(
 
   const activePools = pools.filter((p) => p.length > 0)
   if (activePools.length === 0) {
-    activePools.push(LOWER, DIGITS)
+    activePools.push(
+      filterChars(LOWER, options.excludeAmbiguous),
+      filterChars(DIGITS, options.excludeAmbiguous)
+    )
   }
 
   const combined = activePools.join("")
@@ -143,6 +149,6 @@ export function assessPassphraseStrength(passphrase: string): PassphraseStrength
     label: "Very strong",
     tone: "ok",
     entropyBits,
-    hint: "High-entropy passphrase; offline brute force is computationally infeasible.",
+    hint: "High character diversity — avoid common words or reused phrases.",
   }
 }

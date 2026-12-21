@@ -40,12 +40,42 @@ const SCROLL_SAVE_DEBOUNCE_MS = 150
 let positions: Record<string, number> = {}
 let positionsLoaded = false
 let knownBasePath = ""
+let scrollFrame = 0
+let scrollSaveTimer = 0
+let scrollDirty = false
 /**
  * The way back last taken (popstate, a BackButton click): the page it leads
  * to and where that page was left. Kept per page, so one that never arrives
  * can't scroll some other page opened afterwards.
  */
 let asked: { url: string; top: number; at: number } | null = null
+
+/**
+ * Clears in-memory and sessionStorage scroll positions and cancels any
+ * pending debounced write so unmounting after lock/reset cannot repopulate
+ * `sessionStorage` with stale URLs.
+ */
+export function clearScrollMemory(): void {
+  positions = {}
+  positionsLoaded = false
+  asked = null
+  scrollDirty = false
+  if (typeof window !== "undefined") {
+    if (scrollFrame) {
+      window.cancelAnimationFrame(scrollFrame)
+      scrollFrame = 0
+    }
+    if (scrollSaveTimer) {
+      window.clearTimeout(scrollSaveTimer)
+      scrollSaveTimer = 0
+    }
+    try {
+      window.sessionStorage.removeItem(SCROLL_KEY)
+    } catch {
+      // Ignore storage restrictions.
+    }
+  }
+}
 const askRestore = (href: string, stripBase = false) => {
   loadPositions()
   const url = pageUrl(href, stripBase)
@@ -218,25 +248,22 @@ function useScrollMemory(url: string, pathname: string) {
   // Record #main's position for the current URL (debounced writes to storage).
   useEffect(() => {
     loadPositions()
-    let frame = 0
-    let saveTimer = 0
-    let dirty = false
     const flush = () => {
-      if (saveTimer) {
-        window.clearTimeout(saveTimer)
-        saveTimer = 0
+      if (scrollSaveTimer) {
+        window.clearTimeout(scrollSaveTimer)
+        scrollSaveTimer = 0
       }
-      if (!dirty) return
-      dirty = false
+      if (!scrollDirty) return
+      scrollDirty = false
       savePositions()
     }
     const scheduleSave = () => {
-      dirty = true
-      if (saveTimer) window.clearTimeout(saveTimer)
-      saveTimer = window.setTimeout(() => {
-        saveTimer = 0
-        if (!dirty) return
-        dirty = false
+      scrollDirty = true
+      if (scrollSaveTimer) window.clearTimeout(scrollSaveTimer)
+      scrollSaveTimer = window.setTimeout(() => {
+        scrollSaveTimer = 0
+        if (!scrollDirty) return
+        scrollDirty = false
         savePositions()
       }, SCROLL_SAVE_DEBOUNCE_MS)
     }
@@ -247,9 +274,9 @@ function useScrollMemory(url: string, pathname: string) {
       if (!(main instanceof HTMLElement) || main.id !== "main") return
       const url = currentUrl()
       const top = main.scrollTop
-      if (frame) window.cancelAnimationFrame(frame)
-      frame = window.requestAnimationFrame(() => {
-        frame = 0
+      if (scrollFrame) window.cancelAnimationFrame(scrollFrame)
+      scrollFrame = window.requestAnimationFrame(() => {
+        scrollFrame = 0
         if (currentUrl() !== url) return
         positions[url] = top
         scheduleSave()
@@ -272,7 +299,10 @@ function useScrollMemory(url: string, pathname: string) {
       document.removeEventListener("scroll", onScroll, { capture: true })
       window.removeEventListener("popstate", onPop)
       window.removeEventListener("pagehide", flush)
-      window.cancelAnimationFrame(frame)
+      if (scrollFrame) {
+        window.cancelAnimationFrame(scrollFrame)
+        scrollFrame = 0
+      }
       flush()
     }
   }, [])

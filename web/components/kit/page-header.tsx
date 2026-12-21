@@ -86,7 +86,7 @@ export function PageHeader({
             : "grid-cols-[minmax(0,1fr)]"
         )}
       >
-        <div className="col-start-1 row-start-1 flex min-h-8 min-w-0 flex-wrap items-start gap-x-3 gap-y-1">
+        <div className="col-start-1 row-start-1 flex min-h-8 min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1 has-[[data-slot=page-meta]_[data-slot=badge],[data-slot=page-meta]_[data-slot=status-badge],[data-slot=page-meta]_[data-slot=tag],[data-slot=page-meta]_[data-slot=button],[data-slot=page-meta]_[data-slot=entity-chip]]:items-start">
           {/* tabIndex -1 is rendered, not set later: route changes and the
               skip link focus the h1, and an attribute added by script
               before hydration is a mismatch. */}
@@ -106,7 +106,10 @@ export function PageHeader({
             {typeof title === "string" ? withBreaks(title) : title}
           </h1>
           {meta ? (
-            <div className="flex min-h-8 flex-wrap items-center gap-x-3 gap-y-1 self-start">
+            <div
+              data-slot="page-meta"
+              className="flex flex-wrap items-baseline gap-x-3 gap-y-1 has-[[data-slot=badge],[data-slot=status-badge],[data-slot=tag],[data-slot=button],[data-slot=entity-chip]]:min-h-8 has-[[data-slot=badge],[data-slot=status-badge],[data-slot=tag],[data-slot=button],[data-slot=entity-chip]]:items-center has-[[data-slot=badge],[data-slot=status-badge],[data-slot=tag],[data-slot=button],[data-slot=entity-chip]]:self-start"
+            >
               {meta}
             </div>
           ) : null}

@@ -40,11 +40,12 @@ const nextConfig: NextConfig = {
       }
     : {}),
   reactStrictMode: true,
+  images: { unoptimized: true },
   // A panel whose proxy.ts matches /api makes Next buffer each /api body and quietly end
-  // it at this size. Above the /api route's own 10 MiB cap (MAX_BODY_BYTES), the route
-  // always sees past its limit and answers 413, never forwarding a truncated body.
+  // it at this size. Above the /api route's own 12 MiB + 64 KiB cap (MAX_BODY_BYTES), the
+  // route always sees past its limit and answers 413, never forwarding a truncated body.
   experimental: {
-    proxyClientMaxBodySize: "11mb",
+    proxyClientMaxBodySize: "13mb",
     optimizePackageImports: [
       "recharts",
       "@base-ui/react",
@@ -68,8 +69,8 @@ const nextConfig: NextConfig = {
         source: "/((?!icon|apple-icon).*)",
         headers: securityHeaders,
       },
-      // The /api proxy's JSON and /docs-index.json skip proxy.ts (no nonce to carry):
-      // a fixed policy that lets them run nothing and frame nothing.
+      // The /api proxy's JSON and /_next/static assets skip proxy.ts (no nonce to carry):
+      // fixed policies restricting execution and framing.
       {
         source: "/api/:path*",
         headers: [
@@ -80,11 +81,12 @@ const nextConfig: NextConfig = {
         ],
       },
       {
-        source: "/docs-index.json",
+        source: "/_next/static/:path*",
         headers: [
           {
             key: "Content-Security-Policy",
-            value: "default-src 'none'; frame-ancestors 'none'",
+            value:
+              "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'none'",
           },
         ],
       },

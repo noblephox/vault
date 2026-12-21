@@ -52,6 +52,7 @@ import {
   generatePassword,
 } from "@/lib/crypto/password"
 import type { CredentialEntry } from "@/lib/crypto/vault-schema"
+import { safeExternalUrl } from "@/lib/safe-href"
 import { applyTagSuggestion, suggestTags } from "@/lib/tag-suggestions"
 import { useSecretCopy } from "@/lib/use-clipboard-clear"
 import { cn } from "@/lib/utils"
@@ -95,16 +96,26 @@ const SPEC: FormSpec<CredentialDraft> = {
   url: {
     label: "URL",
     check: (v) => {
-      if (!v.trim()) return null
+      const trimmed = v.trim()
+      if (!trimmed) return null
+      if (/[\u0000-\u001f\u007f]/.test(trimmed)) {
+        return "URL must not contain control characters."
+      }
       try {
-        const parsed = new URL(v.trim())
+        const parsed = new URL(trimmed)
         if (!["http:", "https:"].includes(parsed.protocol)) {
           return "URL must start with http:// or https://."
         }
-        return null
+        if (parsed.username || parsed.password) {
+          return "Do not embed credentials in the URL; use the Username and Password fields."
+        }
       } catch {
         return "Enter a valid URL starting with https://."
       }
+      if (!safeExternalUrl(trimmed)) {
+        return "Enter a valid URL starting with https://."
+      }
+      return null
     },
   },
   tags: { label: "Tags" },
@@ -194,17 +205,21 @@ export function CredentialEditorDialog({
     triggerRef: genTriggerRef,
   })
 
-  React.useEffect(
-    () => () => {
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current)
-      }
-      if (genMaskTimerRef.current !== null) {
-        window.clearTimeout(genMaskTimerRef.current)
-      }
-    },
-    []
-  )
+  const clearTimers = React.useCallback(() => {
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = null
+    }
+    if (genMaskTimerRef.current !== null) {
+      window.clearTimeout(genMaskTimerRef.current)
+      genMaskTimerRef.current = null
+    }
+  }, [])
+
+  React.useEffect(() => {
+    clearTimers()
+    return clearTimers
+  }, [session, clearTimers])
 
   // Reset form AND all auxiliary state immediately on monotonic session change
   // so rapid close/reopen never leaks plaintext reveal or confirm state.
@@ -276,6 +291,7 @@ export function CredentialEditorDialog({
     if (saving) return
     if (!form.check()) return
 
+    clearTimers()
     setShowPassword(false)
     setGenPopoverOpen(false)
     setSaving(true)
@@ -317,10 +333,14 @@ export function CredentialEditorDialog({
   return (
     <Dialog
       open={open}
-      onOpenChange={closeGuard.onOpenChange}
+      onOpenChange={(next) => {
+        if (!next && saving) return
+        closeGuard.onOpenChange(next)
+      }}
       onOpenChangeComplete={(isOpen) => {
         if (!isOpen) {
-          form.discard()
+          clearTimers()
+          form.saveAs(draftFromEntry(null))
           setShowPassword(false)
           setCopiedPassword(false)
           setGenPopoverOpen(false)
@@ -393,7 +413,13 @@ export function CredentialEditorDialog({
                         showLabel="Show password"
                         hideLabel="Hide password"
                         revealed={showPassword}
-                        onRevealedChange={setShowPassword}
+                        onRevealedChange={(next) => {
+                          setShowPassword(next)
+                          if (!next && genMaskTimerRef.current !== null) {
+                            window.clearTimeout(genMaskTimerRef.current)
+                            genMaskTimerRef.current = null
+                          }
+                        }}
                         value={value}
                         onChange={onChange}
                         endAddon={

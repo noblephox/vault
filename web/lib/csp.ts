@@ -41,7 +41,9 @@ export function contentSecurityPolicy(
 /** For proxy.ts: a new nonce, on the request (for rendering) and the response. */
 export function withCsp(request: NextRequest): NextResponse {
   const auth = getAuthConfig()
-  const nonce = Buffer.from(crypto.randomUUID()).toString("base64")
+  const nonceBytes = new Uint8Array(16)
+  crypto.getRandomValues(nonceBytes)
+  const nonce = Buffer.from(nonceBytes).toString("base64")
   const policy = contentSecurityPolicy(
     nonce,
     process.env.NODE_ENV === "development",
@@ -52,8 +54,6 @@ export function withCsp(request: NextRequest): NextResponse {
   headers.set("content-security-policy", policy)
   const response = NextResponse.next({ request: { headers } })
   response.headers.set("content-security-policy", policy)
-  if (auth.mode !== "public" || request.nextUrl.pathname === "/login") {
-    response.headers.set("cache-control", "private, no-store")
-  }
+  response.headers.set("cache-control", "private, no-store")
   return response
 }

@@ -1,0 +1,7 @@
+target/
+.git/
+.magic/
+.env*
+data/
+*.db*
+*.log

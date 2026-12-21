@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Rust Backend (fmt, clippy, test, build & packaging)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # stable
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: backend
+      - name: Format, clippy, test & release build
+        working-directory: backend
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo test --locked
+          cargo build --release --locked
+          ./target/release/vault-server --version
+          ./target/release/vault-server --help >/dev/null
+      - name: Verify installer, compose config & instruction sync
+        run: |
+          bash -n scripts/install.sh
+          cmp AGENTS.md CLAUDE.md
+          cmp AGENTS.md GEMINI.md
+          VAULT_API_TOKEN=ci-placeholder-token-123456 PROXY_SECRET=ci-placeholder-secret-123456 \
+            docker compose -f deploy/docker-compose.yml config -q
+          docker compose -f deploy/compose.dev.yml config -q
+
+  web:
+    name: Next.js Web UI (typecheck, lint, test & build)
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+      - name: Typecheck, lint, test, palette, studio & build
+        run: |
+          npm run typecheck
+          npm run lint
+          npm test
+          npm run palette:check
+          npm run studio:check
+          npm run build

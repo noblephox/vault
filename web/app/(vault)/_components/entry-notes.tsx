@@ -13,48 +13,76 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from "@/components/ui/popover"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 import { useSecretCopy } from "@/lib/use-clipboard-clear"
 
 /**
- * "Notes" on a card: opens the entry's notes read-only with a secret-aware
- * copy button (auto-clears clipboard and wipes on vault lock).
+ * Notes icon on a card: opens the entry's notes read-only under the card, at
+ * the card's width, with a secret-aware copy button (auto-clears clipboard and
+ * wipes on vault lock).
  */
 export function EntryNotes({ name, notes }: { name: string; notes: string }) {
   const copySecret = useSecretCopy()
+  const [open, setOpen] = React.useState(false)
+  const triggerRef = React.useRef<HTMLButtonElement>(null)
   const bodyRef = React.useRef<HTMLDivElement>(null)
 
   return (
-    <Popover>
-      <PopoverTrigger
-        render={
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            className="text-muted-foreground hover:text-foreground"
-            aria-label={`Show ${name} notes`}
-          >
-            <FileTextIcon data-icon="inline-start" aria-hidden />
-            Notes
-          </Button>
-        }
-      />
+    <Popover open={open} onOpenChange={setOpen}>
+      <Tooltip disabled={open}>
+        <TooltipTrigger
+          render={
+            <PopoverTrigger
+              ref={triggerRef}
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  className="text-muted-foreground hover:text-foreground"
+                  aria-label={`Show ${name} notes`}
+                >
+                  <FileTextIcon aria-hidden />
+                </Button>
+              }
+            />
+          }
+        />
+        <TooltipContent>Show notes</TooltipContent>
+      </Tooltip>
       <PopoverContent
         align="end"
+        sticky={false}
+        anchor={() =>
+          triggerRef.current?.closest("[data-slot=card]") ?? triggerRef.current
+        }
         initialFocus={bodyRef}
-        className="w-72 gap-2"
+        className="w-(--anchor-width) gap-1"
       >
-        <PopoverHeader className="flex-row items-center justify-between gap-2">
-          <PopoverTitle className="min-w-0 truncate">{name} notes</PopoverTitle>
+        <PopoverHeader className="flex-row items-center justify-between gap-2 px-0.5">
+          <PopoverTitle className="min-w-0">
+            <span className="block text-xs leading-4 text-muted-foreground">
+              <span className="sr-only">{name} </span>
+              Notes
+            </span>
+          </PopoverTitle>
           <CopyButton
             value={notes}
             label={`${name} notes`}
-            size="icon-xs"
-            className="-my-1 -mr-1 shrink-0"
+            size="icon-sm"
+            className="-my-1 -mr-1.5 shrink-0 text-muted-foreground hover:text-foreground"
             onCopy={(val) => copySecret(val, `${name} notes`)}
           />
         </PopoverHeader>
-        <div ref={bodyRef} tabIndex={-1} className="min-h-0 outline-none">
+        <div
+          ref={bodyRef}
+          tabIndex={-1}
+          className="min-h-0 px-0.5 outline-none"
+        >
           <FadeScroll label={`${name} notes`} contain className="max-h-56">
             <p className="text-sm break-words whitespace-pre-wrap text-foreground">
               {notes}

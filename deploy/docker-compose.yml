@@ -1,0 +1,83 @@
+# Production Vault stack (pulling prebuilt GHCR images).
+# Installed to /opt/vault by scripts/install.sh.
+#
+# For local build-from-source Docker testing, use:
+#   docker compose -f deploy/compose.dev.yml up -d --build
+
+services:
+  backend:
+    image: ghcr.io/noblephox/vault-backend:${IMAGE_TAG:-latest}
+    container_name: vault-backend
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    mem_limit: 256m
+    environment:
+      VAULT_BIND: "0.0.0.0:8080"
+      VAULT_DB_PATH: "/data/vault.db"
+      TMPDIR: "/tmp"
+      VAULT_API_TOKEN: "${VAULT_API_TOKEN:?set VAULT_API_TOKEN in .env}"
+      VAULT_MAX_REVISIONS: "${VAULT_MAX_REVISIONS:-20}"
+      RUST_LOG: "${RUST_LOG:-vault_server=info,tower_http=warn}"
+    volumes:
+      # Named volume (or bind mount a host dir owned by 10001:10001 mode 0700).
+      - vault_data:/data
+    networks:
+      - vault_internal
+
+  web:
+    image: ghcr.io/noblephox/vault-web:${IMAGE_TAG:-latest}
+    container_name: vault-web
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+      - /app/.next/cache:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    mem_limit: 512m
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      HOSTNAME: "0.0.0.0"
+      PORT: "3000"
+      BACKEND_URL: "http://backend:8080"
+      BACKEND_TOKEN: "${VAULT_API_TOKEN:?set VAULT_API_TOKEN in .env}"
+      AUTH_MODE: "${AUTH_MODE:-headers}"
+      AUTH_SCOPE: "${AUTH_SCOPE:-}"
+      AUTH_LOGIN_URL: "${AUTH_LOGIN_URL:-}"
+      PROXY_SECRET: "${PROXY_SECRET:?set PROXY_SECRET in .env (from 'sudo aegis projects add vault ...')}"
+    ports:
+      - "${VAULT_LISTEN:-127.0.0.1:3300}:3000"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/healthz"]
+      interval: 30s
+      timeout: 3s
+      start_period: 10s
+      retries: 3
+    networks:
+      - vault_internal
+      - vault_edge
+
+volumes:
+  vault_data:
+
+networks:
+  # Backend has zero outbound internet egress.
+  vault_internal:
+    internal: true
+  # Web attaches here only to publish 127.0.0.1:${VAULT_LISTEN} for Caddy/Aegis.
+  vault_edge:

@@ -16,8 +16,22 @@ import {
 
 const HKDF_ENC_INFO = "noblephox-vault:enc:v1"
 const HKDF_GATE_INFO = "noblephox-vault:gate:v1"
-const AAD_PREFIX = "vault:v1:"
+const AAD_V1_PREFIX = "vault:v1:"
+const AAD_V2_PREFIX = "vault:v2:"
 const GCM_IV_BYTES = 12
+
+export function aadV1(kdfSaltB64: string): Uint8Array<ArrayBuffer> {
+  return utf8Bytes(`${AAD_V1_PREFIX}${kdfSaltB64}`)
+}
+
+export function aadV2(
+  kdfSaltB64: string,
+  params: KdfParams
+): Uint8Array<ArrayBuffer> {
+  return utf8Bytes(
+    `${AAD_V2_PREFIX}${kdfSaltB64}:${params.algorithm}:${params.memory_kib}:${params.iterations}:${params.parallelism}`
+  )
+}
 
 export type DerivedVaultKeys = {
   encKey: CryptoKey
@@ -32,12 +46,14 @@ export type DerivedVaultKeys = {
 export async function deriveVaultKeys(
   passphrase: string,
   kdfSaltB64: string,
-  kdfParams: KdfParams
+  kdfParams: KdfParams,
+  options?: { allowTestParams?: boolean }
 ): Promise<DerivedVaultKeys> {
   const { masterKey, durationMs } = await deriveMasterKey(
     passphrase,
     kdfSaltB64,
-    kdfParams
+    kdfParams,
+    options
   )
   const saltBytes = fromBase64Url(kdfSaltB64)
 
@@ -98,15 +114,17 @@ export async function computeGateProof(
 /**
  * Encrypt a VaultPayload with AES-256-GCM and a fresh 96-bit random IV.
  * Output format: base64url(iv[12] || ciphertext || authTag[16]).
+ * When `kdfParams` is supplied, binds KDF parameters via canonical v2 AAD.
  */
 export async function encryptVaultPayload(
   encKey: CryptoKey,
   kdfSaltB64: string,
-  payload: VaultPayload
+  payload: VaultPayload,
+  kdfParams?: KdfParams
 ): Promise<string> {
   const iv = randomBytes(GCM_IV_BYTES)
   const plaintext = utf8Bytes(JSON.stringify(payload))
-  const aad = utf8Bytes(`${AAD_PREFIX}${kdfSaltB64}`)
+  const aad = kdfParams ? aadV2(kdfSaltB64, kdfParams) : aadV1(kdfSaltB64)
 
   try {
     const cipherBuf = await crypto.subtle.encrypt(
@@ -131,11 +149,14 @@ export async function encryptVaultPayload(
 
 /**
  * Decrypt and authenticate an encrypted vault blob into a validated VaultPayload.
+ * When `kdfParams` is provided, tries canonical v2 AAD first and falls back to
+ * legacy v1 AAD so older blobs and backups remain readable.
  */
 export async function decryptVaultPayload(
   encKey: CryptoKey,
   kdfSaltB64: string,
-  encryptedBlobB64: string
+  encryptedBlobB64: string,
+  kdfParams?: KdfParams
 ): Promise<VaultPayload> {
   const combined = fromBase64Url(encryptedBlobB64)
   if (combined.byteLength < GCM_IV_BYTES + 16) {
@@ -144,24 +165,40 @@ export async function decryptVaultPayload(
 
   const iv = combined.slice(0, GCM_IV_BYTES)
   const ciphertext = combined.slice(GCM_IV_BYTES)
-  const aad = utf8Bytes(`${AAD_PREFIX}${kdfSaltB64}`)
 
-  let plainBuf: ArrayBuffer
-  try {
-    plainBuf = await crypto.subtle.decrypt(
+  const decryptWithAad = (additionalData: Uint8Array<ArrayBuffer>) =>
+    crypto.subtle.decrypt(
       {
         name: "AES-GCM",
         iv,
-        additionalData: aad,
+        additionalData,
         tagLength: 128,
       },
       encKey,
       ciphertext
     )
-  } catch {
-    throw new Error(
-      "Vault decryption failed: authentication tag mismatch or wrong key."
-    )
+
+  let plainBuf: ArrayBuffer
+  if (kdfParams) {
+    try {
+      plainBuf = await decryptWithAad(aadV2(kdfSaltB64, kdfParams))
+    } catch {
+      try {
+        plainBuf = await decryptWithAad(aadV1(kdfSaltB64))
+      } catch {
+        throw new Error(
+          "Vault decryption failed: authentication tag mismatch or wrong key."
+        )
+      }
+    }
+  } else {
+    try {
+      plainBuf = await decryptWithAad(aadV1(kdfSaltB64))
+    } catch {
+      throw new Error(
+        "Vault decryption failed: authentication tag mismatch or wrong key."
+      )
+    }
   }
 
   const plainBytes = new Uint8Array(plainBuf)

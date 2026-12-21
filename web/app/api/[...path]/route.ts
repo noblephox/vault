@@ -56,7 +56,12 @@ const ASHY_OWNED = new Set([
 ])
 
 // Request bodies larger than this are refused before they are forwarded.
-const MAX_BODY_BYTES = 10 * 1024 * 1024
+// Covers the backend's 12 MiB vault payload limit plus JSON envelope overhead.
+const MAX_BODY_BYTES = 12 * 1024 * 1024 + 64 * 1024
+
+// Explicit allowlist of Vault backend API routes exposed through `/api/*`.
+const ALLOWED_VAULT_PATH =
+  /^v1\/vault(?:\/(?:status|challenge|init|unlock|rekey|revisions\/[0-9]+))?$/
 
 // Hop-by-hop and per-connection headers never cross a proxy.
 const DROP = new Set([
@@ -111,29 +116,43 @@ async function forward(
   }
 
   const { path } = await params
-  if (path.some(isDotSegment)) {
-    return Response.json({ detail: "invalid path" }, { status: 400 })
-  }
-
   const parts = [...path]
   const hasTrailingSlash =
     (parts.length > 0 && parts[parts.length - 1] === "") ||
     request.nextUrl.pathname.endsWith("/")
-  while (parts.length && parts[parts.length - 1] === "") parts.pop()
+  if (parts.length > 0 && parts[parts.length - 1] === "") {
+    parts.pop()
+  }
+  if (parts.length === 0 || parts.some(isInvalidSegment)) {
+    return Response.json({ detail: "invalid path" }, { status: 400 })
+  }
+
+  const joined = parts.map(encodeURIComponent).join("/")
+  if (!ALLOWED_VAULT_PATH.test(joined)) {
+    return Response.json({ detail: "not found" }, { status: 404 })
+  }
 
   const base = backend.replace(/\/$/, "")
-  const joined = parts.map(encodeURIComponent).join("/")
+  const root = new URL(`${base}/`)
   const trailing =
     !ashyMeta.stripTrailingSlash && hasTrailingSlash && joined ? "/" : ""
   const target = new URL(`${base}/${joined}${trailing}`)
+  if (
+    target.origin !== root.origin ||
+    !target.pathname.startsWith(root.pathname)
+  ) {
+    return Response.json({ detail: "invalid path" }, { status: 400 })
+  }
   target.search = request.nextUrl.search
 
+  const reqDrop = connectionTokens(request.headers)
   const headers = new Headers()
   request.headers.forEach((value, key) => {
     const lower = key.toLowerCase()
     if (
       !DROP.has(lower) &&
       !REQUEST_DROP.has(lower) &&
+      !reqDrop.has(lower) &&
       !isIdentityHeader(lower)
     ) {
       headers.set(key, value)
@@ -199,11 +218,13 @@ async function forward(
     clearTimeout(timer)
   }
 
+  const resDrop = connectionTokens(upstream.headers)
   const out = new Headers()
   upstream.headers.forEach((value, key) => {
     const lower = key.toLowerCase()
     if (
       DROP.has(lower) ||
+      resDrop.has(lower) ||
       ASHY_OWNED.has(lower) ||
       lower === "content-encoding" ||
       lower === "set-cookie"
@@ -226,16 +247,40 @@ async function forward(
   })
 }
 
-/** `.` or `..`, percent-encoded or not, however many times. */
+/** Parse RFC 9110 `Connection` header tokens into a lowercase hop-by-hop drop set. */
+function connectionTokens(headers: Headers): Set<string> {
+  const tokens = new Set<string>()
+  const raw = headers.get("connection")
+  if (!raw) return tokens
+  for (const part of raw.split(",")) {
+    const token = part.trim().toLowerCase()
+    if (token) tokens.add(token)
+  }
+  return tokens
+}
+
+/** Rejects empty segments, dot segments (even multi-encoded), slashes, backslashes, control chars, or malformed percent-encoding. */
+function isInvalidSegment(part: string): boolean {
+  if (!part) return true
+  return isDotSegment(part)
+}
+
+/** `.` or `..`, slashes/backslashes/control chars, or malformed percent-encoding (fail closed). */
 function isDotSegment(part: string): boolean {
   let current = part
   for (let round = 0; round < 4; round++) {
-    if (current === "." || current === "..") return true
+    if (
+      current === "." ||
+      current === ".." ||
+      /[/\\\u0000-\u001f\u007f]/.test(current)
+    ) {
+      return true
+    }
     let decoded: string
     try {
       decoded = decodeURIComponent(current)
     } catch {
-      return false
+      return true
     }
     if (decoded === current) return false
     current = decoded

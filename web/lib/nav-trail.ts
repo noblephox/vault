@@ -147,3 +147,17 @@ export function retitleTrail(path: string) {
 export function trailLabel(entry: { path: string; title: string }) {
   return entry.title.split(" · ")[0]?.trim() || "previous page"
 }
+
+/** Clears the in-memory and sessionStorage navigation trail (e.g. on vault lock). */
+export function clearTrail(): void {
+  trail = []
+  loaded = false
+  if (typeof window !== "undefined") {
+    try {
+      window.sessionStorage.removeItem(KEY)
+    } catch {
+      // Ignore storage restrictions.
+    }
+  }
+  for (const listener of listeners) listener()
+}

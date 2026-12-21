@@ -50,6 +50,7 @@ import { bytes } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import {
   type LockedReason,
+  VaultClientError,
   describeVaultError,
   useVault,
 } from "@/lib/vault-store"
@@ -63,6 +64,22 @@ import {
 const VAULT_META_STATUS = defineStatuses({
   sealed: { tone: "neutral", label: "Sealed", icon: LockIcon },
 })
+
+function isCredentialError(caught: unknown): boolean {
+  if (caught instanceof ApiError) {
+    return caught.status === 401
+  }
+  if (caught instanceof VaultClientError) {
+    return /decrypt|passphrase/i.test(caught.message)
+  }
+  if (
+    caught instanceof DOMException &&
+    (caught.name === "OperationError" || caught.name === "DataError")
+  ) {
+    return true
+  }
+  return false
+}
 
 export function VaultGate() {
   const {
@@ -84,13 +101,7 @@ export function VaultGate() {
       logo={kitConfig.logo}
       icon={kitConfig.icon}
     >
-      {statusLoading && !status ? (
-        <Card>
-          <CardContent>
-            <LoadingState label="Connecting to vault server..." />
-          </CardContent>
-        </Card>
-      ) : statusError && !status ? (
+      {statusError && !status ? (
         <Card>
           <CardContent>
             <ErrorState
@@ -101,8 +112,14 @@ export function VaultGate() {
             />
           </CardContent>
         </Card>
+      ) : statusLoading && !status ? (
+        <Card>
+          <CardContent>
+            <LoadingState label="Connecting to vault server..." />
+          </CardContent>
+        </Card>
       ) : status && !status.initialized ? (
-        <InitVaultForm onInit={initializeVault} />
+        <InitVaultForm onInit={initializeVault} onRefresh={refreshStatus} />
       ) : status && status.initialized ? (
         <UnlockVaultForm
           version={status.version}
@@ -134,11 +151,13 @@ export function VaultGate() {
 
 function InitVaultForm({
   onInit,
+  onRefresh,
 }: {
   onInit: (
     passphrase: string,
     params: ReturnType<typeof getKdfPreset>["params"]
   ) => Promise<{ durationMs: number }>
+  onRefresh: () => Promise<void>
 }) {
   const id = React.useId()
   const [passphrase, setPassphrase] = React.useState("")
@@ -152,7 +171,15 @@ function InitVaultForm({
 
   const passInputRef = React.useRef<HTMLInputElement>(null)
   const confirmInputRef = React.useRef<HTMLInputElement>(null)
+  const mountedRef = React.useRef(true)
   const preset = getKdfPreset(presetId)
+
+  React.useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -177,9 +204,20 @@ function InitVaultForm({
     try {
       await onInit(passphrase, preset.params)
     } catch (caught) {
-      setError(describeVaultError(caught))
+      if (caught instanceof ApiError && caught.status === 409) {
+        await onRefresh()
+        if (mountedRef.current) {
+          setError(describeVaultError(caught))
+        }
+        return
+      }
+      if (mountedRef.current) {
+        setError(describeVaultError(caught))
+      }
     } finally {
-      setBusy(false)
+      if (mountedRef.current) {
+        setBusy(false)
+      }
     }
   }
 
@@ -314,6 +352,7 @@ function UnlockVaultForm({
   const [passphrase, setPassphrase] = React.useState("")
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
+  const [credentialError, setCredentialError] = React.useState(false)
   const [fieldError, setFieldError] = React.useState<string | null>(null)
   const [cooldownUntil, setCooldownUntil] = React.useState<number | null>(null)
   const [cooldownSec, setCooldownSec] = React.useState(0)
@@ -339,6 +378,7 @@ function UnlockVaultForm({
       if (remaining === 0) {
         setCooldownUntil(null)
         setError(null)
+        setCredentialError(false)
       }
     }
     sync()
@@ -350,6 +390,7 @@ function UnlockVaultForm({
     event.preventDefault()
     if (busy || cooldownSec > 0) return
     setError(null)
+    setCredentialError(false)
     setFieldError(null)
     if (lockedReason) onDismissLockedReason()
 
@@ -374,6 +415,7 @@ function UnlockVaultForm({
           setCooldownSec(retry)
         }
       }
+      setCredentialError(isCredentialError(caught))
       setError(describeVaultError(caught))
       requestAnimationFrame(() => passInputRef.current?.focus())
     } finally {
@@ -464,12 +506,17 @@ function UnlockVaultForm({
               autoComplete="current-password"
               autoFocus
               busy={busy}
-              invalid={Boolean(fieldError || (error && cooldownSec === 0))}
+              invalid={Boolean(
+                fieldError || (credentialError && cooldownSec === 0)
+              )}
               value={passphrase}
               onChange={(next) => {
                 setPassphrase(next)
                 setFieldError(null)
-                if (cooldownSec === 0) setError(null)
+                if (cooldownSec === 0) {
+                  setError(null)
+                  setCredentialError(false)
+                }
               }}
             />
             {fieldError ? (

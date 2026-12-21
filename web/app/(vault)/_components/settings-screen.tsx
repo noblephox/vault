@@ -21,7 +21,6 @@ import { Disclosure } from "@/components/kit/disclosure"
 import { DialogError } from "@/components/kit/form-errors"
 import {
   FieldRow,
-  FormCard,
   FormField,
   FormGrid,
 } from "@/components/kit/form-layout"
@@ -73,6 +72,7 @@ import {
 } from "@/components/ui/item"
 import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/ui/toast"
+import { ApiError } from "@/lib/api"
 import {
   DEFAULT_KDF_PRESET,
   KDF_PRESETS,
@@ -82,7 +82,7 @@ import {
   getKdfPreset,
   matchKdfPreset,
 } from "@/lib/crypto/kdf"
-import { DASH, bytes } from "@/lib/format"
+import { DASH, bytes, plural } from "@/lib/format"
 import type { RevisionSummary } from "@/lib/vault-api"
 import { describeVaultError, useVault } from "@/lib/vault-store"
 
@@ -109,6 +109,8 @@ const PREFS_SPEC: FormSpec<PrefsDraft> = {
       v < 0 || v > 300 ? "Enter a value between 0 and 300 seconds." : null,
   },
 }
+
+const MAX_BACKUP_FILE_BYTES = 10 * 1024 * 1024
 
 const BACKUP_STATUS = defineStatuses({
   verified: { tone: "ok", label: "Valid v1 backup" },
@@ -160,6 +162,7 @@ export function SettingsScreen() {
     payload,
     meta,
     lockVault,
+    reloadVault,
     updatePreferences,
     rekeyVault,
     resetVault,
@@ -167,6 +170,34 @@ export function SettingsScreen() {
     buildEncryptedBackupJson,
     importEncryptedBackup,
   } = useVault()
+
+  const notifyVaultConflict = React.useCallback(
+    (caught: unknown) => {
+      let reloading = false
+      const toastId = toast.add({
+        title: "Vault updated elsewhere",
+        description: describeVaultError(caught),
+        type: "error",
+        timeout: 10_000,
+        actionProps: {
+          children: "Reload latest",
+          onClick: () => {
+            if (reloading) return
+            reloading = true
+            toast.close(toastId)
+            void reloadVault().catch((err: unknown) => {
+              toast.add({
+                title: "Couldn’t reload vault",
+                description: describeVaultError(err),
+                type: "error",
+              })
+            })
+          },
+        },
+      })
+    },
+    [reloadVault]
+  )
 
   const initialPrefs: PrefsDraft = {
     auto_lock_minutes: payload?.settings.auto_lock_minutes ?? 15,
@@ -178,9 +209,10 @@ export function SettingsScreen() {
   )
   const [prefsSaving, setPrefsSaving] = React.useState(false)
 
-  // Sync preferences draft when a revision restore or backup import changes payload.
+  // Sync preferences draft when a revision restore or backup import changes settings,
+  // without resetting unsaved edits when unrelated vault writes bump meta.version.
   const syncedPrefsKey = payload
-    ? `${meta?.version ?? 0}:${payload.settings.auto_lock_minutes}:${payload.settings.clipboard_clear_seconds}`
+    ? `${payload.settings.auto_lock_minutes}:${payload.settings.clipboard_clear_seconds}`
     : ""
   const [lastSyncedPrefsKey, setLastSyncedPrefsKey] =
     React.useState(syncedPrefsKey)
@@ -240,10 +272,20 @@ export function SettingsScreen() {
   const [importPass, setImportPass] = React.useState("")
   const [importBusy, setImportBusy] = React.useState(false)
   const [importError, setImportError] = React.useState<string | null>(null)
+  const importReadSessionRef = React.useRef(0)
+
+  React.useEffect(() => {
+    return () => {
+      importReadSessionRef.current += 1
+    }
+  }, [])
 
   const guardedImportOpenChange = React.useCallback(
     (next: boolean) => {
       if (!next && importBusy) return
+      if (!next) {
+        importReadSessionRef.current += 1
+      }
       setImportOpen(next)
     },
     [importBusy]
@@ -310,6 +352,9 @@ export function SettingsScreen() {
         type: "success",
       })
     } catch (caught) {
+      if (caught instanceof ApiError && caught.status === 409) {
+        notifyVaultConflict(caught)
+      }
       prefsForm.refuse({}, [describeVaultError(caught)])
     } finally {
       setPrefsSaving(false)
@@ -359,7 +404,17 @@ export function SettingsScreen() {
         type: "success",
       })
     } catch (caught) {
-      setRekeyError(describeVaultError(caught))
+      if (caught instanceof ApiError && caught.status === 401) {
+        setRekeyFieldErrors({
+          current: "Current master passphrase is incorrect.",
+        })
+        requestAnimationFrame(() => curPassRef.current?.focus())
+      } else {
+        if (caught instanceof ApiError && caught.status === 409) {
+          notifyVaultConflict(caught)
+        }
+        setRekeyError(describeVaultError(caught))
+      }
     } finally {
       setRekeyBusy(false)
     }
@@ -401,7 +456,7 @@ export function SettingsScreen() {
       const counts = await importEncryptedBackup(importJson, importPass)
       toast.add({
         title: "Backup restored into vault",
-        description: `Restored ${counts.credentials} credentials and ${counts.totps} TOTP keys.`,
+        description: `Restored ${plural(counts.credentials, "credential")} and ${plural(counts.totps, "TOTP key")}.`,
         type: "success",
       })
       setImportJson("")
@@ -409,6 +464,9 @@ export function SettingsScreen() {
       setImportPass("")
       setImportOpen(false)
     } catch (caught) {
+      if (caught instanceof ApiError && caught.status === 409) {
+        notifyVaultConflict(caught)
+      }
       setImportError(describeVaultError(caught))
     } finally {
       setImportBusy(false)
@@ -444,7 +502,12 @@ export function SettingsScreen() {
         type: "info",
       })
     } catch (caught) {
-      setResetServerError(describeVaultError(caught))
+      if (caught instanceof ApiError && caught.status === 401) {
+        setResetPassError("Current master passphrase is incorrect.")
+        requestAnimationFrame(() => resetPassRef.current?.focus())
+      } else {
+        setResetServerError(describeVaultError(caught))
+      }
     } finally {
       setResetBusy(false)
     }
@@ -460,7 +523,11 @@ export function SettingsScreen() {
       <PageHeader
         title="Settings"
         actions={
-          <Button variant="outline" onClick={() => lockVault("manual")}>
+          <Button
+            variant="outline"
+            disabled={rekeyBusy}
+            onClick={() => lockVault("manual")}
+          >
             <LockIcon data-icon="inline-start" aria-hidden />
             Lock vault
           </Button>
@@ -500,7 +567,9 @@ export function SettingsScreen() {
                             disabled={prefsSaving}
                             invalid={invalid}
                             value={value}
-                            onValueChange={(val) => onChange(val ?? 0)}
+                            onValueChange={(val) => {
+                              if (typeof val === "number") onChange(val)
+                            }}
                           />
                         )}
                       </FormField>
@@ -521,7 +590,9 @@ export function SettingsScreen() {
                             disabled={prefsSaving}
                             invalid={invalid}
                             value={value}
-                            onValueChange={(val) => onChange(val ?? 0)}
+                            onValueChange={(val) => {
+                              if (typeof val === "number") onChange(val)
+                            }}
                           />
                         )}
                       </FormField>
@@ -657,14 +728,24 @@ export function SettingsScreen() {
         }
         right={
           <>
-            <FormCard title="Master passphrase and KDF">
-              <DefinitionList columns={1}>
-                <Definition label="Active KDF" mono>
-                  {formatKdfSummary(meta.kdf_params)}
-                </Definition>
-              </DefinitionList>
+            <Card>
+              <CardHeader>
+                <CardTitle as="h2">Master passphrase and KDF</CardTitle>
+                <CardDescription>
+                  Re-encrypt your vault under a new passphrase or Argon2id
+                  preset. Rotating the passphrase clears previous server
+                  revision snapshots.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <FieldGroup className="gap-4">
+                  <DefinitionList columns={1}>
+                    <Definition label="Active KDF" mono>
+                      {formatKdfSummary(meta.kdf_params)}
+                    </Definition>
+                  </DefinitionList>
 
-              <form onSubmit={handleRekey} noValidate className="grid gap-4">
+                  <form onSubmit={handleRekey} noValidate className="grid gap-4">
                 {rekeyError ? (
                   <Alert variant="destructive">
                     <AlertCircleIcon aria-hidden />
@@ -797,13 +878,15 @@ export function SettingsScreen() {
                     type="submit"
                     busy={rekeyBusy}
                     icon={<KeyRoundIcon />}
-                    disabled={!currentPass || !newPass || !confirmNewPass}
+                    disabled={rekeyBusy}
                   >
                     Rotate passphrase
                   </ActionButton>
                 </div>
               </form>
-            </FormCard>
+                </FieldGroup>
+              </CardContent>
+            </Card>
 
             {/* Option A: Semantic danger-edged zone with compact inline action */}
             <Card className="border border-danger-edge bg-danger-bg ring-0">
@@ -865,7 +948,14 @@ export function SettingsScreen() {
         onConfirm={async () => {
           if (!restoreTarget) return
           const targetVer = restoreTarget.version
-          await restoreRevision(restoreTarget.id)
+          try {
+            await restoreRevision(restoreTarget.id)
+          } catch (caught) {
+            if (caught instanceof ApiError && caught.status === 409) {
+              notifyVaultConflict(caught)
+            }
+            throw caught
+          }
           toast.add({
             title: `Restored version v${targetVer}`,
             type: "success",
@@ -876,7 +966,10 @@ export function SettingsScreen() {
       {/* Unified Reset modal with per-field errors and single error banner */}
       <Dialog
         open={resetOpen}
-        onOpenChange={resetCloseGuard.onOpenChange}
+        onOpenChange={(next) => {
+          if (!next && resetBusy) return
+          resetCloseGuard.onOpenChange(next)
+        }}
         onOpenChangeComplete={(isOpen) => {
           if (!isOpen) {
             setResetPass("")
@@ -963,7 +1056,7 @@ export function SettingsScreen() {
                 variant="destructive"
                 busy={resetBusy}
                 icon={<Trash2Icon />}
-                disabled={!resetPass || resetWord !== "RESET"}
+                disabled={resetBusy}
               >
                 Reset vault
               </ActionButton>
@@ -976,9 +1069,13 @@ export function SettingsScreen() {
       {/* Import encrypted backup: controlled Disclosure + recessed metadata summary */}
       <Dialog
         open={importOpen}
-        onOpenChange={importCloseGuard.onOpenChange}
+        onOpenChange={(next) => {
+          if (!next && importBusy) return
+          importCloseGuard.onOpenChange(next)
+        }}
         onOpenChangeComplete={(isOpen) => {
           if (!isOpen) {
+            importReadSessionRef.current += 1
             setImportJson("")
             setImportFileName(null)
             setImportRawOpen(true)
@@ -994,6 +1091,12 @@ export function SettingsScreen() {
             </DialogHeader>
             <DialogBody>
               <FieldGroup>
+                <p className="text-sm text-pretty text-muted-foreground">
+                  Importing replaces your current credentials, TOTP keys, and
+                  preferences. Your current encrypted vault is archived as a
+                  revision snapshot first.
+                </p>
+
                 <DialogError message={importError} />
 
                 <Field>
@@ -1010,9 +1113,20 @@ export function SettingsScreen() {
                       const file = inputEl.files?.[0]
                       if (!file) return
                       const fileName = file.name
+                      if (file.size > MAX_BACKUP_FILE_BYTES) {
+                        setImportError(
+                          `"${fileName}" exceeds the 10 MiB backup size limit.`
+                        )
+                        inputEl.value = ""
+                        return
+                      }
+                      const readSession = ++importReadSessionRef.current
                       void file
                         .text()
                         .then((text) => {
+                          if (importReadSessionRef.current !== readSession) {
+                            return
+                          }
                           setImportJson(text)
                           setImportFileName(fileName)
                           const valid = parseBackupPreview(text)
@@ -1027,6 +1141,9 @@ export function SettingsScreen() {
                           }
                         })
                         .catch(() => {
+                          if (importReadSessionRef.current !== readSession) {
+                            return
+                          }
                           setImportError(
                             `Could not read "${fileName}". Check file permissions and try again.`
                           )

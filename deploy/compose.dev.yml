@@ -1,0 +1,84 @@
+# Standalone local build-from-source Docker Compose stack for development/testing.
+# Never use ALLOW_UNAUTHENTICATED_PROXY=1 or AUTH_MODE=public in production;
+# use deploy/docker-compose.yml behind Aegis/Caddy instead.
+#
+# Usage:
+#   docker compose -f deploy/compose.dev.yml up -d --build
+
+services:
+  backend:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+    container_name: vault-backend-dev
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    mem_limit: 256m
+    environment:
+      VAULT_BIND: "0.0.0.0:8080"
+      VAULT_DB_PATH: "/data/vault.db"
+      TMPDIR: "/tmp"
+      VAULT_API_TOKEN: "${VAULT_API_TOKEN:-local-dev-token-change-me}"
+      VAULT_MAX_REVISIONS: "${VAULT_MAX_REVISIONS:-20}"
+      RUST_LOG: "${RUST_LOG:-vault_server=info,tower_http=warn}"
+    volumes:
+      - vault_dev_data:/data
+    networks:
+      - vault_internal
+
+  web:
+    build:
+      context: ../web
+      dockerfile: Dockerfile
+    container_name: vault-web-dev
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+      - /app/.next/cache:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    mem_limit: 512m
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      HOSTNAME: "0.0.0.0"
+      PORT: "3000"
+      BACKEND_URL: "http://backend:8080"
+      BACKEND_TOKEN: "${VAULT_API_TOKEN:-local-dev-token-change-me}"
+      AUTH_MODE: "public"
+      PROXY_SECRET: ""
+      ALLOW_UNAUTHENTICATED_PROXY: "1"
+    ports:
+      - "${VAULT_LISTEN:-127.0.0.1:3300}:3000"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/healthz"]
+      interval: 30s
+      timeout: 3s
+      start_period: 10s
+      retries: 3
+    networks:
+      - vault_internal
+      - vault_edge
+
+volumes:
+  vault_dev_data:
+
+networks:
+  vault_internal:
+    internal: true
+  vault_edge:

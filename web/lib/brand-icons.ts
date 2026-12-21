@@ -72,24 +72,48 @@ export function matchBrand(
   return null
 }
 
+const RETRY_COOLDOWN_MS = 30_000
 let indexPromise: Promise<Index> | null = null
 let loadedIndex: Index | null = null
+let retryAfterMs = 0
+let onlineListenerAttached = false
 const listeners = new Set<() => void>()
 
-function subscribe(listener: () => void) {
-  listeners.add(listener)
-  indexPromise ??= import("simple-icons")
+function triggerLoad() {
+  if (loadedIndex !== null || indexPromise !== null) return
+  if (Date.now() < retryAfterMs) return
+  indexPromise = import("simple-icons")
     .then((mod) => buildBrandIndex(Object.values(mod)))
     .then((index) => {
       loadedIndex = index
+      retryAfterMs = 0
       for (const fn of listeners) fn()
       return index
     })
     .catch(() => {
       // Offline or chunk failure: entries keep their letter tiles.
+      // Hold a cooldown and retry once connectivity returns instead of storming.
       indexPromise = null
+      retryAfterMs = Date.now() + RETRY_COOLDOWN_MS
+      if (typeof window !== "undefined" && !onlineListenerAttached) {
+        onlineListenerAttached = true
+        window.addEventListener(
+          "online",
+          () => {
+            onlineListenerAttached = false
+            retryAfterMs = 0
+            if (listeners.size > 0) triggerLoad()
+          },
+          { once: true }
+        )
+      }
       return new Map() as Index
     })
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener)
+  triggerLoad()
   return () => {
     listeners.delete(listener)
   }

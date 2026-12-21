@@ -1,0 +1,17 @@
+.env*
+.magic/
+secrets/
+node_modules/
+.next*/
+out/
+.git/
+.github/
+.agents/
+.claude/
+.kit/
+*.log
+coverage/
+playwright-report/
+test-results/
+tests/
+docs/

@@ -4,7 +4,6 @@ import * as React from "react"
 import { useSearchParams } from "next/navigation"
 import {
   ArrowUpDownIcon,
-  CheckIcon,
   CopyIcon,
   ExternalLinkIcon,
   EyeIcon,
@@ -20,13 +19,11 @@ import { CutText } from "@/components/kit/cut-text"
 import { FilterBar, FilterField, Filtered } from "@/components/kit/filter-bar"
 import { CardGrid } from "@/components/kit/layout"
 import { MultiSelect } from "@/components/kit/multi-select"
-import { OverflowList } from "@/components/kit/overflow-list"
 import { PageHeader } from "@/components/kit/page-header"
 import { RowMenu } from "@/components/kit/row-menu"
 import { SearchInput } from "@/components/kit/search-input"
 import { SelectField } from "@/components/kit/select-field"
 import { EmptyState, NoMatches } from "@/components/kit/states"
-import { Tag } from "@/components/kit/tag"
 import { Time } from "@/components/kit/time"
 import { Button } from "@/components/ui/button"
 import {
@@ -43,17 +40,19 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { clearSearchParam, useSearchState } from "@/hooks/use-search-state"
+import { ApiError } from "@/lib/api"
 import type { CredentialEntry } from "@/lib/crypto/vault-schema"
 import { plural } from "@/lib/format"
+import { safeExternalUrl } from "@/lib/safe-href"
 import { rankTags } from "@/lib/tag-suggestions"
 import { toastUndo } from "@/components/kit/undo-toast"
 import { useSecretCopy } from "@/lib/use-clipboard-clear"
-import { cn } from "@/lib/utils"
 import { describeVaultError, useVault } from "@/lib/vault-store"
 
+import { CopyStateIcon } from "./copy-state-icon"
 import { CredentialEditorDialog } from "./credential-dialog"
 import { EntryIcon } from "./entry-icon"
-import { EntryNotes } from "./entry-notes"
+import { EntryFooter } from "./entry-footer"
 
 const PASSWORD_AUTO_MASK_MS = 15_000
 
@@ -61,19 +60,6 @@ const SORT_OPTIONS = [
   { value: "name", label: "Name A-Z" },
   { value: "updated", label: "Recently updated" },
 ]
-
-function safeExternalUrl(raw: string): string | null {
-  if (!raw) return null
-  try {
-    const parsed = new URL(raw)
-    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-      return parsed.toString()
-    }
-    return null
-  } catch {
-    return null
-  }
-}
 
 function hostOf(raw: string): string | null {
   if (!raw) return null
@@ -85,38 +71,16 @@ function hostOf(raw: string): string | null {
   }
 }
 
-function CopyStateIcon({ copied }: { copied: boolean }) {
-  return (
-    <span aria-hidden className="inline-grid place-items-center">
-      <CopyIcon
-        className={cn(
-          "col-start-1 row-start-1 size-3.5 transition-[scale,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]",
-          copied ? "scale-50 opacity-0" : "scale-100 opacity-100"
-        )}
-      />
-      <CheckIcon
-        data-copy-tick=""
-        className={cn(
-          "col-start-1 row-start-1 size-3.5 text-ok-icon transition-[scale,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]",
-          copied ? "scale-100 opacity-100" : "scale-50 opacity-0"
-        )}
-      />
-    </span>
-  )
-}
-
 function CredentialCard({
   entry,
   onEdit,
   onCopy,
   onDelete,
-  onUndoDelete,
 }: {
   entry: CredentialEntry
   onEdit: (entry: CredentialEntry) => void
   onCopy: (value: string, label: string) => Promise<boolean>
   onDelete: (entry: CredentialEntry) => Promise<void>
-  onUndoDelete: (entry: CredentialEntry) => Promise<void>
 }) {
   const [revealed, setRevealed] = React.useState(false)
   const [revealSecondsLeft, setRevealSecondsLeft] = React.useState(
@@ -185,7 +149,7 @@ function CredentialCard({
   return (
     <Card>
       <CardHeader>
-        <div className="flex min-w-0 items-center gap-2.5">
+        <div className="flex min-w-0 items-center gap-3">
           <EntryIcon name={entry.title} url={entry.url} />
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             <CardTitle as="h2" className="min-w-0">
@@ -258,10 +222,7 @@ function CredentialCard({
                 {
                   label: "Delete",
                   icon: Trash2Icon,
-                  destructive: {
-                    title: `Deleted "${entry.title}"`,
-                    onUndo: () => onUndoDelete(entry),
-                  },
+                  destructive: "dialog",
                   onSelect: () => onDelete(entry),
                 },
               ]}
@@ -271,142 +232,147 @@ function CredentialCard({
       </CardHeader>
 
       <CardContent className="flex flex-1 flex-col">
-        <div className="flex flex-1 flex-col gap-3">
-          {/* Option A (R3): Refined symmetric divide-y well with bright masked dots & ticking reveal countdown */}
-          <div className="grid divide-y divide-border overflow-clip rounded-lg border border-border bg-control-readonly">
-            {entry.username ? (
-              <Tooltip>
-                <TooltipTrigger
-                  closeOnClick={false}
-                  render={
-                    <button
-                      type="button"
-                      aria-label={`Copy ${entry.title} username`}
-                      onClick={() =>
-                        void handleCopy("user", entry.username, "username")
-                      }
-                      className="group/row flex w-full cursor-pointer items-center justify-between gap-1.5 py-2 pr-1.5 pl-3 text-left transition-colors hover:bg-control-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
-                    >
-                      <span className="min-w-0 flex-1 space-y-0.5">
-                        <span className="block text-xs leading-4 text-muted-foreground">
-                          Username
-                        </span>
-                        <CutText
-                          className="block font-mono text-xs leading-4 font-medium text-foreground"
-                          translate="no"
-                        >
-                          {entry.username}
-                        </CutText>
-                      </span>
-                      <span className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors group-hover/row:text-foreground">
-                        <CopyStateIcon copied={copiedField === "user"} />
-                      </span>
-                    </button>
-                  }
-                />
-                <TooltipContent>
-                  {copiedField === "user" ? "Copied" : "Copy username"}
-                </TooltipContent>
-              </Tooltip>
-            ) : null}
+        {/* Full-bleed rows: labels start on the header's left edge and every
+            trailing icon shares the RowMenu's column (24px from the edge). */}
+        <div className="-mx-(--card-spacing) -mb-(--card-spacing) flex flex-1 flex-col divide-y divide-border border-t border-border">
+          {entry.username ? (
+            <button
+              type="button"
+              aria-label={`Copy ${entry.title} username`}
+              onClick={() =>
+                void handleCopy("user", entry.username, "username")
+              }
+              className="group/row flex w-full cursor-pointer items-center justify-between gap-1.5 py-2 pr-2.5 pl-4 text-left transition-colors hover:bg-control-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
+            >
+              <span className="min-w-0 flex-1 space-y-0.5">
+                <span className="block text-xs leading-4 text-muted-foreground">
+                  Username
+                </span>
+                <CutText
+                  className="block font-mono text-sm leading-5 font-medium text-foreground"
+                  translate="no"
+                >
+                  {entry.username}
+                </CutText>
+              </span>
+              <span className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors group-hover/row:text-foreground">
+                <CopyStateIcon copied={copiedField === "user"} />
+              </span>
+            </button>
+          ) : null}
 
-            {/* Password row: single-line scrollable when revealed (0px card jump); Eye & Copy inside same field */}
-            <div className="flex items-center gap-1.5 py-2 pr-1.5 pl-3">
-              <div className="min-w-0 flex-1 space-y-0.5">
-                <div className="flex items-center gap-1.5 text-xs leading-4 text-muted-foreground">
-                  <span>Password</span>
-                  {revealed ? (
+          {/* Password row: full-row click-to-copy when masked; selectable/scrollable
+              span with sibling Eye + Copy icon buttons when revealed (0px shift). */}
+          <div className="relative">
+            {revealed ? (
+              <div className="flex w-full items-center justify-between gap-1.5 py-2 pr-2.5 pl-4">
+                <span className="min-w-0 flex-1 space-y-0.5">
+                  <span className="flex items-center gap-1.5 text-xs leading-4 text-muted-foreground">
+                    <span>Password</span>
                     <span className="text-xs text-warn-label tabular-nums">
                       · {revealSecondsLeft}s
                     </span>
-                  ) : null}
-                </div>
-                {revealed ? (
+                  </span>
                   <span
-                    className="block overflow-x-auto font-mono text-xs leading-4 font-medium whitespace-nowrap text-foreground select-text"
+                    className="block overflow-x-auto font-mono text-sm leading-5 font-medium whitespace-nowrap text-foreground select-text"
                     translate="no"
                   >
                     {entry.password}
                   </span>
-                ) : (
+                </span>
+                <span className="flex shrink-0 items-center gap-0.5 pointer-coarse:gap-2.5">
+                  <span aria-hidden className="size-7 shrink-0" />
+                  <Tooltip>
+                    <TooltipTrigger
+                      closeOnClick={false}
+                      render={
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-sm"
+                          className="text-muted-foreground hover:text-foreground"
+                          aria-label={`Copy ${entry.title} password`}
+                          onClick={() =>
+                            void handleCopy("pass", entry.password, "password")
+                          }
+                        >
+                          <CopyStateIcon copied={copiedField === "pass"} />
+                        </Button>
+                      }
+                    />
+                    <TooltipContent>
+                      {copiedField === "pass" ? "Copied" : "Copy password"}
+                    </TooltipContent>
+                  </Tooltip>
+                </span>
+              </div>
+            ) : (
+              <button
+                type="button"
+                aria-label={`Copy ${entry.title} password`}
+                onClick={() =>
+                  void handleCopy("pass", entry.password, "password")
+                }
+                className="group/row flex w-full cursor-pointer items-center justify-between gap-1.5 py-2 pr-2.5 pl-4 text-left transition-colors hover:bg-control-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
+              >
+                <span className="min-w-0 flex-1 space-y-0.5">
+                  <span className="flex items-center gap-1.5 text-xs leading-4 text-muted-foreground">
+                    <span>Password</span>
+                  </span>
                   <span
-                    className="block font-mono text-xs leading-4 font-medium text-foreground"
+                    className="block font-mono text-sm leading-5 font-medium text-foreground"
                     translate="no"
                   >
                     ••••••••••••
                   </span>
-                )}
-              </div>
-              <div className="flex shrink-0 items-center gap-1 pointer-coarse:gap-3">
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-sm"
-                        className="text-muted-foreground hover:text-foreground"
-                        aria-label={
-                          revealed
-                            ? `Hide ${entry.title} password`
-                            : `Show ${entry.title} password`
-                        }
-                        aria-pressed={revealed}
-                        onClick={toggleReveal}
-                      >
-                        {revealed ? (
-                          <EyeOffIcon aria-hidden />
-                        ) : (
-                          <EyeIcon aria-hidden />
-                        )}
-                      </Button>
-                    }
-                  />
-                  <TooltipContent>
-                    {revealed ? "Hide password" : "Show password (15s)"}
-                  </TooltipContent>
-                </Tooltip>
-                <Tooltip>
-                  <TooltipTrigger
-                    closeOnClick={false}
-                    render={
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-sm"
-                        className="text-muted-foreground hover:text-foreground"
-                        aria-label={`Copy ${entry.title} password`}
-                        onClick={() =>
-                          void handleCopy("pass", entry.password, "password")
-                        }
-                      >
-                        <CopyStateIcon copied={copiedField === "pass"} />
-                      </Button>
-                    }
-                  />
-                  <TooltipContent>
-                    {copiedField === "pass" ? "Copied" : "Copy password"}
-                  </TooltipContent>
-                </Tooltip>
-              </div>
+                </span>
+                <span className="flex shrink-0 items-center gap-0.5 pointer-coarse:gap-2.5">
+                  <span aria-hidden className="size-7 shrink-0" />
+                  <span className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors group-hover/row:text-foreground">
+                    <CopyStateIcon copied={copiedField === "pass"} />
+                  </span>
+                </span>
+              </button>
+            )}
+            <div className="absolute top-1/2 right-10 -translate-y-1/2 pointer-coarse:right-12">
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      className="text-muted-foreground hover:text-foreground"
+                      aria-label={
+                        revealed
+                          ? `Hide ${entry.title} password`
+                          : `Show ${entry.title} password`
+                      }
+                      aria-pressed={revealed}
+                      onClick={toggleReveal}
+                    >
+                      {revealed ? (
+                        <EyeOffIcon aria-hidden />
+                      ) : (
+                        <EyeIcon aria-hidden />
+                      )}
+                    </Button>
+                  }
+                />
+                <TooltipContent>
+                  {revealed ? "Hide password" : "Show password (15s)"}
+                </TooltipContent>
+              </Tooltip>
             </div>
           </div>
 
           {entry.tags.length > 0 || hasNotes ? (
-            <div className="mt-auto flex items-center justify-between gap-2">
-              <div className="min-w-0 flex-1">
-                {entry.tags.length > 0 ? (
-                  <OverflowList max={3} lines={1} noun="tags">
-                    {entry.tags.map((tag) => (
-                      <Tag key={tag}>{tag}</Tag>
-                    ))}
-                  </OverflowList>
-                ) : null}
-              </div>
-              {hasNotes ? (
-                <EntryNotes name={entry.title} notes={entry.notes} />
-              ) : null}
-            </div>
+            <EntryFooter
+              className="mt-auto py-1.5 pr-2.5 pl-4"
+              name={entry.title}
+              tags={entry.tags}
+              notes={entry.notes}
+            />
           ) : null}
         </div>
         <span className="sr-only" aria-live="polite">
@@ -428,13 +394,11 @@ export function CredentialsScreen() {
     tags: "",
     sort: "name",
   })
-  const { payload, upsertCredential, deleteCredentials } = useVault()
+  const { payload, upsertCredential, deleteCredentials, reloadVault } =
+    useVault()
   const copySecret = useSecretCopy()
 
-  const credentials = React.useMemo(
-    () => payload?.credentials ?? [],
-    [payload]
-  )
+  const credentials = React.useMemo(() => payload?.credentials ?? [], [payload])
 
   const [editorOpen, setEditorOpen] = React.useState(false)
   const [editorSession, setEditorSession] = React.useState(1)
@@ -531,6 +495,49 @@ export function CredentialsScreen() {
   const activeFilters =
     (params.q.trim() ? 1 : 0) + (selectedTags.length > 0 ? 1 : 0)
 
+  const notifyVaultConflict = React.useCallback(
+    (caught: unknown) => {
+      let reloading = false
+      const id = toast.add({
+        title: "Vault updated elsewhere",
+        description: describeVaultError(caught),
+        type: "error",
+        timeout: 10_000,
+        actionProps: {
+          children: "Reload latest",
+          onClick: () => {
+            if (reloading) return
+            reloading = true
+            toast.close(id)
+            void reloadVault().catch((err: unknown) => {
+              toast.add({
+                title: "Couldn’t reload vault",
+                description: describeVaultError(err),
+                type: "error",
+              })
+            })
+          },
+        },
+      })
+    },
+    [reloadVault]
+  )
+
+  const notifyVaultMutationError = React.useCallback(
+    (title: string, caught: unknown) => {
+      if (caught instanceof ApiError && caught.status === 409) {
+        notifyVaultConflict(caught)
+        return
+      }
+      toast.add({
+        title,
+        description: describeVaultError(caught),
+        type: "error",
+      })
+    },
+    [notifyVaultConflict]
+  )
+
   const handleRestoreCredential = React.useCallback(
     async (target: CredentialEntry) => {
       try {
@@ -547,14 +554,25 @@ export function CredentialsScreen() {
           updated_at: target.updated_at,
         })
       } catch (caught) {
-        toast.add({
-          title: `Couldn’t restore "${target.title}"`,
-          description: describeVaultError(caught),
-          type: "error",
-        })
+        notifyVaultMutationError(`Couldn’t restore "${target.title}"`, caught)
       }
     },
-    [upsertCredential]
+    [upsertCredential, notifyVaultMutationError]
+  )
+
+  const handleDeleteCredential = React.useCallback(
+    async (target: CredentialEntry) => {
+      try {
+        await deleteCredentials([target.id])
+        toastUndo({
+          title: `Deleted "${target.title}"`,
+          onUndo: () => handleRestoreCredential(target),
+        })
+      } catch (caught) {
+        notifyVaultMutationError(`Couldn’t delete "${target.title}"`, caught)
+      }
+    },
+    [deleteCredentials, handleRestoreCredential, notifyVaultMutationError]
   )
 
   function openCreate() {
@@ -574,7 +592,7 @@ export function CredentialsScreen() {
       ? null
       : activeFilters > 0
         ? `${filtered.length} of ${credentials.length}`
-        : plural(credentials.length, "credential")
+        : plural(credentials.length, "secret")
 
   return (
     <>
@@ -663,15 +681,14 @@ export function CredentialsScreen() {
           {filtered.length === 0 ? (
             <NoMatches what="credentials" />
           ) : (
-            <CardGrid density="entries" cols={3} min="20rem">
+            <CardGrid cols={3} min="20rem">
               {filtered.map((entry) => (
                 <CredentialCard
                   key={entry.id}
                   entry={entry}
                   onEdit={openEdit}
                   onCopy={copySecret}
-                  onDelete={(target) => deleteCredentials([target.id])}
-                  onUndoDelete={handleRestoreCredential}
+                  onDelete={handleDeleteCredential}
                 />
               ))}
             </CardGrid>
@@ -687,14 +704,28 @@ export function CredentialsScreen() {
         onOpenChange={setEditorOpen}
         onExited={() => setEditingEntry(null)}
         onSave={async (data) => {
-          await upsertCredential(data)
+          try {
+            await upsertCredential(data)
+          } catch (caught) {
+            if (caught instanceof ApiError && caught.status === 409) {
+              notifyVaultConflict(caught)
+            }
+            throw caught
+          }
         }}
         onDelete={async (target) => {
-          await deleteCredentials([target.id])
-          toastUndo({
-            title: `Deleted "${target.title}"`,
-            onUndo: () => handleRestoreCredential(target),
-          })
+          try {
+            await deleteCredentials([target.id])
+            toastUndo({
+              title: `Deleted "${target.title}"`,
+              onUndo: () => handleRestoreCredential(target),
+            })
+          } catch (caught) {
+            if (caught instanceof ApiError && caught.status === 409) {
+              notifyVaultConflict(caught)
+            }
+            throw caught
+          }
         }}
       />
     </>

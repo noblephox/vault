@@ -1,17 +1,24 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::extract::{DefaultBodyLimit, Path, Request, State};
-use axum::http::{StatusCode, header};
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::Response;
 use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use tower_http::set_header::SetResponseHeaderLayer;
+use tower_http::timeout::TimeoutLayer;
 use tower_http::trace::TraceLayer;
 
 use crate::db::VaultDb;
-use crate::error::ApiError;
+use crate::error::{ApiError, AppJson};
 use crate::gate::{KdfParams, verify_bearer_token};
+
+const SMALL_BODY_LIMIT: usize = 4 * 1024;
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Clone)]
 pub struct AppState {
@@ -75,17 +82,37 @@ struct RevisionFetchRequest {
 
 pub fn build_router(state: AppState, max_blob_bytes: usize) -> Router {
     // Allow headroom for base64 encoding (~1.34x) + JSON wrapper.
-    let body_limit = (max_blob_bytes * 3 / 2).saturating_add(64 * 1024);
+    let blob_body_limit = max_blob_bytes
+        .saturating_mul(3)
+        .saturating_div(2)
+        .saturating_add(64 * 1024);
+
+    let vault_put = put(vault_update).layer(DefaultBodyLimit::max(blob_body_limit));
+    let vault_delete = delete(vault_reset).layer(DefaultBodyLimit::max(SMALL_BODY_LIMIT));
 
     let v1 = Router::new()
         .route("/vault/status", get(vault_status))
-        .route("/vault/challenge", post(vault_challenge))
-        .route("/vault/init", post(vault_init))
-        .route("/vault/unlock", post(vault_unlock))
-        .route("/vault", put(vault_update))
-        .route("/vault", delete(vault_reset))
-        .route("/vault/rekey", post(vault_rekey))
-        .route("/vault/revisions/{id}", post(vault_revision_fetch))
+        .route(
+            "/vault/challenge",
+            post(vault_challenge).layer(DefaultBodyLimit::max(SMALL_BODY_LIMIT)),
+        )
+        .route(
+            "/vault/init",
+            post(vault_init).layer(DefaultBodyLimit::max(blob_body_limit)),
+        )
+        .route(
+            "/vault/unlock",
+            post(vault_unlock).layer(DefaultBodyLimit::max(SMALL_BODY_LIMIT)),
+        )
+        .route("/vault", vault_put.merge(vault_delete))
+        .route(
+            "/vault/rekey",
+            post(vault_rekey).layer(DefaultBodyLimit::max(blob_body_limit)),
+        )
+        .route(
+            "/vault/revisions/{id}",
+            post(vault_revision_fetch).layer(DefaultBodyLimit::max(SMALL_BODY_LIMIT)),
+        )
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             require_api_token,
@@ -94,9 +121,38 @@ pub fn build_router(state: AppState, max_blob_bytes: usize) -> Router {
     Router::new()
         .route("/healthz", get(healthz))
         .nest("/v1", v1)
-        .layer(DefaultBodyLimit::max(body_limit))
+        .layer(SetResponseHeaderLayer::overriding(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("no-store"),
+        ))
+        .layer(SetResponseHeaderLayer::overriding(
+            header::X_CONTENT_TYPE_OPTIONS,
+            HeaderValue::from_static("nosniff"),
+        ))
+        .layer(SetResponseHeaderLayer::overriding(
+            header::X_FRAME_OPTIONS,
+            HeaderValue::from_static("DENY"),
+        ))
+        .layer(SetResponseHeaderLayer::overriding(
+            header::REFERRER_POLICY,
+            HeaderValue::from_static("no-referrer"),
+        ))
+        .layer(TimeoutLayer::with_status_code(
+            StatusCode::REQUEST_TIMEOUT,
+            REQUEST_TIMEOUT,
+        ))
         .layer(TraceLayer::new_for_http())
         .with_state(state)
+}
+
+async fn run_db<F, T>(db: VaultDb, f: F) -> Result<T, ApiError>
+where
+    F: FnOnce(&VaultDb) -> Result<T, ApiError> + Send + 'static,
+    T: Send + 'static,
+{
+    tokio::task::spawn_blocking(move || f(&db))
+        .await
+        .map_err(|e| ApiError::Internal(format!("blocking db task failed: {e}")))?
 }
 
 async fn require_api_token(
@@ -105,12 +161,16 @@ async fn require_api_token(
     next: Next,
 ) -> Result<Response, ApiError> {
     if let Some(expected) = state.api_token.as_deref() {
-        let auth = req
-            .headers()
-            .get(header::AUTHORIZATION)
-            .and_then(|v| v.to_str().ok());
+        let mut auth_headers = req.headers().get_all(header::AUTHORIZATION).iter();
+        let first = auth_headers.next();
+        if auth_headers.next().is_some() {
+            return Err(ApiError::UnauthorizedToken(
+                "Multiple Authorization headers are not allowed.".to_string(),
+            ));
+        }
+        let auth = first.and_then(|v| v.to_str().ok());
         if !verify_bearer_token(auth, expected) {
-            return Err(ApiError::Unauthorized(
+            return Err(ApiError::UnauthorizedToken(
                 "Missing or invalid backend API token.".to_string(),
             ));
         }
@@ -119,84 +179,101 @@ async fn require_api_token(
 }
 
 async fn healthz(State(state): State<AppState>) -> Result<Json<HealthResponse>, ApiError> {
-    state.db.health_check()?;
+    run_db(state.db, |db| db.health_check()).await?;
     Ok(Json(HealthResponse {
         status: "ok",
         db: "ok",
     }))
 }
 
-async fn vault_status(State(state): State<AppState>) -> Result<Json<crate::db::VaultStatus>, ApiError> {
-    Ok(Json(state.db.status()?))
+async fn vault_status(
+    State(state): State<AppState>,
+) -> Result<Json<crate::db::VaultStatus>, ApiError> {
+    let status = run_db(state.db, |db| db.status()).await?;
+    Ok(Json(status))
 }
 
 async fn vault_challenge(
     State(state): State<AppState>,
+    AppJson(_body): AppJson<Value>,
 ) -> Result<Json<crate::db::ChallengeResponse>, ApiError> {
-    Ok(Json(state.db.issue_challenge()?))
+    let challenge = run_db(state.db, |db| db.issue_challenge()).await?;
+    Ok(Json(challenge))
 }
 
 async fn vault_init(
     State(state): State<AppState>,
-    Json(req): Json<InitRequest>,
+    AppJson(req): AppJson<InitRequest>,
 ) -> Result<(StatusCode, Json<crate::db::InitResponse>), ApiError> {
-    let res = state.db.init_vault(
-        &req.gate_seed,
-        &req.gate_proof,
-        &req.kdf_salt,
-        &req.kdf_params,
-        &req.encrypted_blob,
-    )?;
+    let res = run_db(state.db, move |db| {
+        db.init_vault(
+            &req.gate_seed,
+            &req.gate_proof,
+            &req.kdf_salt,
+            &req.kdf_params,
+            &req.encrypted_blob,
+        )
+    })
+    .await?;
     Ok((StatusCode::CREATED, Json(res)))
 }
 
 async fn vault_unlock(
     State(state): State<AppState>,
-    Json(req): Json<UnlockRequest>,
+    AppJson(req): AppJson<UnlockRequest>,
 ) -> Result<Json<crate::db::UnlockResponse>, ApiError> {
-    Ok(Json(state.db.unlock(&req.gate_proof)?))
+    let res = run_db(state.db, move |db| db.unlock(&req.gate_proof)).await?;
+    Ok(Json(res))
 }
 
 async fn vault_update(
     State(state): State<AppState>,
-    Json(req): Json<UpdateRequest>,
+    AppJson(req): AppJson<UpdateRequest>,
 ) -> Result<Json<crate::db::UpdateResponse>, ApiError> {
-    Ok(Json(state.db.update_blob(
-        &req.gate_proof,
-        req.expected_version,
-        &req.encrypted_blob,
-    )?))
+    let res = run_db(state.db, move |db| {
+        db.update_blob(&req.gate_proof, req.expected_version, &req.encrypted_blob)
+    })
+    .await?;
+    Ok(Json(res))
 }
 
 async fn vault_rekey(
     State(state): State<AppState>,
-    Json(req): Json<RekeyRequest>,
+    AppJson(req): AppJson<RekeyRequest>,
 ) -> Result<Json<crate::db::RekeyResponse>, ApiError> {
-    Ok(Json(state.db.rekey_vault(
-        &req.current_gate_proof,
-        req.expected_version,
-        &req.new_gate_seed,
-        &req.new_gate_proof,
-        &req.new_kdf_salt,
-        &req.new_kdf_params,
-        &req.new_encrypted_blob,
-    )?))
+    let res = run_db(state.db, move |db| {
+        db.rekey_vault(
+            &req.current_gate_proof,
+            req.expected_version,
+            &req.new_gate_seed,
+            &req.new_gate_proof,
+            &req.new_kdf_salt,
+            &req.new_kdf_params,
+            &req.new_encrypted_blob,
+        )
+    })
+    .await?;
+    Ok(Json(res))
 }
 
 async fn vault_reset(
     State(state): State<AppState>,
-    Json(req): Json<ResetRequest>,
+    AppJson(req): AppJson<ResetRequest>,
 ) -> Result<Json<ResetResponse>, ApiError> {
-    state.db.reset_vault(&req.gate_proof, &req.confirm)?;
+    run_db(state.db, move |db| {
+        db.reset_vault(&req.gate_proof, &req.confirm)
+    })
+    .await?;
     Ok(Json(ResetResponse { reset: true }))
 }
 
 async fn vault_revision_fetch(
     State(state): State<AppState>,
     Path(id): Path<i64>,
-    Json(req): Json<RevisionFetchRequest>,
+    AppJson(req): AppJson<RevisionFetchRequest>,
 ) -> Result<Json<crate::db::RevisionDetail>, ApiError> {
-    Ok(Json(state.db.fetch_revision(id, &req.gate_proof)?))
+    let res = run_db(state.db, move |db| db.fetch_revision(id, &req.gate_proof)).await?;
+    Ok(Json(res))
 }
 
 #[cfg(test)]
@@ -214,7 +291,7 @@ mod tests {
     fn test_app(rate_limit: bool, api_token: Option<&str>) -> (Router, TempDir) {
         let dir = TempDir::new().expect("tempdir");
         let db_path = dir.path().join("vault.db");
-        let db = VaultDb::open(&db_path, 1024 * 1024, 3, 900, rate_limit).expect("open db");
+        let db = VaultDb::open(&db_path, 1024 * 1024, 3, 600, rate_limit).expect("open db");
         let state = AppState {
             db,
             api_token: api_token.map(|t| Arc::new(t.to_string())),
@@ -274,7 +351,8 @@ mod tests {
         assert_eq!(body["initialized"], false);
 
         // 2. Request server challenge seed
-        let (st, chal) = send_json(&app, "POST", "/v1/vault/challenge", Some(json!({})), None).await;
+        let (st, chal) =
+            send_json(&app, "POST", "/v1/vault/challenge", Some(json!({})), None).await;
         assert_eq!(st, StatusCode::OK);
         let seed = chal["gate_seed"].as_str().unwrap().to_string();
         assert!(!seed.is_empty());
@@ -407,7 +485,8 @@ mod tests {
         assert_eq!(rev["encrypted_blob"], blob_v1);
 
         // 10. Rekey with fresh challenge
-        let (_, chal2) = send_json(&app, "POST", "/v1/vault/challenge", Some(json!({})), None).await;
+        let (_, chal2) =
+            send_json(&app, "POST", "/v1/vault/challenge", Some(json!({})), None).await;
         let seed2 = chal2["gate_seed"].as_str().unwrap().to_string();
         let proof_v2 = b64_bytes(0xCC, 32);
         let salt_v2 = b64_bytes(0x44, 32);

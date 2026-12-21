@@ -1,3 +1,5 @@
+use axum::extract::rejection::JsonRejection;
+use axum::extract::{FromRequest, Request};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
@@ -6,6 +8,7 @@ use serde::Serialize;
 pub enum ApiError {
     BadRequest(String),
     Unauthorized(String),
+    UnauthorizedToken(String),
     NotFound(String),
     Conflict(String),
     PayloadTooLarge(String),
@@ -21,6 +24,37 @@ struct ErrorBody {
     detail: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     retry_after_seconds: Option<i64>,
+}
+
+/// JSON extractor that turns all Axum `JsonRejection` errors into structured JSON `ApiError` responses.
+pub struct AppJson<T>(pub T);
+
+impl<S, T> FromRequest<S> for AppJson<T>
+where
+    axum::Json<T>: FromRequest<S, Rejection = JsonRejection>,
+    S: Send + Sync,
+{
+    type Rejection = ApiError;
+
+    async fn from_request(req: Request, state: &S) -> Result<Self, Self::Rejection> {
+        match axum::Json::<T>::from_request(req, state).await {
+            Ok(axum::Json(value)) => Ok(Self(value)),
+            Err(rejection) => Err(map_json_rejection(rejection)),
+        }
+    }
+}
+
+fn map_json_rejection(rejection: JsonRejection) -> ApiError {
+    if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE {
+        return ApiError::PayloadTooLarge("Request body exceeds maximum allowed size.".to_string());
+    }
+    match rejection {
+        JsonRejection::JsonDataError(err) => ApiError::BadRequest(err.body_text()),
+        JsonRejection::JsonSyntaxError(err) => ApiError::BadRequest(err.body_text()),
+        JsonRejection::MissingJsonContentType(err) => ApiError::BadRequest(err.body_text()),
+        JsonRejection::BytesRejection(err) => ApiError::BadRequest(err.body_text()),
+        other => ApiError::BadRequest(other.body_text()),
+    }
 }
 
 impl IntoResponse for ApiError {
@@ -42,6 +76,19 @@ impl IntoResponse for ApiError {
                 }),
             )
                 .into_response(),
+            Self::UnauthorizedToken(detail) => {
+                let mut res = (
+                    StatusCode::UNAUTHORIZED,
+                    axum::Json(ErrorBody {
+                        detail,
+                        retry_after_seconds: None,
+                    }),
+                )
+                    .into_response();
+                res.headers_mut()
+                    .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+                res
+            }
             Self::NotFound(detail) => (
                 StatusCode::NOT_FOUND,
                 axum::Json(ErrorBody {

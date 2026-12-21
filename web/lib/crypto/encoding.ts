@@ -15,8 +15,16 @@ export function toBase64Url(bytes: Uint8Array): string {
     .replace(/=+$/g, "")
 }
 
+const BASE64URL_RE = /^[A-Za-z0-9_-]+$/
+
 export function fromBase64Url(encoded: string): Uint8Array<ArrayBuffer> {
-  const clean = encoded.trim().replace(/-/g, "+").replace(/_/g, "/")
+  if (typeof encoded !== "string" || !BASE64URL_RE.test(encoded)) {
+    throw new Error("Invalid base64url encoding.")
+  }
+  if (encoded.length % 4 === 1) {
+    throw new Error("Invalid base64url length.")
+  }
+  const clean = encoded.replace(/-/g, "+").replace(/_/g, "/")
   const padLen = (4 - (clean.length % 4)) % 4
   const padded = clean + "=".repeat(padLen)
   const binary = atob(padded)
@@ -24,6 +32,9 @@ export function fromBase64Url(encoded: string): Uint8Array<ArrayBuffer> {
   const out = new Uint8Array(buf)
   for (let i = 0; i < binary.length; i++) {
     out[i] = binary.charCodeAt(i)
+  }
+  if (toBase64Url(out) !== encoded) {
+    throw new Error("Non-canonical base64url encoding.")
   }
   return out
 }
@@ -40,6 +51,7 @@ export function utf8Bytes(text: string): Uint8Array<ArrayBuffer> {
   const buf = new ArrayBuffer(raw.byteLength)
   const out = new Uint8Array(buf)
   out.set(raw)
+  raw.fill(0)
   return out
 }
 

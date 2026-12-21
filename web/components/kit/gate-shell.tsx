@@ -37,15 +37,13 @@ export function GateShell({
       <div className="grid w-full max-w-sm gap-5">
         <div className="flex flex-col items-center gap-3 text-center">
           {logo ? (
-            <span className="flex size-15 items-center justify-center rounded-2xl border border-border bg-muted p-2">
-              {/* eslint-disable-next-line @next/next/no-img-element -- static local SVG brand mark */}
-              <img
-                src={logo}
-                alt=""
-                aria-hidden
-                className="size-full object-contain"
-              />
-            </span>
+            /* eslint-disable-next-line @next/next/no-img-element -- static local SVG brand mark */
+            <img
+              src={logo}
+              alt=""
+              aria-hidden
+              className="size-15 object-contain"
+            />
           ) : (
             <span className="flex size-15 items-center justify-center rounded-2xl bg-primary text-primary-foreground">
               {Icon ? (

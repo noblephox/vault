@@ -451,7 +451,8 @@
   [data-slot="checkbox"][data-checked],
   [data-slot="checkbox"][data-indeterminate],
   [data-slot="radio-group-item"][data-checked],
-  [data-slot="field-label"] [data-slot="switch"]
+  [data-slot="field-label"] [data-slot="switch"],
+  [data-slot="input-group-control"]
 ):focus-visible {
   --tw-ring-color: var(--ring);
   --tw-ring-shadow: var(--tw-ring-inset, ) 0 0 0
@@ -476,6 +477,7 @@
   [data-slot="field-label"] [data-slot="switch"],
   [data-slot="field-label"] [data-slot="checkbox"],
   [data-slot="field-label"] [data-slot="radio-group-item"],
+  [data-slot="input-group-control"],
   [data-slot="input-group"]:has(:is([data-slot="input-group-button"], [data-slot="combobox-clear"], [data-slot="button"]):focus-visible),
   [data-slot="combobox-chips"]:has([data-slot="combobox-chip-remove"]:focus-visible),
   [data-slot="number-field-group"]:has(:is([data-slot="number-field-decrement"], [data-slot="number-field-increment"]):focus-visible),

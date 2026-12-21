@@ -143,7 +143,7 @@ export function OverviewScreen() {
       ? "No credentials stored"
       : stats.reusedCount > 0 || stats.weak > 0
         ? `${stats.reusedCount} reused · ${stats.weak} weak`
-        : `${stats.credCount} unique passwords`
+        : plural(stats.credCount, "unique password")
 
   const totpCaption =
     stats.totpCount === 0
@@ -202,7 +202,7 @@ export function OverviewScreen() {
           tone={healthTone}
           caption={
             stats.credCount > 0
-              ? `${stats.strongTotal} of ${stats.credCount} credentials`
+              ? `${stats.strongTotal} of ${plural(stats.credCount, "credential")}`
               : "No passwords yet"
           }
         />

@@ -4,7 +4,7 @@
  * can strip the exact header name cleanly before setting it.
  * Groups are intentionally NOT checked by default (opt-in per project).
  */
-export const CANONICAL_OPERATOR_HEADER = "X-Ashy-Username"
+export const CANONICAL_OPERATOR_HEADER = "X-Forwarded-User"
 
 /** Fallback display label when no username header is provided. */
 export const DEFAULT_OPERATOR_NAME = "Anonymous"
@@ -12,7 +12,7 @@ export const DEFAULT_OPERATOR_NAME = "Anonymous"
 /**
  * Panel authentication integration mode (upstream owns verification):
  * - `"public"`: open panel, no login UI or identity header required.
- * - `"headers"`: upstream authenticates and injects `X-Ashy-Username` (+ `X-Proxy-Secret`).
+ * - `"headers"`: upstream authenticates and injects `X-Forwarded-User` (+ `X-Proxy-Secret`).
  * - `"proxy"`: upstream `forward_auth` cookie flow (single-host or scoped `*.domain.com` SSO)
  *   paired with Ashy's `/login` UI and `OperatorBadge` sign-out.
  */
@@ -60,7 +60,7 @@ export type AshyMeta = {
   }
   /**
    * Canonical request header for the authenticated username (default
-   * `X-Ashy-Username`). At runtime `lib/operator.ts` accepts ONLY this exact
+   * `X-Forwarded-User`). At runtime `lib/operator.ts` accepts ONLY this exact
    * header name (no wildcards), falling back to `"Anonymous"` when absent.
    * Group headers are opt-in only.
    */
@@ -97,7 +97,7 @@ export const ashyMeta: AshyMeta = {
   productName: "Vault",
   description: "Zero-knowledge encrypted credentials and TOTP vault.",
   numbers: { locale: "en-US", groupSeparator: null },
-  operatorHeader: "X-Ashy-Username",
+  operatorHeader: CANONICAL_OPERATOR_HEADER,
   auth: { mode: "public" },
   defaultMode: "light",
   defaultTheme: "glacier",
