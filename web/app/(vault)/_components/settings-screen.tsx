@@ -31,6 +31,7 @@ import {
   useLeaveGuard,
 } from "@/components/kit/leave-guard"
 import { NumberField } from "@/components/kit/number-field"
+import { CardStack } from "@/components/kit/layout"
 import { PageHeader } from "@/components/kit/page-header"
 import { SelectField } from "@/components/kit/select-field"
 import { EmptyState } from "@/components/kit/states"
@@ -534,6 +535,7 @@ export function SettingsScreen() {
         }
       />
 
+      <CardStack>
       <FormGrid
         left={
           <>
@@ -887,41 +889,42 @@ export function SettingsScreen() {
                 </FieldGroup>
               </CardContent>
             </Card>
-
-            {/* Option A: Semantic danger-edged zone with compact inline action */}
-            <Card className="border border-danger-edge bg-danger-bg ring-0">
-              <CardHeader>
-                <CardTitle as="h2" className="flex items-center gap-2">
-                  <AlertTriangleIcon
-                    className="size-4 shrink-0 text-danger-icon"
-                    aria-hidden
-                  />
-                  <span>Danger zone</span>
-                </CardTitle>
-                <CardDescription>
-                  Permanently wipe the encrypted vault and all server revisions
-                  after verifying your current master passphrase.
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                <div className="flex items-center justify-between gap-3">
-                  <span className="text-xs text-danger-fg">
-                    Requires current passphrase and RESET confirmation
-                  </span>
-                  <Button
-                    type="button"
-                    variant="destructive"
-                    onClick={() => setResetOpen(true)}
-                  >
-                    <Trash2Icon data-icon="inline-start" aria-hidden />
-                    Reset vault...
-                  </Button>
-                </div>
-              </CardContent>
-            </Card>
           </>
         }
       />
+
+      {/* Last on the page and full width, so it never unbalances the columns */}
+      <Card className="border border-danger-edge bg-danger-bg ring-0">
+        <CardHeader>
+          <CardTitle as="h2" className="flex items-center gap-2">
+            <AlertTriangleIcon
+              className="size-4 shrink-0 text-danger-icon"
+              aria-hidden
+            />
+            <span>Danger zone</span>
+          </CardTitle>
+          <CardDescription>
+            Permanently wipe the encrypted vault and all server revisions
+            after verifying your current master passphrase.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-xs text-danger-fg">
+              Requires current passphrase and RESET confirmation
+            </span>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={() => setResetOpen(true)}
+            >
+              <Trash2Icon data-icon="inline-start" aria-hidden />
+              Reset vault
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
+      </CardStack>
 
       <LeaveGuardDialog
         guard={leaveGuard}

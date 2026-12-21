@@ -100,8 +100,8 @@ export const ashyMeta: AshyMeta = {
   operatorHeader: CANONICAL_OPERATOR_HEADER,
   auth: { mode: "public" },
   defaultMode: "light",
-  defaultTheme: "glacier",
-  defaultGray: "steel",
+  defaultTheme: "ash",
+  defaultGray: "graphite",
   defaultContrast: "balanced",
   stripTrailingSlash: true,
 }

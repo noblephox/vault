@@ -843,7 +843,7 @@ describe("Iteration 2: dialogs, SettingsScreen, AuthenticatorScreen & OverviewSc
     })
 
     // 5. Reset 401 -> attributed to resetPassError (field error) + deferred focus
-    fireEvent.click(screen.getByRole("button", { name: /Reset vault\.\.\./i }))
+    fireEvent.click(screen.getByRole("button", { name: /^Reset vault$/i }))
     vi.spyOn(vaultApi, "reset").mockRejectedValueOnce(
       new ApiError(401, "Unauthorized")
     )
@@ -871,7 +871,7 @@ describe("Iteration 2: dialogs, SettingsScreen, AuthenticatorScreen & OverviewSc
     })
 
     // 6. Reset dialog busy Escape gating -> does not open LeaveGuardDialog while busy
-    fireEvent.click(screen.getByRole("button", { name: /Reset vault\.\.\./i }))
+    fireEvent.click(screen.getByRole("button", { name: /^Reset vault$/i }))
     const slowReset = deferred<{ reset: boolean }>()
     vi.spyOn(vaultApi, "reset").mockReturnValueOnce(slowReset.promise)
     fireEvent.change(screen.getByLabelText(/Current master passphrase/i), {
