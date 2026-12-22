@@ -56,7 +56,7 @@ export function PageHeader({
     <header
       data-badge-size="regular"
       className={cn(
-        "grid grid-cols-[minmax(0,1fr)] gap-3 pointer-coarse:gap-4 [&>a]:touch-hit [&>a]:relative",
+        "grid grid-cols-[minmax(0,1fr)] gap-2 pointer-coarse:gap-3 [&>a]:touch-hit [&>a]:relative",
         className
       )}
     >
@@ -86,7 +86,7 @@ export function PageHeader({
             : "grid-cols-[minmax(0,1fr)]"
         )}
       >
-        <div className="col-start-1 row-start-1 flex min-h-8 min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1 has-[[data-slot=page-meta]_[data-slot=badge],[data-slot=page-meta]_[data-slot=status-badge],[data-slot=page-meta]_[data-slot=tag],[data-slot=page-meta]_[data-slot=button],[data-slot=page-meta]_[data-slot=entity-chip]]:items-start">
+        <div className="col-start-1 row-start-1 flex min-h-8 min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 has-[[data-slot=page-meta]_[data-slot=badge],[data-slot=page-meta]_[data-slot=status-badge],[data-slot=page-meta]_[data-slot=tag],[data-slot=page-meta]_[data-slot=button],[data-slot=page-meta]_[data-slot=entity-chip]]:items-start">
           {/* tabIndex -1 is rendered, not set later: route changes and the
               skip link focus the h1, and an attribute added by script
               before hydration is a mismatch. */}
@@ -108,7 +108,7 @@ export function PageHeader({
           {meta ? (
             <div
               data-slot="page-meta"
-              className="flex flex-wrap items-baseline gap-x-3 gap-y-1 has-[[data-slot=badge],[data-slot=status-badge],[data-slot=tag],[data-slot=button],[data-slot=entity-chip]]:min-h-8 has-[[data-slot=badge],[data-slot=status-badge],[data-slot=tag],[data-slot=button],[data-slot=entity-chip]]:items-center has-[[data-slot=badge],[data-slot=status-badge],[data-slot=tag],[data-slot=button],[data-slot=entity-chip]]:self-start"
+              className="flex flex-wrap items-baseline gap-x-2 gap-y-1 has-[[data-slot=badge],[data-slot=status-badge],[data-slot=tag],[data-slot=button],[data-slot=entity-chip]]:min-h-8 has-[[data-slot=badge],[data-slot=status-badge],[data-slot=tag],[data-slot=button],[data-slot=entity-chip]]:items-center has-[[data-slot=badge],[data-slot=status-badge],[data-slot=tag],[data-slot=button],[data-slot=entity-chip]]:self-start"
             >
               {meta}
             </div>
