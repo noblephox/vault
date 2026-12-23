@@ -6,6 +6,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
 ## [Unreleased]
 
 ### Fixed
+- **Security: password in the address (`components/kit/login-screen.tsx`)**: Pressing Enter on the sign-in page before its scripts had loaded sent the form as a plain GET, so the username and password ended up in the address, the browser history and the server logs. The form now sends nothing until the scripts run, and what was typed by then is kept and used. Taken from Ashy.
 - **SSR accessible names on Base UI toggle controls (`components/ui/{field,checkbox,switch,radio-group}.tsx`, `components/kit/{filter-bar,form-layout}.tsx`)**: Wired `aria-labelledby` at SSR time for `FilterToggle`, `FormField`, and wrapping `FieldLabel` controls (`Checkbox`, `Switch`, `RadioGroupItem`) instead of waiting for Base UI's post-hydration `useLayoutEffect`, eliminating pre-hydration `aria-toggle-field-name` axe violations on slower runners.
 
 ## [3.1.0] - 2026-12-18

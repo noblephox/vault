@@ -118,7 +118,7 @@ When a request has no valid session cookie:
 Always bypass `forward_auth` (and strip `X-Ashy-Username` + `X-Proxy-Secret`) for:
 - `/login`
 - `/_next/static/*`, `/logo.svg`, `/icon.svg`, `/apple-icon.png`, `/healthz`
-- `/_auth/login` and `/_auth/logout` (routed directly to the auth service — Ashy's Next.js server never sees passwords)
+- `/_auth/login` and `/_auth/logout` (routed directly to the auth service — Ashy's Next.js server never sees passwords). `<LoginScreen>`'s form has `method="dialog"`, so a browser whose scripts have not loaded yet sends nothing instead of putting the password in the address; give any sign-in form of your own the same line.
 
 ### C. Login & logout endpoints (`proxy` & SSO)
 
