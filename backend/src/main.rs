@@ -1,11 +1,13 @@
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
 
+use vault_server::backup;
 use vault_server::config::Config;
 use vault_server::db::VaultDb;
 use vault_server::routes::{AppState, build_router};
@@ -18,6 +20,12 @@ const VERSION: &str = match option_env!("VAULT_VERSION") {
 fn main() {
     let mut args = std::env::args().skip(1);
     if let Some(arg) = args.next() {
+        let file = matches!(arg.as_str(), "--backup" | "--restore").then(|| {
+            args.next().unwrap_or_else(|| {
+                eprintln!("vault-server: {arg} needs a file name, or - (try --help)");
+                std::process::exit(2);
+            })
+        });
         if args.next().is_some() {
             eprintln!("vault-server: unexpected extra arguments (try --help)");
             std::process::exit(2);
@@ -33,6 +41,9 @@ fn main() {
             }
             "--healthcheck" => {
                 std::process::exit(run_healthcheck());
+            }
+            "--backup" | "--restore" => {
+                std::process::exit(run_copy(&arg, Path::new(&file.unwrap_or_default())));
             }
             unknown => {
                 eprintln!("vault-server: unknown argument '{unknown}' (try --help)");
@@ -65,9 +76,12 @@ USAGE:
     vault-server [FLAG]
 
 FLAGS:
-    -h, --help         Print help information
-    -V, --version      Print version information
-        --healthcheck  Probe http://<VAULT_BIND>/healthz and exit 0 if healthy
+    -h, --help            Print help information
+    -V, --version         Print version information
+        --healthcheck     Probe http://<VAULT_BIND>/healthz and exit 0 if healthy
+        --backup <file>   Write the vault to a new file (- for standard output)
+        --restore <file>  Replace the vault with a backup (- for standard input)
+                          Both work while the server runs and use VAULT_DB_PATH
 
 ENVIRONMENT:
     VAULT_BIND                   Bind address (default: 127.0.0.1:8080)
@@ -80,6 +94,24 @@ ENVIRONMENT:
     VAULT_RATE_LIMIT             Set '0' or 'false' to disable gate lockout (default: true)
     RUST_LOG                     Tracing filter (default: vault_server=info,tower_http=info)"
     );
+}
+
+fn run_copy(flag: &str, file: &Path) -> i32 {
+    let result = Config::from_env().and_then(|cfg| match flag {
+        "--backup" => backup::backup(&cfg.db_path, file).map(|s| format!("Backup written: {s}.")),
+        _ => backup::restore(&cfg.db_path, file).map(|s| format!("Backup restored: {s}.")),
+    });
+    match result {
+        Ok(text) => {
+            eprintln!("{text}");
+            0
+        }
+        Err(e) => {
+            let what = flag.trim_start_matches('-');
+            eprintln!("vault-server: {what} failed: {e}.");
+            1
+        }
+    }
 }
 
 fn run_healthcheck() -> i32 {
@@ -137,6 +169,7 @@ async fn run_server() {
         }
     };
 
+    backup::remove_leftovers(&cfg.db_path);
     let db = match VaultDb::open(
         &cfg.db_path,
         cfg.max_blob_bytes,

@@ -69,10 +69,60 @@ curl -fsSL https://github.com/noblephox/vault/releases/latest/download/install.s
   | sudo bash -s -- --binary
 ```
 
-### Upgrading & Backups
+### Upgrading
 
 - **Upgrade:** Re-run `install.sh` (preserves `/opt/vault/.env`) or bump `IMAGE_TAG` in `/opt/vault/.env` and run `sudo docker compose -f /opt/vault/docker-compose.yml pull && sudo docker compose -f /opt/vault/docker-compose.yml up -d`.
-- **Backup:** Use **Settings → Export encrypted backup** in the UI, or snapshot the `vault_data` Docker volume (`/data/vault.db` is strictly encrypted ciphertext; if mounting a host directory at `/data`, own it as `10001:10001` mode `0700`).
+
+### Backup and Restore
+
+A backup is one file with the whole encrypted vault and its snapshots. Both commands work while Vault runs. If one says `unknown argument`, upgrade Vault first.
+
+**Back up (Docker):**
+
+```bash
+(umask 077; sudo docker compose -f /opt/vault/docker-compose.yml run --rm -T backend --backup - > "vault-$(date +%F-%H%M%S).db")
+```
+
+**Back up (`--binary`):**
+
+```bash
+sudo VAULT_DB_PATH=/var/lib/vault/vault.db /usr/local/bin/vault-server --backup "vault-$(date +%F-%H%M%S).db"
+```
+
+The backup is good only if the last line says `Backup written`, with the vault's version and date. Keep the file on another machine. It opens with the passphrase you had when you made it, even if you change the passphrase later.
+
+**Restore** replaces the whole vault. Back up what is there now first. On a new server, install and start Vault, then restore. Put the name of your file in place of `vault-backup.db`.
+
+Docker:
+
+```bash
+sudo docker compose -f /opt/vault/docker-compose.yml run --rm -T backend --restore - < vault-backup.db
+```
+
+`--binary`:
+
+```bash
+sudo VAULT_DB_PATH=/var/lib/vault/vault.db /usr/local/bin/vault-server --restore vault-backup.db
+```
+
+The last line must say `Backup restored`, with the version and date of the backup. A bad file changes nothing. Then reload Vault in the browser and unlock it with the passphrase of that backup.
+
+If restore fails because the present database is damaged, delete that database, then restore again. **This cannot be undone:**
+
+```bash
+# Docker: deletes the data volume and makes an empty one
+sudo docker compose -f /opt/vault/docker-compose.yml down -v
+sudo docker compose -f /opt/vault/docker-compose.yml up -d
+
+# --binary
+sudo systemctl stop vault-server
+sudo rm -f /var/lib/vault/vault.db /var/lib/vault/vault.db-wal /var/lib/vault/vault.db-shm
+sudo systemctl start vault-server
+```
+
+- Do not copy or replace `vault.db` by hand. The newest saves are in `vault.db-wal` beside it, so a copy of `vault.db` alone can be old or empty.
+- **Settings → Export encrypted backup** saves the current entries only, without snapshots. Import that file in Settings.
+- If you mount a host directory at `/data`, it must belong to `10001:10001` with mode `0700`.
 
 ### Release Assets
 

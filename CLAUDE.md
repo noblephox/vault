@@ -6,7 +6,7 @@ Zero-knowledge encrypted credentials and TOTP vault with a Rust (`axum` + `rusql
 
 ## Repository Layout
 
-- `backend/` — Rust HTTP API (`vault-server`) storing only the opaque AES-256-GCM encrypted vault blob, KDF parameters, server-issued gate seed, SHA-256 gate proof hash, encrypted revision snapshots, and persistent brute-force rate-limit state in SQLite. Includes `backend/Dockerfile` (`FROM scratch` static musl build with `--healthcheck` / `--version` CLI flags).
+- `backend/` — Rust HTTP API (`vault-server`) storing only the opaque AES-256-GCM encrypted vault blob, KDF parameters, server-issued gate seed, SHA-256 gate proof hash, encrypted revision snapshots, and persistent brute-force rate-limit state in SQLite. Includes `backend/Dockerfile` (`FROM scratch` static musl build with `--healthcheck` / `--version` / `--backup` / `--restore` CLI flags).
 - `web/` — Next.js 16 + Ashy UI frontend performing all cryptography client-side (Argon2id WASM in a Web Worker, HKDF-SHA256 key separation, AES-256-GCM AEAD, HMAC-SHA256 server gate proof, RFC 6238 TOTP generation, CSPRNG password generator). Includes `web/Dockerfile` (`node:24-alpine` standalone build).
 - `deploy/` — Production Docker Compose stack (`docker-compose.yml`, `.env.example`) pulling pinned GHCR images (`ghcr.io/noblephox/vault-backend`, `ghcr.io/noblephox/vault-web`), plus standalone `compose.dev.yml` for local build-from-source Docker testing.
 - `scripts/install.sh` — One-line Linux server installer (Docker Compose stack in `/opt/vault` with `SHA256SUMS` verification, or `--binary` bare-metal systemd `vault-server.service`).
