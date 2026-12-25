@@ -1115,6 +1115,13 @@ pub(crate) mod tests {
         db.conn.lock().unwrap().execute_batch(text).unwrap();
     }
 
+    fn end_wait(db: &VaultDb) {
+        sql(db, "UPDATE gate_rate_limit SET locked_until = 0");
+        if let Some(state) = db.unsaved_gate().as_mut() {
+            state.locked_until = 0;
+        }
+    }
+
     fn wait_of(result: Result<(), ApiError>) -> i64 {
         match result {
             Err(ApiError::TooManyRequests {
@@ -1127,6 +1134,49 @@ pub(crate) mod tests {
     fn versions(db: &VaultDb) -> Vec<i64> {
         let vault = db.unlock(&proof(1)).unwrap();
         vault.revisions.iter().map(|r| r.version).collect()
+    }
+
+    #[test]
+    fn every_gated_request_needs_the_right_proof_and_waits_after_wrong_ones() {
+        for (name, request) in GATED {
+            let (db, _path, _dir) = open(3);
+            create_vault(&db);
+            db.update_blob(&proof(1), 1, &blob(2)).unwrap();
+
+            for _ in 0..3 {
+                let refused = request(&db, 7);
+                assert!(
+                    matches!(refused, Err(ApiError::Unauthorized(_))),
+                    "{name}: {refused:?}"
+                );
+            }
+            assert_eq!(wait_of(request(&db, 7)), 5, "{name}");
+            // While the wait lasts, the right proof is not told apart from a wrong one.
+            assert!(wait_of(request(&db, 1)) <= 5, "{name}");
+
+            end_wait(&db);
+            let vault = db.unlock(&proof(1)).unwrap();
+            assert_eq!(
+                (vault.version, vault.encrypted_blob),
+                (2, blob(2)),
+                "{name}"
+            );
+            request(&db, 1).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        }
+    }
+
+    #[test]
+    fn a_wait_and_the_count_behind_it_outlive_a_restart() {
+        let (db, path, _dir) = open(3);
+        create_vault(&db);
+        for _ in 0..4 {
+            db.unlock(&proof(7)).unwrap_err();
+        }
+        drop(db);
+        let db = reopen(&path, 3);
+        assert!(wait_of(db.unlock(&proof(1)).map(drop)) <= 5);
+        end_wait(&db);
+        assert_eq!(wait_of(db.unlock(&proof(7)).map(drop)), 15);
     }
 
     #[test]
@@ -1172,6 +1222,32 @@ pub(crate) mod tests {
         assert!(matches!(refused, Err(ApiError::DiskFull(_))), "{refused:?}");
         let vault = db.unlock(&proof(1)).unwrap();
         assert_eq!((vault.version, vault.encrypted_blob), (1, blob(1)));
+    }
+
+    #[test]
+    fn a_new_passphrase_needs_a_live_seed_of_this_server_and_the_current_version() {
+        let (db, _path, _dir) = open(3);
+        create_vault(&db);
+        let refused = rekey(&db, 1, 1, &proof(5));
+        assert!(matches!(refused, Err(ApiError::BadRequest(_))));
+
+        let seed = db.issue_challenge().unwrap().gate_seed;
+        let refused = rekey(&db, 1, 2, &seed);
+        assert!(matches!(refused, Err(ApiError::Conflict(_))));
+
+        sql(&db, "UPDATE pending_challenges SET expires_at = 1");
+        let refused = rekey(&db, 1, 1, &seed);
+        assert!(matches!(refused, Err(ApiError::BadRequest(_))));
+        assert_eq!(db.unlock(&proof(1)).unwrap().version, 1);
+    }
+
+    #[test]
+    fn a_new_vault_needs_a_live_seed() {
+        let (db, _path, _dir) = open(3);
+        let seed = db.issue_challenge().unwrap().gate_seed;
+        sql(&db, "UPDATE pending_challenges SET expires_at = 1");
+        let refused = db.init_vault(&seed, &proof(1), &proof(9), &kdf(), &blob(1));
+        assert!(matches!(refused, Err(ApiError::BadRequest(_))));
     }
 
     #[test]
