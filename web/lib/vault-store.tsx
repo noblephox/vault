@@ -151,6 +151,9 @@ export function useVault(): VaultContextValue {
   return ctx
 }
 
+/** The one message between tabs. */
+const LOCK_TABS = "lock"
+
 const MAX_BACKUP_CHARS = 16 * 1024 * 1024
 
 function kdfParamsEqual(a: KdfParams, b: KdfParams): boolean {
@@ -326,8 +329,8 @@ export function VaultProvider({
     }
   }, [initialStatus])
 
-  const lockVault = React.useCallback(
-    (reason: "manual" | "idle" = "manual") => {
+  const closeSession = React.useCallback(
+    (reason: LockedReason) => {
       const mins = sessionRef.current?.payload.settings.auto_lock_minutes
       if (typeof mins === "number" && mins > 0) {
         setLastAutoLockMinutes(mins)
@@ -337,6 +340,36 @@ export function VaultProvider({
       clearSensitiveSessionSideEffects()
     },
     [updateSession]
+  )
+
+  // Every tab of this Vault hears "lock", nothing else is ever said there.
+  const tabsRef = React.useRef<BroadcastChannel | null>(null)
+  React.useEffect(() => {
+    if (typeof BroadcastChannel === "undefined") return
+    const tabs = new BroadcastChannel(ashyStorageKey("tabs"))
+    tabsRef.current = tabs
+    tabs.onmessage = (event) => {
+      if (event.data !== LOCK_TABS) return
+      if (sessionRef.current) closeSession("manual")
+      // It may have been reset there: the lock screen then offers a new one.
+      void vaultApi
+        .status({ skipUnauthorizedRedirect: true })
+        .then(setStatus)
+        .catch(() => undefined)
+    }
+    return () => {
+      tabsRef.current = null
+      tabs.close()
+    }
+  }, [closeSession])
+
+  // An idle lock is this tab's own: another one may be in use.
+  const lockVault = React.useCallback(
+    (reason: "manual" | "idle" = "manual") => {
+      closeSession(reason)
+      if (reason === "manual") tabsRef.current?.postMessage(LOCK_TABS)
+    },
+    [closeSession]
   )
 
   // Idle auto-lock timer driven by decrypted vault preferences.
@@ -999,6 +1032,7 @@ export function VaultProvider({
           setLockedReason(null)
           setStatus({ initialized: false })
           clearSensitiveSessionSideEffects()
+          tabsRef.current?.postMessage(LOCK_TABS)
         } finally {
           pendingWritesRef.current = Math.max(0, pendingWritesRef.current - 1)
           if (pendingWritesRef.current === 0) {
