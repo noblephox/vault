@@ -8,7 +8,8 @@ import {
   defineStatuses,
   statusOf,
 } from "@/components/kit/status-badge"
-import { FieldDescription } from "@/components/ui/field"
+import { FieldDescription, FieldError } from "@/components/ui/field"
+import { joinLetters, samePassphrase } from "@/lib/crypto/passphrase-forms"
 import { assessPassphraseStrength } from "@/lib/crypto/password"
 import { cn } from "@/lib/utils"
 
@@ -37,23 +38,21 @@ function segmentToneClass(score: number, active: boolean) {
 }
 
 /**
- * 4-segment semantic passphrase strength meter (Option A from vault-ui-ux-r2).
- * Calm empty state (no "Not set" pill noise) while keeping a fixed vertical
- * footprint so layout never shifts as the user types.
+ * How hard the passphrase is to guess: its label, four bars and one line of
+ * advice. Everything has its room from the start, so typing moves nothing.
  */
 export function PasswordStrength({
   passphrase,
   label = "Passphrase strength",
-  emptyHint = "Use at least 10 characters; keys derive locally with Argon2id.",
-  showHint = true,
   hideDescription = false,
+  error,
 }: {
   passphrase: string
   label?: string
-  emptyHint?: string
-  showHint?: boolean
-  /** Suppresses FieldDescription while a sibling FieldError is shown. */
+  /** Leaves the advice out while the form shows a FieldError of its own. */
   hideDescription?: boolean
+  /** What is wrong with the passphrase, in the place of the advice. */
+  error?: string | null
 }) {
   const strength = assessPassphraseStrength(passphrase)
   const hasValue = passphrase.length > 0
@@ -62,17 +61,15 @@ export function PasswordStrength({
 
   return (
     <div className="grid gap-1.5 pt-1">
-      <div className="flex min-h-5 items-center justify-between gap-2">
+      <div className="flex h-5.5 items-center justify-between gap-2 text-xs text-muted-foreground">
         {hasValue ? (
-          <StatusBadge look={look} size="compact" />
+          <>
+            <StatusBadge look={look} size="compact" />
+            <span className="tabular-nums">~{strength.entropyBits} bits</span>
+          </>
         ) : (
-          <span className="text-xs text-muted-foreground">
-            Minimum 10 characters
-          </span>
+          <span>At least 10 characters</span>
         )}
-        <span className="text-xs text-muted-foreground tabular-nums">
-          {hasValue ? `~${strength.entropyBits} bits` : "Argon2id"}
-        </span>
       </div>
       <div
         role="meter"
@@ -91,44 +88,52 @@ export function PasswordStrength({
             key={step}
             className={cn(
               "h-1.5 rounded-full transition-colors duration-200",
-              segmentToneClass(strength.score, hasValue && strength.score >= step)
+              segmentToneClass(
+                strength.score,
+                hasValue && strength.score >= step
+              )
             )}
           />
         ))}
       </div>
-      {showHint && !hideDescription ? (
-        <FieldDescription>
-          {hasValue ? strength.hint : emptyHint}
-        </FieldDescription>
-      ) : null}
+      {error ? (
+        <FieldError>{error}</FieldError>
+      ) : hideDescription ? null : (
+        <FieldDescription>{strength.hint}</FieldDescription>
+      )}
     </div>
   )
 }
 
+/**
+ * The line under the field that repeats a passphrase: what to do, then whether
+ * both are the same. Never empty and never red before a letter is wrong.
+ */
 export function PassphraseMatchIndicator({
   passphrase,
   confirm,
+  error,
 }: {
   passphrase: string
   confirm: string
+  /** What the form says about it, in the same place. */
+  error?: string | null
 }) {
-  const matches = confirm.length > 0 && confirm === passphrase
-
-  return (
-    <div className="flex min-h-4 items-center justify-between gap-2 pt-0.5 text-xs">
-      <span className="text-muted-foreground">
-        {confirm.length > 0 ? "Confirmation" : ""}
-      </span>
-      {confirm.length > 0 ? (
-        matches ? (
-          <span className="inline-flex items-center gap-1 text-ok-label">
-            <CheckIcon className="size-3.5 text-ok-icon" aria-hidden />
-            Passphrases match
-          </span>
-        ) : (
-          <span className="text-danger-label">Does not match yet</span>
-        )
-      ) : null}
-    </div>
-  )
+  if (error) return <FieldError>{error}</FieldError>
+  if (confirm && samePassphrase(confirm, passphrase)) {
+    return (
+      <FieldDescription className="flex items-center gap-1 text-ok-label">
+        <CheckIcon className="size-3.5 text-ok-icon" aria-hidden />
+        Passphrases match
+      </FieldDescription>
+    )
+  }
+  if (!joinLetters(passphrase).startsWith(joinLetters(confirm))) {
+    return (
+      <FieldDescription className="text-danger-label">
+        Does not match
+      </FieldDescription>
+    )
+  }
+  return <FieldDescription>Type the same passphrase again.</FieldDescription>
 }

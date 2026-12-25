@@ -34,7 +34,7 @@ export const KDF_PRESETS: readonly KdfPreset[] = [
   {
     id: "strong",
     label: "Strong (128 MiB, 14 passes)",
-    summary: "Recommended balance (~1-2.5s) tuned for 10-12 character passphrases.",
+    summary: "Recommended. Unlocking takes about 1 to 2.5 seconds.",
     params: {
       algorithm: "argon2id",
       memory_kib: 131_072,
