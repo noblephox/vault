@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use chrono::{SecondsFormat, Utc};
@@ -113,6 +114,8 @@ pub struct VaultDb {
     /// The gate state that could not be written down (a full disk). While set, it
     /// counts instead of the stored one, so guessing stays slow.
     unsaved_gate: Arc<Mutex<Option<GateState>>>,
+    /// Old ciphertext may still be in the WAL file and has to be wiped from it.
+    wal_wipe_due: Arc<AtomicBool>,
     max_blob_bytes: usize,
     max_revisions: usize,
     challenge_ttl_secs: i64,
@@ -246,6 +249,8 @@ impl VaultDb {
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
             unsaved_gate: Arc::new(Mutex::new(None)),
+            // The last run may have ended between a passphrase change and its wipe.
+            wal_wipe_due: Arc::new(AtomicBool::new(true)),
             max_blob_bytes,
             max_revisions,
             challenge_ttl_secs,
@@ -256,7 +261,7 @@ impl VaultDb {
     pub fn checkpoint_truncate(&self) {
         match self.lock_conn() {
             Ok(conn) => {
-                if let Err(e) = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);") {
+                if let Err(e) = truncate_wal(&conn) {
                     tracing::warn!(error = %e, "failed to checkpoint SQLite WAL on shutdown");
                 }
             }
@@ -264,6 +269,16 @@ impl VaultDb {
                 tracing::warn!(error = ?e, "failed to lock SQLite connection for shutdown checkpoint");
             }
         }
+    }
+
+    /// Empties the WAL file, so that no replaced ciphertext stays in it. If that
+    /// fails, the next request tries again; the change itself is already done.
+    fn wipe_wal(&self, conn: &Connection) {
+        let result = truncate_wal(conn);
+        if let Err(e) = &result {
+            tracing::warn!(error = %e, "old encrypted data is still in the WAL file; will try again");
+        }
+        self.wal_wipe_due.store(result.is_err(), Ordering::Relaxed);
     }
 
     pub fn health_check(&self) -> Result<(), ApiError> {
@@ -743,6 +758,7 @@ impl VaultDb {
         write_gate(&tx, GATE_CLEAR)?;
         tx.commit()?;
         *self.unsaved_gate() = None;
+        self.wipe_wal(&conn);
 
         Ok(RekeyResponse {
             version: next_version,
@@ -806,6 +822,7 @@ impl VaultDb {
         write_gate(&tx, GATE_CLEAR)?;
         tx.commit()?;
         *self.unsaved_gate() = None;
+        self.wipe_wal(&conn);
         Ok(())
     }
 
@@ -880,6 +897,9 @@ impl VaultDb {
             .conn
             .lock()
             .map_err(|_| ApiError::Internal("sqlite mutex poisoned".to_string()))?;
+        if self.wal_wipe_due.load(Ordering::Relaxed) {
+            self.wipe_wal(&conn);
+        }
         Ok(conn)
     }
 
@@ -967,6 +987,16 @@ fn write_gate(tx: &Transaction<'_>, state: GateState) -> rusqlite::Result<()> {
         "UPDATE gate_rate_limit SET consecutive_failures = ?1, locked_until = ?2 WHERE id = 1",
         params![state.failures, state.locked_until],
     )?;
+    Ok(())
+}
+
+fn truncate_wal(conn: &Connection) -> Result<(), String> {
+    let busy: i64 = conn
+        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
+    if busy != 0 {
+        return Err("the database is in use by another process".to_string());
+    }
     Ok(())
 }
 
@@ -1137,5 +1167,49 @@ pub(crate) mod tests {
         assert!(matches!(refused, Err(ApiError::DiskFull(_))), "{refused:?}");
         let vault = db.unlock(&proof(1)).unwrap();
         assert_eq!((vault.version, vault.encrypted_blob), (1, blob(1)));
+    }
+
+    /// How many pieces of `text` can be found in the database's files.
+    fn pieces_on_disk(path: &Path, text: &str) -> usize {
+        let files: Vec<Vec<u8>> = ["", "-wal", "-shm"]
+            .iter()
+            .filter_map(|suffix| {
+                let mut name = path.as_os_str().to_os_string();
+                name.push(suffix);
+                std::fs::read(name).ok()
+            })
+            .collect();
+        text.as_bytes()
+            .chunks(48)
+            .filter(|piece| files.iter().any(|f| f.windows(48).any(|w| w == *piece)))
+            .count()
+    }
+
+    #[test]
+    fn replaced_ciphertext_leaves_the_disk_after_a_new_passphrase_and_after_a_reset() {
+        let (db, path, _dir) = open(3);
+        create_vault(&db);
+        db.update_blob(&proof(1), 1, &blob(2)).unwrap();
+        assert!(pieces_on_disk(&path, &blob(1)) > 200);
+
+        // Another reader keeps the file from being emptied: the change is done all the same.
+        sql(&db, "PRAGMA busy_timeout = 0");
+        let reader = Connection::open(&path).unwrap();
+        reader
+            .execute_batch("BEGIN; SELECT COUNT(*) FROM vault_state")
+            .unwrap();
+        let seed = db.issue_challenge().unwrap().gate_seed;
+        rekey(&db, 1, 2, &seed).unwrap();
+        assert!(pieces_on_disk(&path, &blob(2)) > 200);
+
+        // The next request, whichever it is, makes up for it.
+        reader.execute_batch("COMMIT").unwrap();
+        db.health_check().unwrap();
+        for old in [blob(1), blob(2)] {
+            assert_eq!(pieces_on_disk(&path, &old), 0);
+        }
+
+        db.reset_vault(&proof(3), "RESET_VAULT").unwrap();
+        assert_eq!(pieces_on_disk(&path, &blob(30)), 0);
     }
 }
