@@ -9,7 +9,7 @@ Zero-knowledge encrypted credentials and TOTP vault with a Rust (`axum` + `rusql
 - `backend/` — Rust HTTP API (`vault-server`) storing only the opaque AES-256-GCM encrypted vault blob, KDF parameters, server-issued gate seed, SHA-256 gate proof hash, encrypted revision snapshots, and persistent brute-force rate-limit state in SQLite. Includes `backend/Dockerfile` (`FROM scratch` static musl build with `--healthcheck` / `--version` / `--backup` / `--restore` CLI flags).
 - `web/` — Next.js 16 + Ashy UI frontend performing all cryptography client-side (Argon2id WASM in a Web Worker, HKDF-SHA256 key separation, AES-256-GCM AEAD, HMAC-SHA256 server gate proof, RFC 6238 TOTP generation, CSPRNG password generator). Includes `web/Dockerfile` (`node:24-alpine` standalone build).
 - `deploy/` — Production Docker Compose stack (`docker-compose.yml`, `.env.example`) pulling pinned GHCR images (`ghcr.io/noblephox/vault-backend`, `ghcr.io/noblephox/vault-web`), plus standalone `compose.dev.yml` for local build-from-source Docker testing.
-- `scripts/install.sh` — One-line Linux server installer (Docker Compose stack in `/opt/vault` with `SHA256SUMS` verification, or `--binary` bare-metal systemd `vault-server.service`).
+- `scripts/install.sh` — One-line Linux server installer (Docker Compose stack in `/opt/vault` with `SHA256SUMS` verification, or `--binary` bare-metal systemd `vault-server.service`). `scripts/dev.sh` runs the backend or the web app from source with the settings in `local.env`.
 - `.github/workflows/` — `ci.yml` (Rust + Next.js + Docker checks) and `release.yml` (static musl Linux `amd64`/`arm64` binaries, multi-arch GHCR images, `SHA256SUMS`, and GitHub Release).
 
 ## Frontend Guidelines (`web/`)
@@ -32,5 +32,5 @@ Before editing any UI or component in `web/`, read:
 
 - Backend: `cd backend && cargo fmt --check && cargo clippy --all-targets --locked -- -D warnings && cargo test --locked`
 - Frontend: `cd web && npm run typecheck && npm run lint && npm test && npm run palette:check && npm run studio:check && NEXT_DIST_DIR=.next-check npx next build && rm -rf .next-check`
-- Packaging: `bash -n scripts/install.sh && VAULT_API_TOKEN=test-token-1234567890 PROXY_SECRET=test-secret-1234567890 docker compose -f deploy/docker-compose.yml config -q`
+- Packaging: `bash -n scripts/install.sh && bash -n scripts/dev.sh && VAULT_API_TOKEN=test-token-1234567890 PROXY_SECRET=test-secret-1234567890 docker compose -f deploy/docker-compose.yml config -q`
 - Instructions sync: `cmp AGENTS.md CLAUDE.md && cmp AGENTS.md GEMINI.md`

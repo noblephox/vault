@@ -139,11 +139,16 @@ Every GitHub Release publishes:
 
 ## Local Development
 
+Settings are in `local.env`, which git ignores. `scripts/dev.sh` reads it. A variable set in the environment wins.
+
+```bash
+cp local.env.example local.env
+```
+
 ### 1. Start the Rust backend
 
 ```bash
-cd backend
-VAULT_BIND=127.0.0.1:8080 VAULT_DB_PATH=../data/vault.db cargo run
+scripts/dev.sh backend
 ```
 
 ### 2. Start the Next.js frontend
@@ -151,7 +156,8 @@ VAULT_BIND=127.0.0.1:8080 VAULT_DB_PATH=../data/vault.db cargo run
 ```bash
 cd web
 npm install
-BACKEND_URL=http://127.0.0.1:8080 npm run dev
+cd ..
+scripts/dev.sh web
 ```
 
 Open `http://127.0.0.1:3000`.

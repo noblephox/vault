@@ -34,6 +34,7 @@ jobs:
       - name: Verify installer, compose config & instruction sync
         run: |
           bash -n scripts/install.sh
+          bash -n scripts/dev.sh
           cmp AGENTS.md CLAUDE.md
           cmp AGENTS.md GEMINI.md
           VAULT_API_TOKEN=ci-placeholder-token-123456 PROXY_SECRET=ci-placeholder-secret-123456 \
