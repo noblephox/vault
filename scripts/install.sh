@@ -14,6 +14,7 @@ REPO="${VAULT_REPO:-noblephox/vault}"
 VAULT_VERSION="${VAULT_VERSION:-latest}"
 INSTALL_DIR="/opt/vault"
 LISTEN_PORT="3300"
+PORT_ASKED=0
 INSTALL_BINARY=0
 SKIP_PULL=0
 
@@ -56,6 +57,7 @@ while [ $# -gt 0 ]; do
         exit 1
       fi
       LISTEN_PORT="$2"
+      PORT_ASKED=1
       shift 2
       ;;
     --skip-pull)
@@ -121,6 +123,11 @@ generate_secret() {
     echo "error: neither openssl nor /dev/urandom available to generate secrets" >&2
     exit 1
   fi
+}
+
+# The value of a variable in an env file, as Compose and systemd read it: the last one counts.
+env_value() {
+  sed -nE "s/^[[:space:]]*$1=(.*)/\1/p" "$2" | tail -n 1 | sed -E "s/[[:space:]]*\$//; s/^([\"'])(.*)\1\$/\2/"
 }
 
 TMPDIR="$(mktemp -d)"
@@ -223,10 +230,37 @@ EOF
 
   systemctl daemon-reload
   systemctl enable vault-server.service
-  systemctl restart vault-server.service
+  # After many failed starts systemd refuses to try again until told to forget them.
+  systemctl reset-failed vault-server.service 2>/dev/null || true
+  systemctl restart vault-server.service || true
+
+  # systemd reports a start even when the server ends at once, so ask the server itself.
+  # Twice in a row: it is restarted when it fails, and another program may hold its address.
+  BIND="$(env_value VAULT_BIND /etc/vault/server.env)"
+  BIND="${BIND:-127.0.0.1:8080}"
+  echo "==> Waiting for vault-server to answer on ${BIND}..."
+  ANSWERS=0
+  for _ in $(seq 1 20); do
+    sleep 1
+    if systemctl is-active --quiet vault-server.service \
+      && VAULT_BIND="$BIND" /usr/local/bin/vault-server --healthcheck; then
+      ANSWERS=$((ANSWERS + 1))
+      if [ "$ANSWERS" -eq 2 ]; then
+        break
+      fi
+    else
+      ANSWERS=0
+    fi
+  done
+  if [ "$ANSWERS" -lt 2 ]; then
+    echo "" >&2
+    echo "error: vault-server is installed but does not run on ${BIND}. To see why:" >&2
+    echo "  sudo journalctl -u vault-server.service -n 50" >&2
+    exit 1
+  fi
 
   echo ""
-  echo "vault-server is installed and running on 127.0.0.1:18080."
+  echo "vault-server is installed and running on ${BIND}."
   echo "Version: $(/usr/local/bin/vault-server --version)"
   echo "Env file: /etc/vault/server.env"
   exit 0
@@ -262,10 +296,14 @@ EOF
   echo "==> Created ${INSTALL_DIR}/.env (mode 0600) with a generated VAULT_API_TOKEN."
 else
   echo "==> Existing ${INSTALL_DIR}/.env preserved."
-  if [ "$VAULT_VERSION" != "latest" ]; then
-    echo "    Tip: update IMAGE_TAG=${VAULT_VERSION} in ${INSTALL_DIR}/.env if pinning this release."
-  fi
 fi
+
+# An existing .env decides, not the options of this run.
+IMAGE_TAG_VALUE="$(env_value IMAGE_TAG "${INSTALL_DIR}/.env")"
+IMAGE_TAG_VALUE="${IMAGE_TAG_VALUE:-latest}"
+LISTEN_VALUE="$(env_value VAULT_LISTEN "${INSTALL_DIR}/.env")"
+ENV_PORT="${LISTEN_VALUE##*:}"
+ENV_PORT="${ENV_PORT:-3300}"
 
 if [ "$SKIP_PULL" -eq 0 ] && command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
   echo "==> Pulling prebuilt Vault container images..."
@@ -277,11 +315,21 @@ fi
 
 echo ""
 echo "Vault release files are installed in ${INSTALL_DIR}."
+if [ "$IMAGE_TAG_VALUE" != "$VAULT_VERSION" ]; then
+  echo ""
+  echo "NOTE: Vault stays on version ${IMAGE_TAG_VALUE}, not ${VAULT_VERSION}: ${INSTALL_DIR}/.env says so."
+  echo "      To change it, set IMAGE_TAG=${VAULT_VERSION} in that file and run this installer again."
+fi
+if [ "$PORT_ASKED" -eq 1 ] && [ "$ENV_PORT" != "$LISTEN_PORT" ]; then
+  echo ""
+  echo "NOTE: Vault stays on port ${ENV_PORT}, not ${LISTEN_PORT}: ${INSTALL_DIR}/.env says so."
+  echo "      To change it, set VAULT_LISTEN=127.0.0.1:${LISTEN_PORT} in that file."
+fi
 if ! grep -Eq '^PROXY_SECRET=.+' "${INSTALL_DIR}/.env"; then
   echo ""
   echo "Next steps:"
   echo "  1. Enroll Vault in Aegis (or your reverse proxy):"
-  echo "       sudo aegis projects add vault --host vault.example.com --upstream 127.0.0.1:${LISTEN_PORT} --auth mtls --groups admins"
+  echo "       sudo aegis projects add vault --host vault.example.com --upstream 127.0.0.1:${ENV_PORT} --auth mtls --groups admins"
   echo "  2. Set PROXY_SECRET (and AUTH_MODE if needed) in ${INSTALL_DIR}/.env"
   echo "  3. Start Vault:"
   echo "       sudo docker compose -f ${INSTALL_DIR}/docker-compose.yml up -d"

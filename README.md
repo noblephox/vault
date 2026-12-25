@@ -71,7 +71,13 @@ curl -fsSL https://github.com/noblephox/vault/releases/latest/download/install.s
 
 ### Upgrading
 
-- **Upgrade:** Re-run `install.sh` (preserves `/opt/vault/.env`) or bump `IMAGE_TAG` in `/opt/vault/.env` and run `sudo docker compose -f /opt/vault/docker-compose.yml pull && sudo docker compose -f /opt/vault/docker-compose.yml up -d`.
+Run the same `install.sh` command again, then start Vault:
+
+```bash
+sudo docker compose -f /opt/vault/docker-compose.yml up -d
+```
+
+The installer never changes `/opt/vault/.env`. If `IMAGE_TAG` there names a version, Vault stays on it, and the installer says so. Set `IMAGE_TAG=latest` (or the version you want) and run the installer again.
 
 ### Backup and Restore
 
