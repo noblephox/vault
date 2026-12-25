@@ -1064,8 +1064,8 @@ describe("Iteration 2: dialogs, SettingsScreen, AuthenticatorScreen & OverviewSc
       await vaultCtx.unlockVault("master-pass-123")
     })
 
-    // OverviewScreen pluralization: "1 of 1 credential"
-    expect(screen.getByText("1 of 1 credential")).toBeInTheDocument()
+    // OverviewScreen says what the figure leaves open
+    expect(screen.getByText("Each has a password")).toBeInTheDocument()
 
     // AuthenticatorScreen invalid secret card: copy buttons disabled & meter at 0
     expect(screen.getByText("Invalid secret")).toBeInTheDocument()
