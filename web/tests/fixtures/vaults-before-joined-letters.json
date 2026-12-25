@@ -1,0 +1,26 @@
+[
+  {
+    "typed": "separate",
+    "kdf_salt": "QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE",
+    "kdf_params": {
+      "algorithm": "argon2id",
+      "memory_kib": 32768,
+      "iterations": 2,
+      "parallelism": 1
+    },
+    "gate_proof": "XYe1654A18u8yrr-dWjJLCmps842pFLnmar06W90Ze8",
+    "encrypted_blob": "G7BIbiUI5vf8YYh1JxmDe4oSu747pr1yEb_n_DH_f17GrjkSPL_l5He4SwSHnrQQZvcobcnWiUiMGKziURmzR64ELHi1UcNPooIfFSq7Dba6KdIAc2NgBLAEIE5EeDsKZ_7uFTkxXgC9o0LVofqj13V4w2ehVoAsjOOZr8KBE0y6ycVcPK4Ejdu_Br5OMSdfmmFQgLnaPaneOC3Ws6XLOxfmr1-7HJYG9Sx8qv_h9Dl9spwcH8CxXClLhlhP8EHFyqX17RTNEQNjKlGQc7a2cf7Py4cNG6E4Xx1B-QPOidX4431_8qpl51CQP4obF2bCnGaIYLy2U3o"
+  },
+  {
+    "typed": "joined",
+    "kdf_salt": "QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI",
+    "kdf_params": {
+      "algorithm": "argon2id",
+      "memory_kib": 32768,
+      "iterations": 2,
+      "parallelism": 1
+    },
+    "gate_proof": "CmClgsDR_w-F6JJ0kNZg2MLuDSGlyT-iDR38axO4JWw",
+    "encrypted_blob": "u0nb4SleSJB82pomYz0nMr3pXkJTAtDQzfz-OWohf7fovC3h9Zn2yilmqiKE-cOMHm-wVBCLIox8KKWwCsBu9NpYdC9Z1VtB3azeOuquYi0gJl-ZPQ4EThUlUi_3zIkLMIWBfxnwNis6WKcISp9PeJDeppmhoLLGSAbGgwLCIJBiLFwXCbw_bpCAbNJOFFN2zMSxwAwjbX19tiTwah8iOqkiIBywWVOzpg3LiMa9QVPY4EujYoQbWwwzMNArGedK4L28bNOdVZeTYRf3dw07uM5GdJvJ_exXp-wVJWd2u4Bol2LBN1JAPlAbSXW1dwUm58gdf5k28hc"
+  }
+]

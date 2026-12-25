@@ -10,6 +10,10 @@ import {
   deriveMasterKey,
 } from "@/lib/crypto/kdf"
 import {
+  joinLettersFor,
+  passphraseFor,
+} from "@/lib/crypto/passphrase-forms"
+import {
   type VaultPayload,
   parseVaultPayload,
 } from "@/lib/crypto/vault-schema"
@@ -50,7 +54,7 @@ export async function deriveVaultKeys(
   options?: { allowTestParams?: boolean }
 ): Promise<DerivedVaultKeys> {
   const { masterKey, durationMs } = await deriveMasterKey(
-    passphrase,
+    passphraseFor(kdfSaltB64, passphrase),
     kdfSaltB64,
     kdfParams,
     options
@@ -211,6 +215,14 @@ export async function decryptVaultPayload(
   }
 }
 
+/** The key did not fit (the only sign of a wrong passphrase for a backup file). */
+export function isWrongKey(error: unknown): boolean {
+  return error instanceof Error && error.message.startsWith("Vault decryption failed")
+}
+
+/** A salt for a new key: from here on its passphrase counts in the joined form. */
 export function generateSaltB64(): string {
-  return toBase64Url(randomBytes(32))
+  const salt = toBase64Url(randomBytes(32))
+  joinLettersFor(salt)
+  return salt
 }
