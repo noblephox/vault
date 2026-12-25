@@ -3,7 +3,6 @@
 import * as React from "react"
 import {
   AlertCircleIcon,
-  AlertTriangleIcon,
   InfoIcon,
   KeyRoundIcon,
   LockIcon,
@@ -46,6 +45,11 @@ import {
   formatKdfSummary,
   getKdfPreset,
 } from "@/lib/crypto/kdf"
+import {
+  joinLetters,
+  samePassphrase,
+  tryBothForms,
+} from "@/lib/crypto/passphrase-forms"
 import { bytes } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import {
@@ -89,10 +93,11 @@ export function VaultGate() {
     refreshStatus,
     lockedReason,
     lastAutoLockMinutes,
-    clearLockedReason,
     initializeVault,
     unlockVault,
   } = useVault()
+  // Somebody else created the vault while this form stood open.
+  const [createdElsewhere, setCreatedElsewhere] = React.useState(false)
 
   return (
     <GateShell
@@ -119,7 +124,13 @@ export function VaultGate() {
           </CardContent>
         </Card>
       ) : status && !status.initialized ? (
-        <InitVaultForm onInit={initializeVault} onRefresh={refreshStatus} />
+        <InitVaultForm
+          onInit={initializeVault}
+          onExists={async () => {
+            setCreatedElsewhere(true)
+            await refreshStatus()
+          }}
+        />
       ) : status && status.initialized ? (
         <UnlockVaultForm
           version={status.version}
@@ -127,10 +138,17 @@ export function VaultGate() {
           kdfSummary={formatKdfSummary(status.kdf_params)}
           lockedReason={lockedReason}
           lastAutoLockMinutes={lastAutoLockMinutes}
-          onDismissLockedReason={clearLockedReason}
+          createdElsewhere={createdElsewhere}
           statusLoading={statusLoading}
           statusError={statusError}
-          onUnlock={unlockVault}
+          onUnlock={(passphrase) =>
+            tryBothForms(
+              status.kdf_salt,
+              passphrase,
+              () => unlockVault(passphrase),
+              (caught) => caught instanceof ApiError && caught.status === 401
+            )
+          }
           onRefresh={() => void refreshStatus()}
         />
       ) : (
@@ -151,13 +169,13 @@ export function VaultGate() {
 
 function InitVaultForm({
   onInit,
-  onRefresh,
+  onExists,
 }: {
   onInit: (
     passphrase: string,
     params: ReturnType<typeof getKdfPreset>["params"]
   ) => Promise<{ durationMs: number }>
-  onRefresh: () => Promise<void>
+  onExists: () => Promise<void>
 }) {
   const id = React.useId()
   const [passphrase, setPassphrase] = React.useState("")
@@ -184,17 +202,16 @@ function InitVaultForm({
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (busy) return
-    setError(null)
     setPassError(null)
     setConfirmError(null)
 
     if (passphrase.length < 10) {
-      setPassError("Use at least 10 characters for your master passphrase.")
+      setPassError("Use at least 10 characters.")
       passInputRef.current?.focus()
       return
     }
-    if (passphrase !== confirm) {
-      setConfirmError("Passphrase confirmation does not match.")
+    if (!samePassphrase(passphrase, confirm)) {
+      setConfirmError("The two passphrases do not match.")
       confirmInputRef.current?.focus()
       return
     }
@@ -202,10 +219,10 @@ function InitVaultForm({
     setShowPass(false)
     setBusy(true)
     try {
-      await onInit(passphrase, preset.params)
+      await onInit(joinLetters(passphrase), preset.params)
     } catch (caught) {
       if (caught instanceof ApiError && caught.status === 409) {
-        await onRefresh()
+        await onExists()
         if (mountedRef.current) {
           setError(describeVaultError(caught))
         }
@@ -252,14 +269,9 @@ function InitVaultForm({
                 onChange={(next) => {
                   setPassphrase(next)
                   setPassError(null)
-                  setError(null)
                 }}
               />
-              {passError ? <FieldError>{passError}</FieldError> : null}
-              <PasswordStrength
-                passphrase={passphrase}
-                hideDescription={Boolean(passError)}
-              />
+              <PasswordStrength passphrase={passphrase} error={passError} />
             </Field>
 
             <Field data-invalid={confirmError ? "true" : undefined}>
@@ -280,13 +292,12 @@ function InitVaultForm({
                 onChange={(next) => {
                   setConfirm(next)
                   setConfirmError(null)
-                  setError(null)
                 }}
               />
-              {confirmError ? <FieldError>{confirmError}</FieldError> : null}
               <PassphraseMatchIndicator
                 passphrase={passphrase}
                 confirm={confirm}
+                error={confirmError}
               />
             </Field>
 
@@ -331,7 +342,7 @@ function UnlockVaultForm({
   kdfSummary,
   lockedReason,
   lastAutoLockMinutes,
-  onDismissLockedReason,
+  createdElsewhere,
   statusLoading,
   statusError,
   onUnlock,
@@ -342,7 +353,7 @@ function UnlockVaultForm({
   kdfSummary: string
   lockedReason: LockedReason
   lastAutoLockMinutes: number
-  onDismissLockedReason: () => void
+  createdElsewhere: boolean
   statusLoading: boolean
   statusError: string | null
   onUnlock: (passphrase: string) => Promise<{ durationMs: number }>
@@ -351,9 +362,14 @@ function UnlockVaultForm({
   const id = React.useId()
   const [passphrase, setPassphrase] = React.useState("")
   const [busy, setBusy] = React.useState(false)
-  const [error, setError] = React.useState<string | null>(null)
-  const [credentialError, setCredentialError] = React.useState(false)
-  const [fieldError, setFieldError] = React.useState<string | null>(null)
+  // Why the last try failed. A new key each time: the same words are read out again.
+  const [refusal, setRefusal] = React.useState<{
+    text: string
+    wrong: boolean
+    key: number
+  } | null>(null)
+  const refuse = (text: string, wrong: boolean) =>
+    setRefusal((last) => ({ text, wrong, key: (last?.key ?? 0) + 1 }))
   const [cooldownUntil, setCooldownUntil] = React.useState<number | null>(null)
   const [cooldownSec, setCooldownSec] = React.useState(0)
 
@@ -377,8 +393,7 @@ function UnlockVaultForm({
       setCooldownSec(remaining)
       if (remaining === 0) {
         setCooldownUntil(null)
-        setError(null)
-        setCredentialError(false)
+        setRefusal(null)
       }
     }
     sync()
@@ -389,13 +404,9 @@ function UnlockVaultForm({
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (busy || cooldownSec > 0) return
-    setError(null)
-    setCredentialError(false)
-    setFieldError(null)
-    if (lockedReason) onDismissLockedReason()
-
+    // The last answer and the notes above stay until the next answer is in.
     if (!passphrase) {
-      setFieldError("Enter your master passphrase to unlock the vault.")
+      refuse("Enter your master passphrase.", true)
       passInputRef.current?.focus()
       return
     }
@@ -408,15 +419,22 @@ function UnlockVaultForm({
       }
     } catch (caught) {
       if (!mountedRef.current) return
-      if (caught instanceof ApiError && caught.status === 429) {
-        const retry = caught.retryAfterSeconds ?? 0
-        if (retry > 0) {
-          setCooldownUntil(Date.now() + retry * 1000)
-          setCooldownSec(retry)
-        }
+      const wait =
+        caught instanceof ApiError && caught.status === 429
+          ? (caught.retryAfterSeconds ?? 0)
+          : 0
+      if (wait > 0) {
+        setCooldownUntil(Date.now() + wait * 1000)
+        setCooldownSec(wait)
+        // The button counts the seconds, so this line is read out only once.
+        refuse("Too many wrong tries. You can type while you wait.", false)
+      } else {
+        const refused = caught instanceof ApiError && caught.status === 401
+        refuse(
+          refused ? "Incorrect passphrase." : describeVaultError(caught),
+          isCredentialError(caught)
+        )
       }
-      setCredentialError(isCredentialError(caught))
-      setError(describeVaultError(caught))
       requestAnimationFrame(() => passInputRef.current?.focus())
     } finally {
       if (mountedRef.current) {
@@ -464,7 +482,16 @@ function UnlockVaultForm({
       </CardHeader>
       <CardContent>
         <form method="dialog" onSubmit={handleSubmit} noValidate className="grid gap-4">
-          {lockedReason === "idle" && !error && cooldownSec === 0 ? (
+          {createdElsewhere ? (
+            <Alert variant="info">
+              <InfoIcon aria-hidden />
+              <AlertTitle>This vault already exists</AlertTitle>
+              <AlertDescription>
+                It was created elsewhere a moment ago. The passphrase you just
+                typed was not used.
+              </AlertDescription>
+            </Alert>
+          ) : lockedReason === "idle" ? (
             <Alert variant="info">
               <InfoIcon aria-hidden />
               <AlertTitle>Locked after inactivity</AlertTitle>
@@ -475,30 +502,7 @@ function UnlockVaultForm({
             </Alert>
           ) : null}
 
-          {cooldownSec > 0 ? (
-            <Alert variant="warn">
-              <AlertTriangleIcon aria-hidden />
-              <AlertTitle>Too many attempts</AlertTitle>
-              <AlertDescription className="tabular-nums">
-                Try again in {cooldownSec}s. You can re-type your passphrase
-                while waiting.
-              </AlertDescription>
-            </Alert>
-          ) : error ? (
-            <Alert variant="destructive">
-              <AlertCircleIcon aria-hidden />
-              <AlertTitle>Unlock failed</AlertTitle>
-              <AlertDescription>{error}</AlertDescription>
-            </Alert>
-          ) : statusError ? (
-            <Alert variant="warn">
-              <AlertTriangleIcon aria-hidden />
-              <AlertTitle>Status refresh failed</AlertTitle>
-              <AlertDescription>{statusError}</AlertDescription>
-            </Alert>
-          ) : null}
-
-          <Field data-invalid={fieldError ? "true" : undefined}>
+          <Field data-invalid={refusal?.wrong ? "true" : undefined}>
             <FieldLabel htmlFor={`${id}-pass`}>Master passphrase</FieldLabel>
             <PasswordInput
               id={`${id}-pass`}
@@ -506,28 +510,27 @@ function UnlockVaultForm({
               autoComplete="current-password"
               autoFocus
               busy={busy}
-              invalid={Boolean(
-                fieldError || (credentialError && cooldownSec === 0)
-              )}
+              invalid={refusal?.wrong}
               value={passphrase}
               onChange={(next) => {
                 setPassphrase(next)
-                setFieldError(null)
-                if (cooldownSec === 0) {
-                  setError(null)
-                  setCredentialError(false)
-                }
+                setRefusal((last) => last && { ...last, wrong: false })
               }}
             />
-            {fieldError ? (
-              <FieldError>{fieldError}</FieldError>
-            ) : (
-              <FieldDescription>
-                <span className="font-mono text-xs" translate="no">
-                  {kdfSummary}
-                </span>
-              </FieldDescription>
-            )}
+            {/* Room for two lines: whatever is said here moves nothing. */}
+            <div className="min-h-9">
+              {refusal ? (
+                <FieldError key={refusal.key}>{refusal.text}</FieldError>
+              ) : statusError ? (
+                <FieldError>{statusError}</FieldError>
+              ) : (
+                <FieldDescription>
+                  <span className="font-mono text-xs" translate="no">
+                    {kdfSummary}
+                  </span>
+                </FieldDescription>
+              )}
+            </div>
           </Field>
 
           <ActionButton

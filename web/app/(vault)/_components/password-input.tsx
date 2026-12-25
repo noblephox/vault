@@ -62,6 +62,16 @@ export function PasswordInput({
   className,
   onKeyDown,
 }: PasswordInputProps) {
+  const ownRef = React.useRef<HTMLInputElement | null>(null)
+  React.useImperativeHandle(inputRef, () => ownRef.current!)
+  // What was typed (or filled in) before the page was ready stands in the field,
+  // but nobody was told: say it once.
+  const early = React.useEffectEvent(() => {
+    const typed = ownRef.current?.value ?? ""
+    if (typed !== value) onChange(typed)
+  })
+  React.useEffect(() => early(), [])
+
   const [internalRevealed, setInternalRevealed] = React.useState(false)
   const [prevBusy, setPrevBusy] = React.useState(busy)
   const isControlled = revealed !== undefined
@@ -88,7 +98,7 @@ export function PasswordInput({
   return (
     <InputGroup className={cn(className)}>
       <InputGroupInput
-        ref={inputRef}
+        ref={ownRef}
         id={id}
         name={name}
         type={isRevealed ? "text" : "password"}

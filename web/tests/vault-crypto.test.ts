@@ -25,6 +25,7 @@ import {
   decodeBase32,
   generateTotpCode,
   isValidBase32Secret,
+  normalizeBase32Secret,
   parseOtpAuthUri,
 } from "@/lib/crypto/totp"
 import {
@@ -370,7 +371,7 @@ describe("TOTP (RFC 6238 vectors + Base32 + otpauth URI + cache)", () => {
     ).toThrow(/256/)
   })
 
-  it("enforces strict RFC 4648 Base32 length and trailing padding bits (S1-10)", () => {
+  it("refuses wrong letters and impossible lengths, and lets spare bits be (S1-10)", () => {
     expect(isValidBase32Secret("JBSW Y3DP EHPK 3PXP")).toBe(true)
     expect(isValidBase32Secret("NOT-VALID-0189!")).toBe(false)
     expect(() => decodeBase32("INVALID01")).toThrow(/Invalid Base32/)
@@ -380,11 +381,40 @@ describe("TOTP (RFC 6238 vectors + Base32 + otpauth URI + cache)", () => {
     expect(() => decodeBase32("AAA")).toThrow(/Invalid Base32 length/)
     expect(() => decodeBase32("AAAAAA")).toThrow(/Invalid Base32 length/)
 
-    // Non-zero trailing padding bits: 2 chars = 10 bits -> 2 trailing bits must be 00.
-    // 'B' = 00001 has trailing bit 1 -> invalid!
-    expect(() => decodeBase32("AB")).toThrow(/trailing padding bits/i)
-    // 'E' = 00100 has trailing bits 00 -> valid!
+    // 2 letters = 10 bits: the last 2 are no part of the key, whatever they are.
     expect(decodeBase32("AE")).toEqual(new Uint8Array([0x01]))
+    expect(decodeBase32("AF")).toEqual(new Uint8Array([0x01]))
+  })
+
+  it("takes a secret with odd spare bits and stores it with those bits at zero", async () => {
+    const odd = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    const even = "ABCDEFGHIJKLMNOPQRSTUVWXYY"
+    expect(isValidBase32Secret(odd)).toBe(true)
+    // What is stored is the form that older builds open, too.
+    expect(normalizeBase32Secret(odd)).toBe(even)
+    expect(normalizeBase32Secret(even)).toBe(even)
+    expect(parseOtpAuthUri(`otpauth://totp/A:b?secret=${odd}`).secret).toBe(even)
+    expect(
+      parseVaultPayload({
+        schema_version: 1,
+        credentials: [],
+        totps: [{ issuer: "A", secret: odd }],
+      }).totps[0].secret
+    ).toBe(even)
+    const code = (secret: string) =>
+      generateTotpCode({ secret, algorithm: "SHA1", digits: 6, period: 30 }, 59_000)
+    expect((await code(odd)).code).toBe((await code(even)).code)
+    // Every possible length: 2, 4, 5, 7 and 0 letters over a multiple of 8.
+    for (const size of [18, 20, 21, 23, 24]) {
+      const seven = "7".repeat(size)
+      const stored = normalizeBase32Secret(seven)
+      expect(decodeBase32(stored)).toEqual(decodeBase32(seven))
+      let bits = 0
+      for (const c of stored)
+        bits = (bits * 32 + "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(c)) % 256
+      expect(bits % 2 ** ((size * 5) % 8)).toBe(0)
+    }
+    expect(isValidBase32Secret("ABCDEFGH")).toBe(false)
   })
 
   it("exports clearTotpCache to purge cached TOTP values on lock (S1-03)", () => {
@@ -512,6 +542,67 @@ describe("password generator & passphrase strength (S1-11)", () => {
     expect(strong).toMatchObject({ score: 4, tone: "ok" })
     expect(strong.hint).not.toMatch(/computationally infeasible/i)
     expect(strong.hint).toMatch(/common words/i)
+  })
+})
+
+describe("the strength label is honest", () => {
+  const score = (text: string) => assessPassphraseStrength(text).score
+
+  it.each([
+    "password123",
+    "Password123!",
+    "PASSWORD2024",
+    "P@ssw0rd2024!",
+    "passwordpassword",
+    "password12",
+    "Summer2024",
+    "iloveyou2024",
+    "1234567890",
+    "0987654321",
+    "qwertyuiop",
+    "1qaz2wsx3edc",
+    "q1w2e3r4t5",
+    "abcdefghijkl",
+    "asdfasdfasdf",
+    "letmein letmein",
+    "20241226!!",
+    "washington1990",
+    "пароль12345",
+    "a".repeat(30),
+    "ab".repeat(40),
+  ])("calls %s Weak", (text) => {
+    expect(assessPassphraseStrength(text).label).toBe("Weak")
+  })
+
+  it("calls random words and generated passwords Strong or better", () => {
+    for (const words of [
+      "horse lamp green chair",
+      "tiger window lemon bridge",
+      "correct horse battery staple",
+      "correcthorsebatterystaple",
+      "velvet-anchor-pickle-thunder-maple",
+    ])
+      expect(score(words), words).toBeGreaterThanOrEqual(3)
+    for (let i = 0; i < 200; i++) {
+      const made = generatePassword({
+        length: 16 + (i % 9),
+        uppercase: true,
+        lowercase: true,
+        digits: true,
+        symbols: i % 2 === 0,
+        excludeAmbiguous: i % 3 === 0,
+      })
+      expect(score(made), made).toBeGreaterThanOrEqual(3)
+    }
+  })
+
+  it("judges hundreds of passwords, and very long ones, at once", () => {
+    const list = Array.from({ length: 300 }, () => generatePassword())
+    list.push("x".repeat(20_000), "ab1!".repeat(5_000))
+    const from = performance.now()
+    list.forEach(score)
+    // About a tenth of a second; the limit leaves room for a busy machine.
+    expect(performance.now() - from).toBeLessThan(1500)
   })
 })
 
