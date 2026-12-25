@@ -29,6 +29,7 @@ import {
 import { clearTrail } from "@/lib/nav-trail"
 import { clearManagedClipboard } from "@/lib/use-clipboard-clear"
 import { clearTotpCache } from "@/lib/use-totp-codes"
+import { clearVaultFilters } from "@/lib/vault-filters"
 import { ashyStorageKey } from "@/lib/utils"
 import {
   type RevisionSummary,
@@ -242,6 +243,7 @@ function stripSensitiveUrlQuery(): void {
 
 function clearSensitiveSessionSideEffects(): void {
   clearTotpCache()
+  clearVaultFilters()
   toast.close()
   clearManagedClipboard()
   stripSensitiveUrlQuery()
@@ -291,6 +293,14 @@ export function VaultProvider({
       setStatusError(describeVaultError(err))
     } finally {
       setStatusLoading(false)
+    }
+  }, [])
+
+  // An address from an older version may still hold a search.
+  React.useEffect(() => {
+    const { searchParams } = new URL(window.location.href)
+    if (searchParams.has("q") || searchParams.has("tags")) {
+      stripSensitiveUrlQuery()
     }
   }, [])
 

@@ -14,6 +14,7 @@ import { AppShell, type NavGroup } from "@/components/kit/app-shell"
 import { AshyBreadcrumb } from "@/components/kit/crumbs"
 import { useCommands, usePaletteSearch } from "@/hooks/use-commands"
 import { kitConfig } from "@/kit.config"
+import { hrefShowing } from "@/lib/vault-filters"
 import { useVault } from "@/lib/vault-store"
 
 import { VaultGate } from "./vault-gate"
@@ -55,7 +56,7 @@ const NAV_GROUPS: NavGroup[] = [
   },
 ]
 
-function VaultPaletteEffects() {
+export function VaultPaletteEffects() {
   const { payload, lockVault } = useVault()
 
   const commands = React.useMemo(
@@ -95,7 +96,7 @@ function VaultPaletteEffects() {
       id: "credentials",
       name: "Credentials",
       icon: <KeyRoundIcon aria-hidden />,
-      listHref: (q: string) => `/credentials?q=${encodeURIComponent(q)}`,
+      listHref: (q: string) => hrefShowing("/credentials", { q }),
       search: async (q: string) => {
         const needle = q.trim().toLowerCase()
         if (!payload || !needle) return []
@@ -114,7 +115,7 @@ function VaultPaletteEffects() {
             label: c.title,
             secondary: c.username || undefined,
             detail: c.tags[0],
-            href: `/credentials?q=${encodeURIComponent(c.title)}`,
+            href: hrefShowing("/credentials", { q: c.title, first: c.id }),
           }))
       },
     }),
@@ -126,7 +127,7 @@ function VaultPaletteEffects() {
       id: "totps",
       name: "TOTP keys",
       icon: <ClockIcon aria-hidden />,
-      listHref: (q: string) => `/authenticator?q=${encodeURIComponent(q)}`,
+      listHref: (q: string) => hrefShowing("/authenticator", { q }),
       search: async (q: string) => {
         const needle = q.trim().toLowerCase()
         if (!payload || !needle) return []
@@ -144,7 +145,7 @@ function VaultPaletteEffects() {
             label: t.issuer,
             secondary: t.account || undefined,
             detail: `${t.digits}d · ${t.period}s`,
-            href: `/authenticator?q=${encodeURIComponent(t.account || t.issuer)}`,
+            href: hrefShowing("/authenticator", { q: t.issuer, first: t.id }),
           }))
       },
     }),

@@ -40,6 +40,7 @@ import {
 import type { TotpEntry } from "@/lib/crypto/vault-schema"
 import { plural } from "@/lib/format"
 import { rankTags } from "@/lib/tag-suggestions"
+import { useVaultFilters } from "@/lib/vault-filters"
 import { toastUndo } from "@/components/kit/undo-toast"
 import { useSecretCopy } from "@/lib/use-clipboard-clear"
 import { type LiveTotpCode, useTotpCodes } from "@/lib/use-totp-codes"
@@ -343,11 +344,11 @@ function TotpCard({
 
 export function AuthenticatorScreen() {
   const searchParams = useSearchParams()
-  const [params, setParams, resetFilters] = useSearchState({
-    q: "",
-    tags: "",
-    sort: "name",
-  })
+  const [filters, setFilters, resetFilters] = useVaultFilters(
+    "/authenticator",
+    searchParams.get("show")
+  )
+  const [params, setParams] = useSearchState({ sort: "name" })
   const { payload, upsertTotp, deleteTotps, reloadVault } = useVault()
   const copySecret = useSecretCopy()
 
@@ -373,23 +374,11 @@ export function AuthenticatorScreen() {
     [tagCounts]
   )
 
+  // A tag whose last entry is gone filters nothing.
   const selectedTags = React.useMemo(
-    () =>
-      params.tags
-        ? params.tags
-            .split(",")
-            .map((t) => t.trim())
-            .filter((t) => t && allTagNames.includes(t))
-        : [],
-    [params.tags, allTagNames]
+    () => filters.tags.filter((t) => allTagNames.includes(t)),
+    [filters.tags, allTagNames]
   )
-
-  React.useEffect(() => {
-    const cleaned = selectedTags.join(",")
-    if (params.tags !== cleaned) {
-      setParams({ tags: cleaned })
-    }
-  }, [params.tags, selectedTags, setParams])
 
   const rankedTags = React.useMemo(
     () => rankTags(totps.map((e) => e.tags)),
@@ -413,7 +402,7 @@ export function AuthenticatorScreen() {
   const sortMode = params.sort === "updated" ? "updated" : "name"
 
   const filtered = React.useMemo(() => {
-    const needle = params.q.trim().toLowerCase()
+    const needle = filters.q.trim().toLowerCase()
     const list = totps.filter((t) => {
       if (
         selectedTags.length > 0 &&
@@ -430,6 +419,8 @@ export function AuthenticatorScreen() {
       )
     })
     return [...list].sort((a, b) => {
+      if (a.id === filters.first) return -1
+      if (b.id === filters.first) return 1
       if (sortMode === "updated") {
         const cmp = b.updated_at.localeCompare(a.updated_at)
         if (cmp !== 0) return cmp
@@ -438,10 +429,10 @@ export function AuthenticatorScreen() {
       if (byIssuer !== 0) return byIssuer
       return a.account.localeCompare(b.account)
     })
-  }, [totps, params.q, selectedTags, sortMode])
+  }, [totps, filters.q, filters.first, selectedTags, sortMode])
 
   const activeFilters =
-    (params.q.trim() ? 1 : 0) + (selectedTags.length > 0 ? 1 : 0)
+    (filters.q.trim() ? 1 : 0) + (selectedTags.length > 0 ? 1 : 0)
 
   const notifyVaultConflict = React.useCallback(
     (caught: unknown) => {
@@ -588,8 +579,8 @@ export function AuthenticatorScreen() {
                 <SearchInput
                   aria-label="Search TOTP keys"
                   placeholder="Search authenticator..."
-                  value={params.q}
-                  onChange={(next) => setParams({ q: next })}
+                  value={filters.q}
+                  onChange={(next) => setFilters({ q: next })}
                 />
               }
             >
@@ -598,7 +589,7 @@ export function AuthenticatorScreen() {
                   id="totp-tag"
                   label="Tags"
                   active={selectedTags.length > 0}
-                  onClear={() => setParams({ tags: "" })}
+                  onClear={() => setFilters({ tags: [] })}
                 >
                   <MultiSelect
                     id="totp-tag"
@@ -611,7 +602,7 @@ export function AuthenticatorScreen() {
                       label: tag,
                       count,
                     }))}
-                    onChange={(next) => setParams({ tags: next.join(",") })}
+                    onChange={(next) => setFilters({ tags: next })}
                   />
                 </FilterField>
               ) : null}
