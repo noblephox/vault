@@ -16,6 +16,7 @@ pub enum ApiError {
         detail: String,
         retry_after_secs: i64,
     },
+    DiskFull(String),
     Internal(String),
 }
 
@@ -130,6 +131,17 @@ impl IntoResponse for ApiError {
                 }
                 res
             }
+            Self::DiskFull(detail) => {
+                tracing::error!(error = %detail, "the server's disk is full; the change was not saved");
+                (
+                    StatusCode::INSUFFICIENT_STORAGE,
+                    axum::Json(ErrorBody {
+                        detail: "The server's disk is full. The change was not saved. Free some space on the server, then try again.".to_string(),
+                        retry_after_seconds: None,
+                    }),
+                )
+                    .into_response()
+            }
             Self::Internal(detail) => {
                 tracing::error!(error = %detail, "internal server error");
                 (
@@ -147,6 +159,10 @@ impl IntoResponse for ApiError {
 
 impl From<rusqlite::Error> for ApiError {
     fn from(err: rusqlite::Error) -> Self {
-        Self::Internal(format!("sqlite error: {err}"))
+        let detail = format!("sqlite error: {err}");
+        match err.sqlite_error_code() {
+            Some(rusqlite::ErrorCode::DiskFull) => Self::DiskFull(detail),
+            _ => Self::Internal(detail),
+        }
     }
 }

@@ -1,8 +1,8 @@
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use chrono::{SecondsFormat, Utc};
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::Serialize;
 
 use crate::error::ApiError;
@@ -95,9 +95,24 @@ pub struct RekeyResponse {
     pub revisions: Vec<RevisionSummary>,
 }
 
+/// Wrong proofs in a row, and until when every proof has to wait.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct GateState {
+    failures: u32,
+    locked_until: i64,
+}
+
+const GATE_CLEAR: GateState = GateState {
+    failures: 0,
+    locked_until: 0,
+};
+
 #[derive(Clone)]
 pub struct VaultDb {
     conn: Arc<Mutex<Connection>>,
+    /// The gate state that could not be written down (a full disk). While set, it
+    /// counts instead of the stored one, so guessing stays slow.
+    unsaved_gate: Arc<Mutex<Option<GateState>>>,
     max_blob_bytes: usize,
     max_revisions: usize,
     challenge_ttl_secs: i64,
@@ -230,6 +245,7 @@ impl VaultDb {
 
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
+            unsaved_gate: Arc::new(Mutex::new(None)),
             max_blob_bytes,
             max_revisions,
             challenge_ttl_secs,
@@ -417,11 +433,9 @@ impl VaultDb {
         )?;
 
         tx.execute("DELETE FROM pending_challenges", [])?;
-        tx.execute(
-            "UPDATE gate_rate_limit SET consecutive_failures = 0, locked_until = 0 WHERE id = 1",
-            [],
-        )?;
+        write_gate(&tx, GATE_CLEAR)?;
         tx.commit()?;
+        *self.unsaved_gate() = None;
 
         Ok(InitResponse {
             version: 1,
@@ -483,8 +497,7 @@ impl VaultDb {
 
         let verified = verify_gate_proof_hash(&candidate_hash, &stored_hash)?;
         if !verified {
-            let cooldown = self.record_failure(&tx)?;
-            tx.commit()?;
+            let cooldown = self.record_failure(tx)?;
             if cooldown > 0 {
                 return Err(ApiError::TooManyRequests {
                     detail: format!(
@@ -505,9 +518,8 @@ impl VaultDb {
             |r| r.get(0),
         )?;
 
-        self.reset_failures(&tx)?;
         let revisions = list_revisions(&tx)?;
-        tx.commit()?;
+        self.commit_gate(tx, GATE_CLEAR);
 
         let kdf_params: KdfParams = serde_json::from_str(&kdf_params_json)
             .map_err(|e| ApiError::Internal(format!("corrupted kdf_params_json: {e}")))?;
@@ -560,8 +572,7 @@ impl VaultDb {
         };
 
         if !verify_gate_proof_hash(&candidate_hash, &stored_hash)? {
-            let cooldown = self.record_failure(&tx)?;
-            tx.commit()?;
+            let cooldown = self.record_failure(tx)?;
             if cooldown > 0 {
                 return Err(ApiError::TooManyRequests {
                     detail: format!(
@@ -575,10 +586,8 @@ impl VaultDb {
             ));
         }
 
-        self.reset_failures(&tx)?;
-
         if current_version != expected_version {
-            tx.commit()?;
+            self.commit_gate(tx, GATE_CLEAR);
             return Err(ApiError::Conflict(format!(
                 "Vault version conflict: expected v{expected_version}, server is at v{current_version}. Reload the vault before saving."
             )));
@@ -616,7 +625,9 @@ impl VaultDb {
         )?;
 
         let revisions = list_revisions(&tx)?;
+        write_gate(&tx, GATE_CLEAR)?;
         tx.commit()?;
+        *self.unsaved_gate() = None;
 
         Ok(UpdateResponse {
             version: next_version,
@@ -671,8 +682,7 @@ impl VaultDb {
         };
 
         if !verify_gate_proof_hash(&current_candidate_hash, &stored_hash)? {
-            let cooldown = self.record_failure(&tx)?;
-            tx.commit()?;
+            let cooldown = self.record_failure(tx)?;
             if cooldown > 0 {
                 return Err(ApiError::TooManyRequests {
                     detail: format!(
@@ -686,10 +696,8 @@ impl VaultDb {
             ));
         }
 
-        self.reset_failures(&tx)?;
-
         if current_version != expected_version {
-            tx.commit()?;
+            self.commit_gate(tx, GATE_CLEAR);
             return Err(ApiError::Conflict(format!(
                 "Vault version conflict: expected v{expected_version}, server is at v{current_version}."
             )));
@@ -705,7 +713,7 @@ impl VaultDb {
             |r| r.get(0),
         )?;
         if challenge_valid == 0 {
-            tx.commit()?;
+            self.commit_gate(tx, GATE_CLEAR);
             return Err(ApiError::BadRequest(
                 "Invalid or expired server gate seed for rekey.".to_string(),
             ));
@@ -732,7 +740,9 @@ impl VaultDb {
         // Revisions encrypted with the old passphrase can no longer be decrypted with the new key.
         tx.execute("DELETE FROM vault_revisions", [])?;
         tx.execute("DELETE FROM pending_challenges", [])?;
+        write_gate(&tx, GATE_CLEAR)?;
         tx.commit()?;
+        *self.unsaved_gate() = None;
 
         Ok(RekeyResponse {
             version: next_version,
@@ -776,8 +786,7 @@ impl VaultDb {
         };
 
         if !verify_gate_proof_hash(&candidate_hash, &stored_hash)? {
-            let cooldown = self.record_failure(&tx)?;
-            tx.commit()?;
+            let cooldown = self.record_failure(tx)?;
             if cooldown > 0 {
                 return Err(ApiError::TooManyRequests {
                     detail: format!(
@@ -794,8 +803,9 @@ impl VaultDb {
         tx.execute("DELETE FROM vault_state", [])?;
         tx.execute("DELETE FROM vault_revisions", [])?;
         tx.execute("DELETE FROM pending_challenges", [])?;
-        self.reset_failures(&tx)?;
+        write_gate(&tx, GATE_CLEAR)?;
         tx.commit()?;
+        *self.unsaved_gate() = None;
         Ok(())
     }
 
@@ -831,8 +841,7 @@ impl VaultDb {
         };
 
         if !verify_gate_proof_hash(&candidate_hash, &stored_hash)? {
-            let cooldown = self.record_failure(&tx)?;
-            tx.commit()?;
+            let cooldown = self.record_failure(tx)?;
             if cooldown > 0 {
                 return Err(ApiError::TooManyRequests {
                     detail: format!("Vault gate verification failed. Retry in {cooldown} seconds."),
@@ -843,8 +852,6 @@ impl VaultDb {
                 "Vault gate verification failed.".to_string(),
             ));
         }
-
-        self.reset_failures(&tx)?;
 
         let detail = tx
             .query_row(
@@ -863,35 +870,65 @@ impl VaultDb {
             )
             .optional()?;
 
-        tx.commit()?;
+        self.commit_gate(tx, GATE_CLEAR);
 
         detail.ok_or_else(|| ApiError::NotFound("Revision not found.".to_string()))
     }
 
-    fn lock_conn(&self) -> Result<std::sync::MutexGuard<'_, Connection>, ApiError> {
-        self.conn
+    fn lock_conn(&self) -> Result<MutexGuard<'_, Connection>, ApiError> {
+        let conn = self
+            .conn
             .lock()
-            .map_err(|_| ApiError::Internal("sqlite mutex poisoned".to_string()))
+            .map_err(|_| ApiError::Internal("sqlite mutex poisoned".to_string()))?;
+        Ok(conn)
     }
 
-    fn check_rate_limit(&self, tx: &rusqlite::Transaction<'_>) -> Result<(), ApiError> {
+    fn unsaved_gate(&self) -> MutexGuard<'_, Option<GateState>> {
+        self.unsaved_gate
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn gate_state(&self, tx: &Transaction<'_>) -> Result<GateState, ApiError> {
+        if let Some(state) = *self.unsaved_gate() {
+            return Ok(state);
+        }
+        Ok(tx.query_row(
+            "SELECT consecutive_failures, locked_until FROM gate_rate_limit WHERE id = 1",
+            [],
+            |r| {
+                Ok(GateState {
+                    failures: r.get(0)?,
+                    locked_until: r.get(1)?,
+                })
+            },
+        )?)
+    }
+
+    /// Writes the gate state and commits. If the database cannot be written, the
+    /// state is kept in memory instead, so the gate never depends on free space.
+    fn commit_gate(&self, tx: Transaction<'_>, state: GateState) {
+        let result = write_gate(&tx, state).and_then(|()| tx.commit());
+        if let Err(e) = &result {
+            tracing::error!(error = %e, "could not store the gate state; keeping it in memory");
+        }
+        *self.unsaved_gate() = result.is_err().then_some(state);
+    }
+
+    fn check_rate_limit(&self, tx: &Transaction<'_>) -> Result<(), ApiError> {
         if !self.rate_limit_enabled {
             return Ok(());
         }
         let now_ts = Utc::now().timestamp();
-        let mut locked_until: i64 = tx.query_row(
-            "SELECT locked_until FROM gate_rate_limit WHERE id = 1",
-            [],
-            |r| r.get(0),
-        )?;
+        let mut state = self.gate_state(tx)?;
         let max_locked_until = now_ts.saturating_add(MAX_COOLDOWN_SECS);
-        if locked_until > max_locked_until {
-            locked_until = max_locked_until;
-            tx.execute(
-                "UPDATE gate_rate_limit SET locked_until = ?1 WHERE id = 1",
-                params![locked_until],
-            )?;
+        if state.locked_until > max_locked_until {
+            state.locked_until = max_locked_until;
+            // Kept in memory too: were it only written, a full disk would start the wait anew each time.
+            *self.unsaved_gate() = Some(state);
+            write_gate(tx, state)?;
         }
+        let locked_until = state.locked_until;
         if locked_until > now_ts {
             let retry_after = locked_until - now_ts;
             return Err(ApiError::TooManyRequests {
@@ -902,36 +939,35 @@ impl VaultDb {
         Ok(())
     }
 
-    fn record_failure(&self, tx: &rusqlite::Transaction<'_>) -> Result<i64, ApiError> {
+    /// Counts a wrong proof, commits, and returns how long the next try has to wait.
+    fn record_failure(&self, tx: Transaction<'_>) -> Result<i64, ApiError> {
         if !self.rate_limit_enabled {
             return Ok(0);
         }
-        let failures: u32 = tx.query_row(
-            "SELECT consecutive_failures FROM gate_rate_limit WHERE id = 1",
-            [],
-            |r| r.get(0),
-        )?;
-        let next_failures = failures.saturating_add(1);
-        let cooldown = cooldown_for_failures(next_failures);
+        let failures = self.gate_state(&tx)?.failures.saturating_add(1);
+        let cooldown = cooldown_for_failures(failures);
         let locked_until = if cooldown > 0 {
             Utc::now().timestamp() + cooldown
         } else {
             0
         };
-        tx.execute(
-            "UPDATE gate_rate_limit SET consecutive_failures = ?1, locked_until = ?2 WHERE id = 1",
-            params![next_failures, locked_until],
-        )?;
+        self.commit_gate(
+            tx,
+            GateState {
+                failures,
+                locked_until,
+            },
+        );
         Ok(cooldown)
     }
+}
 
-    fn reset_failures(&self, tx: &rusqlite::Transaction<'_>) -> Result<(), ApiError> {
-        tx.execute(
-            "UPDATE gate_rate_limit SET consecutive_failures = 0, locked_until = 0 WHERE id = 1",
-            [],
-        )?;
-        Ok(())
-    }
+fn write_gate(tx: &Transaction<'_>, state: GateState) -> rusqlite::Result<()> {
+    tx.execute(
+        "UPDATE gate_rate_limit SET consecutive_failures = ?1, locked_until = ?2 WHERE id = 1",
+        params![state.failures, state.locked_until],
+    )?;
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -947,7 +983,7 @@ fn tighten_file_mode_0600(path: &Path, ignore_not_found: bool) -> Result<(), Str
     }
 }
 
-fn list_revisions(tx: &rusqlite::Transaction<'_>) -> Result<Vec<RevisionSummary>, ApiError> {
+fn list_revisions(tx: &Transaction<'_>) -> Result<Vec<RevisionSummary>, ApiError> {
     let mut stmt = tx.prepare(
         "SELECT id, version, blob_bytes, created_at
          FROM vault_revisions ORDER BY id DESC",
@@ -965,4 +1001,141 @@ fn list_revisions(tx: &rusqlite::Transaction<'_>) -> Result<Vec<RevisionSummary>
         out.push(item?);
     }
     Ok(out)
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use std::path::PathBuf;
+
+    use base64::Engine as _;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use tempfile::TempDir;
+
+    use super::*;
+
+    pub(crate) fn open(max_revisions: usize) -> (VaultDb, PathBuf, TempDir) {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("vault.db");
+        (reopen(&path, max_revisions), path, dir)
+    }
+
+    fn reopen(path: &Path, max_revisions: usize) -> VaultDb {
+        VaultDb::open(path, 1024 * 1024, max_revisions, 600, true).unwrap()
+    }
+
+    pub(crate) fn proof(n: u8) -> String {
+        URL_SAFE_NO_PAD.encode([n; 32])
+    }
+
+    /// A blob of 9000 bytes that differs from every other one in each of its pieces.
+    pub(crate) fn blob(n: u8) -> String {
+        let bytes: Vec<u8> = (0..9000u32)
+            .map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8 ^ n)
+            .collect();
+        URL_SAFE_NO_PAD.encode(bytes)
+    }
+
+    fn kdf() -> KdfParams {
+        KdfParams {
+            algorithm: "argon2id".to_string(),
+            memory_kib: 65536,
+            iterations: 3,
+            parallelism: 1,
+        }
+    }
+
+    /// Version 1 holds blob(1) and opens with proof(1).
+    pub(crate) fn create_vault(db: &VaultDb) {
+        let seed = db.issue_challenge().unwrap().gate_seed;
+        db.init_vault(&seed, &proof(1), &proof(9), &kdf(), &blob(1))
+            .unwrap();
+    }
+
+    fn rekey(db: &VaultDb, old: u8, version: i64, seed: &str) -> Result<RekeyResponse, ApiError> {
+        db.rekey_vault(
+            &proof(old),
+            version,
+            seed,
+            &proof(3),
+            &proof(8),
+            &kdf(),
+            &blob(30),
+        )
+    }
+
+    type Request = fn(&VaultDb, u8) -> Result<(), ApiError>;
+
+    /// Every request behind the gate, on a vault at version 2 with one snapshot.
+    const GATED: [(&str, Request); 5] = [
+        ("unlock", |db, p| db.unlock(&proof(p)).map(drop)),
+        ("save", |db, p| {
+            db.update_blob(&proof(p), 2, &blob(20)).map(drop)
+        }),
+        ("rekey", |db, p| {
+            let seed = db.issue_challenge()?.gate_seed;
+            rekey(db, p, 2, &seed).map(drop)
+        }),
+        ("snapshot", |db, p| {
+            db.fetch_revision(1, &proof(p)).map(drop)
+        }),
+        ("reset", |db, p| db.reset_vault(&proof(p), "RESET_VAULT")),
+    ];
+
+    fn sql(db: &VaultDb, text: &str) {
+        db.conn.lock().unwrap().execute_batch(text).unwrap();
+    }
+
+    fn wait_of(result: Result<(), ApiError>) -> i64 {
+        match result {
+            Err(ApiError::TooManyRequests {
+                retry_after_secs, ..
+            }) => retry_after_secs,
+            other => panic!("expected a wait, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn wrong_proofs_count_even_when_they_cannot_be_written_down() {
+        for (name, request) in GATED {
+            let (db, _path, _dir) = open(3);
+            create_vault(&db);
+            db.update_blob(&proof(1), 1, &blob(2)).unwrap();
+            db.unlock(&proof(7)).unwrap_err();
+            sql(
+                &db,
+                "CREATE TRIGGER full BEFORE UPDATE ON gate_rate_limit
+                 BEGIN SELECT RAISE(ABORT, 'no room'); END",
+            );
+            for _ in 0..2 {
+                request(&db, 7).unwrap_err();
+            }
+            assert_eq!(wait_of(request(&db, 7)), 5, "{name}");
+            assert!(wait_of(request(&db, 1)) <= 5, "{name}");
+
+            // After the wait the owner gets in, though the count cannot be cleared either.
+            db.unsaved_gate().as_mut().unwrap().locked_until = 0;
+            assert_eq!(db.unlock(&proof(1)).unwrap().version, 2, "{name}");
+            assert!(matches!(
+                db.unlock(&proof(7)),
+                Err(ApiError::Unauthorized(_))
+            ));
+
+            // With room again the count is stored again.
+            sql(&db, "DROP TRIGGER full");
+            db.unlock(&proof(7)).unwrap_err();
+            assert!(db.unsaved_gate().is_none(), "{name}");
+            db.unlock(&proof(1)).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_save_without_room_names_the_full_disk_and_keeps_the_last_version() {
+        let (db, _path, _dir) = open(3);
+        create_vault(&db);
+        sql(&db, "PRAGMA max_page_count = 1");
+        let refused = db.update_blob(&proof(1), 1, &blob(2));
+        assert!(matches!(refused, Err(ApiError::DiskFull(_))), "{refused:?}");
+        let vault = db.unlock(&proof(1)).unwrap();
+        assert_eq!((vault.version, vault.encrypted_blob), (1, blob(1)));
+    }
 }
