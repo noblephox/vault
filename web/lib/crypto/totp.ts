@@ -21,14 +21,21 @@ const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f]/
 const MAX_LABEL_FIELD_LENGTH = 256
 
 /**
- * Normalize a user-supplied Base32 secret (strip spaces, hyphens, padding, uppercase).
+ * The one way a Base32 secret is written and stored: capitals, no spaces, hyphens
+ * or padding, and the spare bits of its last letter at zero. Those bits are not
+ * part of the key, but older builds refuse a whole vault over them.
  */
 export function normalizeBase32Secret(input: string): string {
-  return input
+  const clean = input
     .trim()
     .toUpperCase()
     .replace(/[\s-]+/g, "")
     .replace(/=+$/g, "")
+  const last = BASE32_ALPHABET.indexOf(clean.slice(-1))
+  const spareBits = (clean.length * 5) % 8
+  // Five or more: a length no secret has. Decoding says so.
+  if (!clean || last === -1 || spareBits > 4) return clean
+  return clean.slice(0, -1) + BASE32_ALPHABET[(last >> spareBits) << spareBits]
 }
 
 /**
@@ -60,10 +67,6 @@ export function decodeBase32(input: string): Uint8Array<ArrayBuffer> {
       bits -= 8
       bytes.push((value >>> bits) & 0xff)
     }
-  }
-
-  if (bits > 0 && (value & ((1 << bits) - 1)) !== 0) {
-    throw new Error("Invalid trailing padding bits in Base32 secret.")
   }
 
   if (bytes.length === 0) {
