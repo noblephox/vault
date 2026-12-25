@@ -1,3 +1,5 @@
+import { guessBits } from "@/lib/crypto/strength"
+
 const UPPER = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 const LOWER = "abcdefghijklmnopqrstuvwxyz"
 const DIGITS = "0123456789"
@@ -93,6 +95,12 @@ export type PassphraseStrength = {
   hint: string
 }
 
+/** The least bits for each label. Three random words are fair, four are strong. */
+const FAIR_BITS = 38
+const STRONG_BITS = 47
+const VERY_STRONG_BITS = 62
+
+/** How hard a password is to guess: a label to go by, never a reason to refuse one. */
 export function assessPassphraseStrength(passphrase: string): PassphraseStrength {
   if (!passphrase) {
     return {
@@ -100,48 +108,46 @@ export function assessPassphraseStrength(passphrase: string): PassphraseStrength
       label: "Empty",
       tone: "neutral",
       entropyBits: 0,
-      hint: "Use at least 10 characters with mixed character classes.",
+      hint: "Four or more random words work well.",
     }
   }
 
-  let pool = 0
-  if (/[a-z]/.test(passphrase)) pool += 26
-  if (/[A-Z]/.test(passphrase)) pool += 26
-  if (/[0-9]/.test(passphrase)) pool += 10
-  if (/[^a-zA-Z0-9\s]/.test(passphrase)) pool += 32
-  if (/\s/.test(passphrase)) pool += 2
+  const entropyBits = Math.round(guessBits(passphrase))
 
-  const uniqueChars = new Set(passphrase).size
-  const repetitionFactor = Math.min(1, uniqueChars / Math.max(1, passphrase.length * 0.65))
-  const entropyBits = Math.round(
-    passphrase.length * Math.log2(Math.max(pool, 2)) * (0.5 + 0.5 * repetitionFactor)
-  )
-
-  if (passphrase.length < 10 || entropyBits < 42) {
+  if (passphrase.length < 10) {
     return {
       score: 1,
       label: "Weak",
       tone: "danger",
       entropyBits,
-      hint: "Aim for 10-12+ characters with mixed case, digits, and symbols.",
+      hint: "Too short. Use at least 10 characters.",
     }
   }
-  if (entropyBits < 56) {
+  if (entropyBits < FAIR_BITS) {
+    return {
+      score: 1,
+      label: "Weak",
+      tone: "danger",
+      entropyBits,
+      hint: "Easy to guess. Try four or more random words.",
+    }
+  }
+  if (entropyBits < STRONG_BITS) {
     return {
       score: 2,
       label: "Fair",
       tone: "warn",
       entropyBits,
-      hint: "Good with Argon2id; adding symbols or 2 more characters hardens it further.",
+      hint: "Could be guessed. Add another random word.",
     }
   }
-  if (entropyBits < 74) {
+  if (entropyBits < VERY_STRONG_BITS) {
     return {
       score: 3,
       label: "Strong",
       tone: "info",
       entropyBits,
-      hint: "Strong passphrase paired with slow Argon2id derivation.",
+      hint: "Hard to guess. Do not use it anywhere else.",
     }
   }
   return {
@@ -149,6 +155,6 @@ export function assessPassphraseStrength(passphrase: string): PassphraseStrength
     label: "Very strong",
     tone: "ok",
     entropyBits,
-    hint: "High character diversity — avoid common words or reused phrases.",
+    hint: "Very hard to guess. Keep common words random.",
   }
 }

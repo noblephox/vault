@@ -545,6 +545,67 @@ describe("password generator & passphrase strength (S1-11)", () => {
   })
 })
 
+describe("the strength label is honest", () => {
+  const score = (text: string) => assessPassphraseStrength(text).score
+
+  it.each([
+    "password123",
+    "Password123!",
+    "PASSWORD2024",
+    "P@ssw0rd2024!",
+    "passwordpassword",
+    "password12",
+    "Summer2024",
+    "iloveyou2024",
+    "1234567890",
+    "0987654321",
+    "qwertyuiop",
+    "1qaz2wsx3edc",
+    "q1w2e3r4t5",
+    "abcdefghijkl",
+    "asdfasdfasdf",
+    "letmein letmein",
+    "20241226!!",
+    "washington1990",
+    "пароль12345",
+    "a".repeat(30),
+    "ab".repeat(40),
+  ])("calls %s Weak", (text) => {
+    expect(assessPassphraseStrength(text).label).toBe("Weak")
+  })
+
+  it("calls random words and generated passwords Strong or better", () => {
+    for (const words of [
+      "horse lamp green chair",
+      "tiger window lemon bridge",
+      "correct horse battery staple",
+      "correcthorsebatterystaple",
+      "velvet-anchor-pickle-thunder-maple",
+    ])
+      expect(score(words), words).toBeGreaterThanOrEqual(3)
+    for (let i = 0; i < 200; i++) {
+      const made = generatePassword({
+        length: 16 + (i % 9),
+        uppercase: true,
+        lowercase: true,
+        digits: true,
+        symbols: i % 2 === 0,
+        excludeAmbiguous: i % 3 === 0,
+      })
+      expect(score(made), made).toBeGreaterThanOrEqual(3)
+    }
+  })
+
+  it("judges hundreds of passwords, and very long ones, at once", () => {
+    const list = Array.from({ length: 300 }, () => generatePassword())
+    list.push("x".repeat(20_000), "ab1!".repeat(5_000))
+    const from = performance.now()
+    list.forEach(score)
+    // About a tenth of a second; the limit leaves room for a busy machine.
+    expect(performance.now() - from).toBeLessThan(1500)
+  })
+})
+
 describe("Iteration 2 crypto & API hardening", () => {
   afterEach(() => {
     vi.unstubAllGlobals()
