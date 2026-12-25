@@ -770,7 +770,6 @@ export function TotpEditorDialog({
                             key={tag}
                             type="button"
                             variant="outline"
-                            size="xs"
                             disabled={saving}
                             onClick={() => addQuickTag(tag)}
                           >

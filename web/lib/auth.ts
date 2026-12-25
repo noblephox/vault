@@ -1,5 +1,6 @@
 import { ApiError, isTimeoutError, parseErrorResponse } from "@/lib/api"
 import { ashyMeta, type AuthMode } from "@/lib/ashy-meta"
+import { plural } from "@/lib/format"
 
 /** Default same-origin login endpoint handled by the upstream auth proxy. */
 export const DEFAULT_LOGIN_ENDPOINT = "/_auth/login"
@@ -35,8 +36,7 @@ function parseEnvBool(raw: string | undefined): boolean | undefined {
  */
 export function getAuthMode(): AuthMode {
   const envMode = process.env.AUTH_MODE?.trim().toLowerCase() as
-    | AuthMode
-    | undefined
+    AuthMode | undefined
   if (envMode && VALID_AUTH_MODES.has(envMode)) return envMode
   return ashyMeta.auth?.mode ?? "headers"
 }
@@ -239,6 +239,28 @@ export function buildLoginUrl(
   return `${loginUrl}${sep}${params.join("&")}`
 }
 
+/**
+ * Where to sign in again in a second tab, while this one keeps what was typed:
+ * the sign-in page in `proxy` mode; with an SSO session in `headers` mode the
+ * panel's own start page, which the gateway answers with its sign-in. Null
+ * where the panel knows of none. `home`: this panel's start page, absolute;
+ * only a portal on another origin is told to come back to it.
+ */
+export function signInAgainUrl(
+  auth:
+    | (Pick<ResolvedAuthConfig, "mode" | "loginUrl"> & {
+        method?: string | null
+      })
+    | undefined,
+  home: string
+): string | null {
+  if (auth?.mode === "headers" && auth.method === "sso") return home
+  if (auth?.mode !== "proxy" || !auth.loginUrl) return null
+  const login = safeLoginUrl(auth.loginUrl)
+  const elsewhere = new URL(login, home).origin !== new URL(home).origin
+  return buildLoginUrl(login, elsewhere ? home : "", { expired: true })
+}
+
 function parseCrossOriginEndpointOrigin(endpoint: string): string | null {
   const trimmed = endpoint.trim()
   if (!trimmed || hasUnsafeUrlChars(trimmed) || !isAbsoluteHttpUrl(trimmed)) {
@@ -257,6 +279,53 @@ function parseCrossOriginEndpointOrigin(endpoint: string): string | null {
     (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1")
   if (!isHttps && !isLocalHttp) return null
   return parsed.origin
+}
+
+/** What happens after a successful sign-out (`OperatorBadge` `afterLogout`). */
+export type AfterLogout = "login" | "reload"
+
+/** How `OperatorBadge` signs this request's operator out. */
+export type SignOut = {
+  logoutEndpoint: string
+  loginUrl?: string
+  afterLogout: AfterLogout
+  scope?: string
+  confirmLogout: boolean
+  allowCrossOrigin: boolean
+}
+
+/**
+ * The sign-out wiring for `<OperatorBadge>`, or `null` when the operator has
+ * nothing to sign out of (an mTLS certificate, a token, a VPN).
+ *
+ * - `proxy` mode: always; POST `logoutEndpoint`, then go to `loginUrl`.
+ * - `headers` mode: when the proxy says the request came from an SSO session
+ *   (`X-Auth-Method: sso`). Ashy doesn't need to know where the login page
+ *   is: after POSTing the same-origin `logoutEndpoint` it reloads, and the
+ *   proxy sends the now-anonymous browser to its login page. An explicitly
+ *   configured `AUTH_LOGIN_URL` is used instead when set.
+ */
+export function signOutFor(
+  auth: ResolvedAuthConfig,
+  method: string | null
+): SignOut | null {
+  const base = {
+    logoutEndpoint: auth.logoutEndpoint,
+    scope: auth.scope,
+    confirmLogout: auth.confirmLogout,
+    allowCrossOrigin: auth.allowCrossOrigin,
+  }
+  if (auth.mode === "proxy") {
+    return { ...base, loginUrl: auth.loginUrl, afterLogout: "login" }
+  }
+  if (auth.mode === "headers" && method === "sso") {
+    const configured =
+      process.env.AUTH_LOGIN_URL?.trim() || ashyMeta.auth?.loginUrl
+    return configured
+      ? { ...base, loginUrl: safeLoginUrl(configured), afterLogout: "login" }
+      : { ...base, afterLogout: "reload" }
+  }
+  return null
 }
 
 /**
@@ -320,9 +389,21 @@ export type AuthRequestOptions = {
   timeoutMs?: number
 }
 
+/** What a refused sign-in says under its title when the service sent no text. */
+function unexplainedRefusal(status: number, retryAfterSeconds?: number) {
+  if (status === 401) return ""
+  if (status === 429)
+    return retryAfterSeconds
+      ? `Wait ${plural(retryAfterSeconds, "second")} and try again.`
+      : ""
+  return `The authentication service answered ${status}.`
+}
+
 /**
  * Submits credentials to the upstream auth proxy (`POST /_auth/login` by default).
  * The upstream verifies credentials and sets the `HttpOnly` session cookie.
+ * A refusal throws an `ApiError` with the service's own text; without one, its
+ * message is empty where the title says it all (401, 429).
  */
 export async function submitLogin(
   credentials: { username: string; password: string },
@@ -351,26 +432,29 @@ export async function submitLogin(
         "The authentication service took too long to answer."
       )
     }
-    throw new ApiError(0, "Could not reach the authentication service.")
+    throw new ApiError(0, "The authentication service did not answer.")
   }
 
   if (isRedirectResponse(response)) {
-    throw new ApiError(502, "Unexpected redirect from the authentication service.")
+    throw new ApiError(
+      502,
+      "Unexpected redirect from the authentication service."
+    )
   }
 
   if (!response.ok) {
-    const { message, detail } = await parseErrorResponse(response)
-    if (response.status === 429 && !detail) {
-      const retryAfter = response.headers.get("retry-after")?.trim()
-      if (retryAfter && /^\d+$/.test(retryAfter)) {
-        throw new ApiError(
-          429,
-          `Too many attempts. Wait ${retryAfter} seconds and try again.`,
-          detail
-        )
-      }
-    }
-    throw new ApiError(response.status, message, detail)
+    const { status, statusText } = response
+    const { message, detail, retryAfterSeconds } =
+      await parseErrorResponse(response)
+    // Its fallback, the bare status line, means the service sent no text.
+    const own = message !== `${status} ${statusText}`.trim()
+    throw new ApiError(
+      status,
+      own ? message : unexplainedRefusal(status, retryAfterSeconds),
+      detail,
+      false,
+      retryAfterSeconds
+    )
   }
 }
 
@@ -403,11 +487,14 @@ export async function submitLogout(
         "The authentication service took too long to answer."
       )
     }
-    throw new ApiError(0, "Could not reach the authentication service.")
+    throw new ApiError(0, "The authentication service did not answer.")
   }
 
   if (isRedirectResponse(response)) {
-    throw new ApiError(502, "Unexpected redirect from the authentication service.")
+    throw new ApiError(
+      502,
+      "Unexpected redirect from the authentication service."
+    )
   }
 
   if (!response.ok) {

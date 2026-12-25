@@ -7,8 +7,13 @@ vi.mock("next/headers", () => ({
 
 import {
   ApiError,
+  BACKEND_DOWN,
+  describeError,
+  errorReason,
   fieldErrors,
   formatDetail,
+  NO_CONNECTION,
+  OUTCOME_UNKNOWN,
   request,
   requestRaw,
 } from "@/lib/api"
@@ -47,14 +52,11 @@ describe("formatDetail", () => {
       "Invalid token"
     )
     expect(formatDetail({ error: "rate_limited" }, "x")).toBe("rate_limited")
+    expect(formatDetail({ error: { message: "Too many requests" } }, "x")).toBe(
+      "Too many requests"
+    )
     expect(
-      formatDetail({ error: { message: "Too many requests" } }, "x")
-    ).toBe("Too many requests")
-    expect(
-      formatDetail(
-        { title: "Conflict", detail: "Record already exists" },
-        "x"
-      )
+      formatDetail({ title: "Conflict", detail: "Record already exists" }, "x")
     ).toBe("Conflict: Record already exists")
     expect(formatDetail({ title: "Forbidden" }, "x")).toBe("Forbidden")
   })
@@ -245,5 +247,56 @@ describe("backend (lib/server-api)", () => {
       status: 502,
       message: "Unexpected non-JSON response from backend.",
     })
+  })
+})
+
+describe("an answer without words", () => {
+  const caught = async (status: number, statusText: string, init = {}) => {
+    respond(null, { status, statusText, ...init })
+    return request("/items").catch((error) => error)
+  }
+
+  it("a 403 or 429 says what it means, with and without a status text", async () => {
+    for (const statusText of ["Forbidden", ""])
+      expect(describeError(await caught(403, statusText))).toBe(
+        "You do not have permission for this. Ask an admin for access."
+      )
+    expect(describeError(await caught(429, ""))).toBe(
+      "Too many requests. Wait a moment and try again."
+    )
+    expect(
+      describeError(await caught(429, "", { headers: { "retry-after": "30" } }))
+    ).toBe("Too many requests. Wait 30 seconds and try again.")
+    expect(describeError(new ApiError(403, "Admins only."))).toBe(
+      "Admins only."
+    )
+  })
+
+  it("a request that never got through blames the connection, not the backend", async () => {
+    vi.stubGlobal("fetch", async () => {
+      throw new TypeError("Failed to fetch")
+    })
+    const error = await request("/items").catch((caught) => caught)
+    expect(error).toMatchObject({ status: 0 })
+    expect(describeError(error)).toBe(NO_CONNECTION)
+    expect(errorReason(error, "x")).toBe(NO_CONNECTION)
+    expect(
+      describeError(new ApiError(502, "The backend is unreachable."))
+    ).toBe(BACKEND_DOWN)
+    const write = request("/items", { method: "POST" }).catch((e) => e)
+    expect(describeError(await write)).toBe(OUTCOME_UNKNOWN)
+  })
+
+  it("errorReason keeps real words and never shows a bare status", async () => {
+    for (const statusText of ["Service Unavailable", ""])
+      expect(errorReason(await caught(503, statusText), "x")).toBe(BACKEND_DOWN)
+    expect(errorReason(new ApiError(503, "Restarting."), "x")).toBe(
+      "Restarting."
+    )
+    expect(errorReason(new Error("Saved elsewhere."), "x")).toBe(
+      "Saved elsewhere."
+    )
+    expect(errorReason(new Error("a\u202eb"), "x")).toBe("a\\u202eb")
+    expect(errorReason("nope", "x")).toBe("x")
   })
 })

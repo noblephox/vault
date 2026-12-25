@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react"
+import { act, render, screen } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
 
 let mockPathname = "/certs/5f3a9c0d1e2b4a6f8c7d9e0f1a2b3c4d5e6f7a8b"
@@ -67,6 +67,46 @@ describe("breadcrumb ids wait for their name (kit 3.0.2)", () => {
     mockPathname = "/demo/groups/grp-us-ingest"
     render(<ShellBreadcrumb groups={groups} home="/demo" />)
     expect(screen.getByText("grp-us-ingest").className).toContain("invisible")
+  })
+
+  describe("what follows a waiting name", () => {
+    const trail = (labels?: Record<string, string>) => (
+      <ShellBreadcrumb groups={groups} home="/demo" labels={labels} />
+    )
+    const edit = () =>
+      document.querySelector('[data-slot="breadcrumb-page"]')!.closest("li")!
+    const hidden = () => document.querySelectorAll('li[class~="lg:invisible"]')
+
+    it("waits with it, separators too, and shows with the name", () => {
+      mockPathname = "/demo/groups/grp-us-ingest/edit"
+      const { rerender } = render(trail())
+      expect(edit()).toHaveClass("lg:invisible")
+      expect(hidden()).toHaveLength(4)
+      rerender(trail({ "grp-us-ingest": "US Ingest" }))
+      expect(edit()).toHaveTextContent("Edit")
+      expect(hidden()).toHaveLength(0)
+    })
+
+    it("a 404 names itself at once", () => {
+      mockPathname = "/demo/groups/grp-us-ingest/edit"
+      render(trail({ edit: "Not found" }))
+      expect(edit()).toHaveTextContent("Not found")
+      expect(hidden()).toHaveLength(0)
+    })
+
+    it("shows after a while when the name never comes", () => {
+      vi.useFakeTimers()
+      try {
+        mockPathname = "/demo/groups/grp-us-ingest/edit"
+        render(trail())
+        act(() => vi.advanceTimersByTime(2900))
+        expect(edit()).toHaveClass("lg:invisible")
+        act(() => vi.advanceTimersByTime(200))
+        expect(hidden()).toHaveLength(0)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
   })
 
   it("renders a labelled crumb (e.g. NotFoundCrumb) even when pathname matches no nav section", () => {

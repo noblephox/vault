@@ -9,13 +9,17 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(),
 }))
 
+import { FilterBar } from "@/components/kit/filter-bar"
 import { BulkButton } from "@/components/kit/bulk-bar"
 import { DataTable, type Columns } from "@/components/kit/data-table"
 import { ListTable, type ListColumn } from "@/components/kit/list-table"
 import { NameLine } from "@/components/kit/name-line"
 import { RowMenu } from "@/components/kit/row-menu"
+import { PhoneRow } from "@/components/kit/phone-row"
 import { StatusBadge } from "@/components/kit/status-badge"
-import { defaultSortOptions, nodeText } from "@/components/kit/table-core"
+import { Tag } from "@/components/kit/tag"
+import { nodeText } from "@/components/kit/fact-line"
+import { defaultSortOptions } from "@/components/kit/table-core"
 import { useRowSelection } from "@/hooks/use-row-selection"
 
 type Row = { id: string; name: string; status: string; health: number }
@@ -241,11 +245,53 @@ describe("phone rows (no mobileRow)", () => {
       />
     )
     const meta = container.querySelector(
-      '[data-slot="phone-row"] .text-muted-foreground.whitespace-nowrap'
+      '[data-slot="phone-row"] [data-slot="phone-fact"]'
     )
     expect(meta).not.toBeNull()
     expect(meta).toHaveClass("[&>div]:inline-flex")
-    expect(meta).toHaveTextContent("eu-west-node-02 · Records 8299")
+    expect(meta?.parentElement).toHaveTextContent("eu-west-node-02 · Records 8299")
+  })
+
+  it("shows a region as plain text among the facts, in a built row and a written one", () => {
+    asPhone()
+    const columns: ListColumn<Row>[] = [
+      {
+        id: "name",
+        header: "Name",
+        hideable: false,
+        cell: (row) => <NameLine mono>{row.name}</NameLine>,
+      },
+      { id: "region", header: "Region", cell: () => <Tag mono>EU-WEST</Tag> },
+      { id: "kind", header: "Kind", cell: () => "daily" },
+    ]
+    const table = (mobileRow?: (row: Row) => React.ReactNode) => (
+      <ListTable
+        label="Services"
+        columns={columns}
+        rows={ROWS}
+        getRowId={(row) => row.id}
+        mobileRow={mobileRow}
+        empty="none"
+      />
+    )
+    const written = (row: Row) => (
+      <PhoneRow
+        mono
+        name={row.name}
+        badge={<Tag>Edited</Tag>}
+        facts={[<Tag key="region" mono>{"EU-WEST"}</Tag>, "daily"]}
+      />
+    )
+    for (const mobileRow of [undefined, written]) {
+      const { container, unmount } = render(table(mobileRow))
+      const line = container.querySelector(
+        '[data-slot="phone-row"] [data-slot="fact-line"]'
+      )!
+      expect(line).toHaveTextContent("EU-WEST · daily")
+      expect(line.querySelector('[data-slot="tag"]')).toBeNull()
+      expect(line.querySelector('[translate="no"]')).toHaveTextContent("EU-WEST")
+      unmount()
+    }
   })
 
   it("truncates .cell-line text children in PhoneRow so tags are never overlapped", () => {
@@ -286,7 +332,7 @@ describe("phone rows (no mobileRow)", () => {
     )
   })
 
-  it("marks activeRowId on mobile list items with data-active, primary bar, and no resting fill", () => {
+  it("marks activeRowId on mobile list items with data-active and no bar", () => {
     asPhone()
     const { container } = render(
       <DataTable
@@ -304,16 +350,14 @@ describe("phone rows (no mobileRow)", () => {
     expect(items[0]).not.toHaveAttribute("data-active")
     expect(items[1]).toHaveAttribute("data-active", "true")
     expect(items[1].className).not.toContain("bg-primary-tint")
-    expect(items[1].className).toContain(
-      "data-[active=true]:shadow-[inset_2px_0_0_var(--primary-edge)]"
-    )
+    expect(items[1].className).not.toContain("primary-edge")
     expect(items[1].className).toContain(
       "has-[[aria-expanded=true]]:bg-table-hover"
     )
     expect(items[1].className).not.toContain("bg-table-selected")
   })
 
-  it("applies option B active row and option 3 row hover across desktop rows and kit.css", () => {
+  it("leaves no fill and no bar on the open row, on desktop and phones", () => {
     const { container } = render(
       <ListTable
         label="Services"
@@ -330,9 +374,7 @@ describe("phone rows (no mobileRow)", () => {
     expect(rows[0]).not.toHaveAttribute("data-active")
     expect(rows[1]).toHaveAttribute("data-active", "true")
     expect(rows[1].className).not.toContain("bg-primary-tint")
-    expect(rows[1].className).toContain(
-      "data-[active=true]:[&>td:first-child]:shadow-[inset_2px_0_0_var(--primary-edge)]"
-    )
+    expect(rows[1].className).not.toContain("primary-edge")
     expect(rows[1].className).toContain(
       "has-[[aria-expanded=true]]:bg-table-hover"
     )
@@ -344,9 +386,7 @@ describe("phone rows (no mobileRow)", () => {
     expect(css).not.toContain("--table-tint:")
     expect(css).toContain("--color-table-hover: var(--table-hover);")
     expect(css).toContain("--color-press: var(--press);")
-    expect(css).toContain(
-      '[data-slot="table-row"][data-active="true"]\n  > :is([data-slot="table-cell"], td):has([data-row-link])'
-    )
+    expect(css).not.toMatch(/(tr|li)[^{,]*\[data-active="true"\][^{]*\{/)
     expect(css).not.toMatch(/\[data-active="true"\],\s*\[data-unread="true"\]/)
     // Unread rows are not tinted, so their buttons take the normal press step.
     expect(css).not.toContain('[data-unread="true"]:not(')
@@ -431,10 +471,10 @@ describe("default phone Sort options", () => {
       { value: "none", label: "Default" },
       { value: "name", label: "Name (A–Z)" },
       { value: "-name", label: "Name (Z–A)" },
-      { value: "-health_pct", label: "Health (high)" },
-      { value: "health_pct", label: "Health (low)" },
-      { value: "-started", label: "Started (desc)" },
-      { value: "started", label: "Started (asc)" },
+      { value: "-health_pct", label: "Health (highest)" },
+      { value: "health_pct", label: "Health (lowest)" },
+      { value: "-started", label: "Started (newest)" },
+      { value: "started", label: "Started (oldest)" },
     ])
   })
 
@@ -473,8 +513,8 @@ describe("default phone Sort options", () => {
       '[data-slot="table-mobile-controls"]'
     ) as HTMLElement
     expect(strip).not.toBeNull()
-    const combo = within(strip).getByRole("combobox")
-    expect(combo).toHaveTextContent("Default")
+    const combo = within(strip).getByRole("button", { name: /^Sort/ })
+    expect(combo).toHaveTextContent("Sort")
     fireEvent.click(combo)
     expect(screen.getByRole("option", { name: "Default" })).toBeInTheDocument()
     expect(
@@ -484,10 +524,10 @@ describe("default phone Sort options", () => {
       screen.getByRole("option", { name: "Name (Z–A)" })
     ).toBeInTheDocument()
     expect(
-      screen.getByRole("option", { name: "Health (high)" })
+      screen.getByRole("option", { name: "Health (highest)" })
     ).toBeInTheDocument()
     expect(
-      screen.getByRole("option", { name: "Health (low)" })
+      screen.getByRole("option", { name: "Health (lowest)" })
     ).toBeInTheDocument()
 
     const nameDesc = screen.getByRole("option", { name: "Name (Z–A)" })
@@ -531,12 +571,12 @@ describe("default phone Sort options", () => {
     const strip = container.querySelector(
       '[data-slot="table-mobile-controls"]'
     ) as HTMLElement
-    fireEvent.click(within(strip).getByRole("combobox"))
+    fireEvent.click(within(strip).getByRole("button", { name: /^Sort/ }))
     expect(
-      screen.getByRole("option", { name: "Part (high)" })
+      screen.getByRole("option", { name: "Part (highest)" })
     ).toBeInTheDocument()
     expect(
-      screen.getByRole("option", { name: "Part (low)" })
+      screen.getByRole("option", { name: "Part (lowest)" })
     ).toBeInTheDocument()
     expect(screen.queryByRole("option", { name: "Part (A–Z)" })).toBeNull()
   })
@@ -639,8 +679,8 @@ describe("default phone Sort options", () => {
     const strip = container.querySelector(
       '[data-slot="table-mobile-controls"]'
     ) as HTMLElement
-    const combo = within(strip).getByRole("combobox")
-    expect(combo).toHaveTextContent("Health (high)")
+    const combo = within(strip).getByRole("button", { name: /^Sort/ })
+    expect(combo).toHaveTextContent("Health (highest)")
     fireEvent.click(combo)
     expect(screen.getByRole("option", { name: "Default" })).toBeInTheDocument()
     expect(screen.queryByRole("option", { name: /Status/ })).toBeNull()
@@ -666,7 +706,7 @@ describe("default phone Sort options", () => {
     )
     const combo = within(
       container.querySelector('[data-slot="table-mobile-controls"]') as HTMLElement
-    ).getByRole("combobox")
+    ).getByRole("button", { name: /^Sort/ })
     fireEvent.click(combo)
     expect(
       screen.getByRole("option", { name: "Custom Z to A" })
@@ -686,6 +726,54 @@ describe("default phone Sort options", () => {
     expect(
       container.querySelector('[data-slot="table-mobile-controls"]')
     ).toBeNull()
+  })
+
+  it("offers no Sort where one row or none is there to sort", () => {
+    asPhone()
+    const table = (rows: Row[], loading = false) => (
+      <DataTable
+        label="Services"
+        columns={dataColumns}
+        data={rows}
+        getRowId={(r) => r.id}
+        loading={loading}
+        empty="none"
+      />
+    )
+    const { container, rerender } = render(table(ROWS.slice(0, 1)))
+    const strip = () =>
+      container.querySelector('[data-slot="table-mobile-controls"]')
+    expect(strip()).toBeNull()
+    rerender(table([], true))
+    expect(strip()).not.toBeNull()
+    rerender(table(ROWS))
+    expect(strip()).not.toBeNull()
+  })
+
+  it("keeps Sort while a filter or a search is set, whatever they leave", () => {
+    asPhone()
+    const table = (active: number, rows: Row[], search = "") => (
+      <DataTable
+        label="Services"
+        columns={dataColumns}
+        data={rows}
+        getRowId={(r) => r.id}
+        globalFilter={search}
+        filters={<FilterBar active={active} onClear={() => {}} />}
+        empty="none"
+      />
+    )
+    const { container, rerender } = render(table(1, ROWS.slice(0, 1)))
+    const strip = () =>
+      container.querySelector('[data-slot="table-mobile-controls"]')
+    expect(strip()).not.toBeNull()
+    rerender(table(1, []))
+    expect(strip()).not.toBeNull()
+    rerender(table(0, ROWS, "nothing like it"))
+    expect(strip()).not.toBeNull()
+    // The list itself has one row.
+    rerender(table(0, ROWS.slice(0, 1)))
+    expect(strip()).toBeNull()
   })
 
   it("renders no mobile Sort controls on desktop", () => {

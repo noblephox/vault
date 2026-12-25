@@ -214,14 +214,24 @@ describe("Ashy typography ESLint guardrails (FIX-16)", () => {
   const KIT_PATH = "components/kit/typo-guardrail-fixture.tsx"
   let eslint: ESLint
 
-  beforeAll(() => {
+  beforeAll(async () => {
     eslint = new ESLint({ cwd: process.cwd() })
-  })
+    // The first run loads the config and every plugin; no test should pay for it.
+    await eslint.lintText("", { filePath: "app/warm-up.tsx" })
+  }, 60_000)
 
   async function lint(code: string, filePath = SCREEN_PATH) {
     const [result] = await eslint.lintText(code, { filePath })
     return result.messages.filter((m) => m.ruleId === "no-restricted-syntax")
   }
+
+  it("asks a menu item for its promise, so the row can show that it is busy", async () => {
+    const item = (arrow: string) =>
+      lint(`export const items = [{ label: "Mute", onSelect: ${arrow} }]\n`)
+    expect(await item("() => void mute(rule)")).toHaveLength(1)
+    expect(await item("() => mute(rule)")).toEqual([])
+    expect(await item("() => setOpen(true)")).toEqual([])
+  })
 
   it("bans arbitrary text-[...], leading-[...], and tracking-[...] across screens, docs, and primitives without duplicate px messages, while allowing CSS-var syntax and leading-[inherit]", async () => {
     for (const filePath of [SCREEN_PATH, DOCS_PATH, KIT_PATH]) {

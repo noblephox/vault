@@ -401,11 +401,11 @@ describe("layouts-2 deep-layout invariants", () => {
     expect(switchField.className).toContain("items-start")
     expect(switchField.className).toContain("[&>[role=switch]]:mt-0")
 
-    // FieldRow wide uses 13.25rem floor and --number-field-row-cap: 15rem
+    // FieldRow wide uses 13.25rem floor and its fields fill their columns
     const row = container.querySelector<HTMLElement>('[data-slot="field-row"]')!
     expect(row.className).toContain("gap-4")
     expect(row.className).toContain("13.25rem")
-    expect(row.className).toContain("[--number-field-row-cap:15rem]")
+    expect(row.className).toContain("*:[--field-w:100%]")
 
     // Field responsive uses gap-1.5
     const responsiveField = row.querySelector<HTMLElement>(
@@ -438,7 +438,7 @@ describe("layouts-2 deep-layout invariants", () => {
             <DialogBody>
               <div>Scrollable body</div>
             </DialogBody>
-            <DialogFooter showCloseButton />
+            <DialogFooter />
           </DialogContent>
         </Dialog>
 
@@ -448,7 +448,7 @@ describe("layouts-2 deep-layout invariants", () => {
               <DialogTitle>Legacy dialog</DialogTitle>
             </DialogHeader>
             <div>Body content</div>
-            <DialogFooter showCloseButton />
+            <DialogFooter />
           </DialogContent>
         </Dialog>
 
@@ -488,7 +488,7 @@ describe("layouts-2 deep-layout invariants", () => {
     expect(header.className).toContain("border-b")
     const body = threeZone.querySelector<HTMLElement>('[data-slot="dialog-body"]')!
     expect(body).not.toBeNull()
-    expect(body.className).toContain("scroll-fade-y")
+    expect(body.className).not.toContain("fade")
     const title = threeZone.querySelector<HTMLElement>(
       '[data-slot="dialog-title"]'
     )!
@@ -520,13 +520,13 @@ describe("layouts-2 deep-layout invariants", () => {
     expect(alertBody.className).not.toContain("pt-2")
     expect(alertDialog.querySelector('[data-slot="fade-scroll"]')).toBeNull()
 
-    // CodeBlockContent uses scroll-fade-xy even when wrap={false}
+    // What is out of view is cut, it does not fade
     const pre = container.querySelector<HTMLElement>(
       '[data-slot="code-block-content"]'
     )!
-    expect(pre.className).toContain("scroll-fade-xy")
+    expect(pre.className).not.toContain("fade")
 
-    // MainAside defaults sticky={false}, uses grid on <aside>, and scopes asideFirst gap to leading section/table
+    // MainAside defaults sticky={false}, keeps a short rail as tall as its content, and scopes asideFirst gap to leading section/table
     const mainAside = container.querySelector<HTMLElement>(
       '[data-slot="main-aside"]'
     )!
@@ -534,8 +534,6 @@ describe("layouts-2 deep-layout invariants", () => {
       "has-[>div>:first-child:is(section,[data-slot=data-table],[data-slot=list-table])]:gap-6"
     )
     const aside = mainAside.querySelector("aside")!
-    expect(aside.className).toContain("grid")
-    expect(aside.className).not.toContain("flex-col")
     expect(aside.className).not.toContain("sticky")
   })
 
@@ -551,7 +549,7 @@ describe("layouts-2 deep-layout invariants", () => {
     // Before dynamic import resolves, placeholder reserves +2.75rem (never stale +4.8125rem).
     if (placeholder) {
       expect(placeholder.className).toContain(
-        "h-[calc(min(24rem,60dvh)+2.75rem)]"
+        "h-[calc(var(--palette-list-h)+2.75rem)]"
       )
       expect(placeholder.className).not.toContain("4.8125rem")
     }

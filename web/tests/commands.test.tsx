@@ -5,7 +5,15 @@ import {
   renderHook,
   screen,
 } from "@testing-library/react"
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest"
 
 const push = vi.fn()
 vi.mock("next/navigation", () => ({
@@ -29,8 +37,9 @@ import {
 import { isPaletteShortcut, isTypingTarget } from "@/lib/shortcuts"
 
 beforeAll(() => {
-  // cmdk and Base UI reach for these; jsdom has neither.
+  // cmdk and Base UI reach for these; jsdom has none of them.
   Element.prototype.scrollIntoView ??= () => {}
+  Element.prototype.getAnimations ??= () => []
   globalThis.ResizeObserver ??= class {
     observe() {}
     unobserve() {}
@@ -235,6 +244,19 @@ describe("palette ranking", () => {
     expect(keywordOnly).toBeGreaterThan(listRow)
     expect(listRow).toBeGreaterThan(0)
   })
+
+  it("a setting matches from the start of its words only, just under a record", () => {
+    const papaya = ["Accent: Papaya", "Papaya", "papaya", "accent", "theme"]
+    const score = (text: string) =>
+      paletteScore("color-theme:papaya", text, papaya)
+    for (const text of ["pay", "aya", "papaya x"]) expect(score(text)).toBe(0)
+    const record = paletteScore("search:items:item-1", "pap", ["x"])
+    const listRow = paletteScore("search:items:*", "pap", ["Search Items"])
+    for (const text of ["pap", "accent", "theme papaya", "accent: papaya"]) {
+      expect(score(text)).toBeGreaterThan(listRow)
+      expect(score(text)).toBeLessThan(record)
+    }
+  })
 })
 
 describe("CommandPalette entity search", () => {
@@ -282,6 +304,8 @@ describe("CommandPalette entity search", () => {
       await screen.findByText("No matches", {}, { timeout: 2000 })
     ).toBeInTheDocument()
     expect(selected()).toHaveAccessibleName("Rules")
+    // The page is lit: a screen reader is not told "0 results found".
+    expect(screen.queryByText(/results? found/)).toBeNull()
     fireEvent.keyDown(input, { key: "Enter" })
     await vi.waitFor(() => expect(push).toHaveBeenCalledWith("/rules"))
     off()
@@ -368,8 +392,8 @@ describe("CommandPalette entity search", () => {
 
   it("clears stale entity results immediately when the query changes and never opens the old item on Enter", async () => {
     let resolveSecond:
-      | ((items: { id: string; label: string; href: string }[]) => void)
-      | null = null
+      ((items: { id: string; label: string; href: string }[]) => void) | null =
+      null
     const off = registerPaletteSearch({
       id: "items",
       name: "Items",
@@ -420,15 +444,147 @@ describe("CommandPalette entity search", () => {
     ).toBeNull()
     expect(selected()).toBe(listRow)
 
-    // Pressing Enter mid-fetch runs the new query's list row, never /items/item-001.
+    // Enter mid-fetch waits for the new query's record, never /items/item-001.
     fireEvent.keyDown(input, { key: "Enter" })
-    await vi.waitFor(() => expect(push).toHaveBeenCalledWith("/items?q=item-002"))
+    await act(() => new Promise((resolve) => setTimeout(resolve, 60)))
+    expect(push).not.toHaveBeenCalled()
+    await act(async () =>
+      resolveSecond!([
+        { id: "item-002", label: "tax-reconciler", href: "/items/item-002" },
+      ])
+    )
+    await vi.waitFor(() => expect(push).toHaveBeenCalledWith("/items/item-002"))
     expect(push).not.toHaveBeenCalledWith("/items/item-001")
-
-    resolveSecond!([
-      { id: "item-002", label: "tax-reconciler", href: "/items/item-002" },
-    ])
     off()
+  })
+
+  describe("a setting is lit while records load", () => {
+    let answer: (items: { id: string; label: string; href: string }[]) => void
+    let off = () => {}
+    beforeEach(() => {
+      push.mockClear()
+      off = registerPaletteSearch({
+        id: "items",
+        name: "Items",
+        search: () => new Promise((resolve) => (answer = resolve)),
+        listHref: (q) => `/items?q=${q}`,
+      })
+      answer = () => {}
+    })
+    afterEach(() => off())
+    const RECORD = { id: "item-1", label: "soft-launch", href: "/items/item-1" }
+    async function loading() {
+      const contrast = document.documentElement.dataset.contrast
+      render(<Searching />)
+      const input = await typeInPalette("sof")
+      await vi.waitFor(() =>
+        expect(selected()).toHaveAccessibleName("Contrast: Soft")
+      )
+      await screen.findByText("Searching...", {}, { timeout: 2000 })
+      return { input, contrast }
+    }
+
+    it("the first record takes the highlight", async () => {
+      await loading()
+      await act(async () => answer([RECORD]))
+      await vi.waitFor(() =>
+        expect(selected()).toHaveAccessibleName("soft-launch")
+      )
+    })
+
+    it("a row the reader moved to keeps it", async () => {
+      const { input } = await loading()
+      fireEvent.keyDown(input, { key: "ArrowDown" })
+      fireEvent.keyDown(input, { key: "ArrowUp" })
+      await act(async () => answer([RECORD]))
+      await screen.findByRole("option", { name: "soft-launch" })
+      await act(() => new Promise((resolve) => setTimeout(resolve, 60)))
+      expect(selected()).toHaveAccessibleName("Contrast: Soft")
+    })
+
+    it("a resting mouse does not take it, a moving one does", async () => {
+      await loading()
+      const list = screen.getByRole("option", { name: /Search items for/ })
+      fireEvent.pointerMove(list, { clientX: 5, clientY: 5 })
+      fireEvent.pointerMove(list, { clientX: 5, clientY: 5 })
+      expect(selected()).toHaveAccessibleName("Contrast: Soft")
+      fireEvent.pointerMove(list, { clientX: 5, clientY: 6 })
+      await vi.waitFor(() => expect(selected()).toBe(list))
+    })
+
+    it("a quick Enter waits for the record and changes no setting", async () => {
+      const { input, contrast } = await loading()
+      fireEvent.keyDown(input, { key: "Enter" })
+      await act(() => new Promise((resolve) => setTimeout(resolve, 60)))
+      expect(dialog()).not.toBeNull()
+      await act(async () => answer([RECORD]))
+      await vi.waitFor(() => expect(push).toHaveBeenCalledWith("/items/item-1"))
+      expect(document.documentElement.dataset.contrast).toBe(contrast)
+    })
+
+    it("Enter in the frame the record arrives in opens the record", async () => {
+      const { input, contrast } = await loading()
+      await act(async () => answer([RECORD]))
+      // The highlight has not moved yet.
+      expect(selected()).toHaveAccessibleName("Contrast: Soft")
+      fireEvent.keyDown(input, { key: "Enter" })
+      await vi.waitFor(() => expect(push).toHaveBeenCalledWith("/items/item-1"))
+      expect(document.documentElement.dataset.contrast).toBe(contrast)
+    })
+
+    it("a quick Enter after the whole word runs the setting at once", async () => {
+      const { input } = await loading()
+      fireEvent.change(input, { target: { value: "contrast soft" } })
+      await vi.waitFor(() =>
+        expect(selected()).toHaveAccessibleName("Contrast: Soft")
+      )
+      expect(document.documentElement.dataset.contrast).not.toBe("soft")
+      fireEvent.keyDown(input, { key: "Enter" })
+      await vi.waitFor(() =>
+        expect(document.documentElement.dataset.contrast).toBe("soft")
+      )
+      expect(push).not.toHaveBeenCalled()
+    })
+
+    it("a quick Enter after a hidden word of a setting waits for the record", async () => {
+      const { input } = await loading()
+      const mode = document.documentElement.dataset.mode
+      const before = answer
+      fireEvent.change(input, { target: { value: "night" } })
+      await vi.waitFor(() =>
+        expect(selected()).toHaveAccessibleName("Mode: Light")
+      )
+      await vi.waitFor(() => expect(answer).not.toBe(before))
+      fireEvent.keyDown(input, { key: "Enter" })
+      await act(async () => answer([RECORD]))
+      await vi.waitFor(() => expect(push).toHaveBeenCalledWith("/items/item-1"))
+      expect(document.documentElement.dataset.mode).toBe(mode)
+    })
+
+    it("a quick Enter after part of a word runs the setting when the search never answers", async () => {
+      const { input } = await loading()
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+      try {
+        fireEvent.keyDown(input, { key: "Enter" })
+        await act(async () => vi.advanceTimersByTime(4900))
+        expect(document.documentElement.dataset.contrast).not.toBe("soft")
+        await act(async () => vi.advanceTimersByTime(200))
+        await act(async () => vi.advanceTimersByTime(10))
+        expect(document.documentElement.dataset.contrast).toBe("soft")
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it("a quick Enter still picks the setting when no record matches", async () => {
+      const { input } = await loading()
+      fireEvent.keyDown(input, { key: "Enter" })
+      await act(async () => answer([]))
+      await vi.waitFor(() =>
+        expect(document.documentElement.dataset.contrast).toBe("soft")
+      )
+      expect(push).not.toHaveBeenCalled()
+    })
   })
 
   it("restores focus to the opener when closed with Escape", async () => {

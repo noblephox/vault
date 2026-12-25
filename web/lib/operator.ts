@@ -7,6 +7,7 @@ import { ashyMeta } from "@/lib/ashy-meta"
 import {
   CANONICAL_OPERATOR_HEADER,
   DEFAULT_OPERATOR_NAME,
+  authMethodFrom,
   isIdentityHeader,
   operatorFrom,
   operatorName,
@@ -18,7 +19,8 @@ import {
  *
  * - `public`: no login; `getOperator()` always returns `null`.
  * - `headers`: upstream authenticates and injects `X-Forwarded-User` (or
- *   `ashyMeta.operatorHeader`; no wildcards).
+ *   `ashyMeta.operatorHeader`; no wildcards), optionally with
+ *   `X-Auth-Method` (`sso` means the operator can sign out).
  * - `proxy`: upstream handles `/_auth/login` + `/_auth/logout` cookies (single-host
  *   or scoped `*.domain.com` SSO) and injects `X-Forwarded-User` on verified requests.
  *
@@ -42,6 +44,14 @@ export {
 export async function getOperator(): Promise<string | null> {
   const incoming = await headers()
   return operatorFrom(incoming)
+}
+
+/**
+ * How the proxy authenticated this request (`"sso"`, `"mtls"`, `"token"`, ...),
+ * or `null`. Pass it to `signOutFor()` (`lib/auth.ts`) and `<AshyProvider auth>`.
+ */
+export async function getAuthMethod(): Promise<string | null> {
+  return authMethodFrom(await headers())
 }
 
 /** Returns the verified username, or `"Anonymous"` when no header is present. */

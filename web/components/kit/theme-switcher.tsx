@@ -14,8 +14,10 @@ import {
 } from "@/components/ui/popover"
 import {
   SEGMENTED_IDLE,
+  SEGMENTED_ITEM,
   SEGMENTED_PILL,
   SEGMENTED_SELECTED,
+  SEGMENTED_TRACK,
 } from "@/components/ui/tabs"
 import {
   Tooltip,
@@ -33,8 +35,6 @@ export const MODE_ICON = {
   dark: MoonIcon,
 } as const
 
-const FOCUS =
-  "outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
 // Outside the swatch ring without colliding into neighboring swatches.
 const SWATCH_FOCUS =
   "outline-none focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring focus-visible:outline-solid"
@@ -67,10 +67,20 @@ function useSlidingPill(
       setPill(null)
       return
     }
-    const left = active.offsetLeft
-    const top = active.offsetTop
-    const width = active.offsetWidth
-    const height = active.offsetHeight
+    // Sub-pixel box of the active item in the track's scroll coordinates.
+    // offsetLeft/offsetWidth round to whole pixels: with text-sized items the
+    // pill then misses the item by up to a pixel, and can poke past the
+    // track's end padding, which makes the track scroll.
+    // Divide by the track's scale so a zooming popover doesn't skew it
+    // (offsetHeight is rounded too, so ignore sub-percent differences).
+    const t = track.getBoundingClientRect()
+    const a = active.getBoundingClientRect()
+    const scale = track.offsetHeight ? t.height / track.offsetHeight : 1
+    const k = scale > 0 && Math.abs(scale - 1) > 0.01 ? 1 / scale : 1
+    const left = (a.left - t.left) * k - track.clientLeft + track.scrollLeft
+    const top = (a.top - t.top) * k - track.clientTop + track.scrollTop
+    const width = a.width * k
+    const height = a.height * k
     if (width === 0 || height === 0) return
     setPill((prev) => {
       if (
@@ -182,7 +192,8 @@ function PillRadios<T extends string>({
       aria-label={label}
       onKeyDown={roving.onKeyDown}
       className={cn(
-        "relative isolate grid h-8 w-full items-center gap-0.5 rounded-lg bg-segment-track p-0.5 text-muted-foreground pointer-coarse:h-10",
+        SEGMENTED_TRACK,
+        "relative grid w-full",
         options.length === 2 ? "grid-cols-2" : "grid-cols-3"
       )}
     >
@@ -199,7 +210,7 @@ function PillRadios<T extends string>({
             SEGMENTED_PILL,
             "pointer-events-none absolute top-0 left-0 z-0",
             pill.animate &&
-              "transition-[transform,width,height] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]"
+              "transition-[transform,width,height] duration-150 ease-out"
           )}
         />
       ) : null}
@@ -217,8 +228,8 @@ function PillRadios<T extends string>({
             tabIndex={index === roving.tabStop ? 0 : -1}
             onClick={() => onChange(id)}
             className={cn(
-              "touch-hit relative z-10 inline-flex h-7 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 text-sm font-medium whitespace-nowrap transition-colors duration-100 select-none disabled:cursor-not-allowed aria-disabled:cursor-not-allowed pointer-coarse:h-9",
-              FOCUS,
+              SEGMENTED_ITEM,
+              "z-10 px-2",
               selected
                 ? pill
                   ? "text-foreground"
@@ -301,8 +312,7 @@ export function ThemeSwitcher({ className }: { className?: string }) {
   })
 
   const ModeIcon = MODE_ICON[mode]
-  const activeModeLabel =
-    modes.find((item) => item.id === mode)?.label ?? mode
+  const activeModeLabel = modes.find((item) => item.id === mode)?.label ?? mode
   const triggerLabel = `Appearance (${activeTheme.label}, ${activeModeLabel})`
 
   return (
@@ -409,7 +419,7 @@ export function ThemeSwitcher({ className }: { className?: string }) {
                         color: gray.swatches[swatchMode][colorContrast].ink,
                       }}
                       className={cn(
-                        "touch-hit relative inline-flex size-6 cursor-pointer items-center justify-center rounded-full ring-1 ring-swatch-line transition-transform duration-100 hover:scale-105",
+                        "touch-hit relative inline-flex size-6 cursor-pointer items-center justify-center rounded-full ring-1 ring-swatch-line not-aria-checked:hover:ring-ring",
                         SWATCH_FOCUS,
                         selected &&
                           "ring-2 ring-foreground ring-offset-2 ring-offset-popover focus-visible:outline-offset-4"
@@ -453,7 +463,7 @@ export function ThemeSwitcher({ className }: { className?: string }) {
                           color: gray.swatches[swatchMode][colorContrast].ink,
                         }}
                         className={cn(
-                          "touch-hit relative inline-flex size-6 cursor-pointer items-center justify-center rounded-full ring-1 ring-swatch-line transition-transform duration-100 hover:scale-105",
+                          "touch-hit relative inline-flex size-6 cursor-pointer items-center justify-center rounded-full ring-1 ring-swatch-line not-aria-checked:hover:ring-ring",
                           SWATCH_FOCUS,
                           selected &&
                             "ring-2 ring-foreground ring-offset-2 ring-offset-popover focus-visible:outline-offset-4"
@@ -512,7 +522,7 @@ export function ThemeSwitcher({ className }: { className?: string }) {
                         color: isAsh ? "var(--card)" : ink,
                       }}
                       className={cn(
-                        "touch-hit relative inline-flex size-6 cursor-pointer items-center justify-center rounded-full ring-1 ring-swatch-line transition-transform duration-100 hover:scale-105",
+                        "touch-hit relative inline-flex size-6 cursor-pointer items-center justify-center rounded-full ring-1 ring-swatch-line not-aria-checked:hover:ring-ring",
                         SWATCH_FOCUS,
                         selected &&
                           "ring-2 ring-foreground ring-offset-2 ring-offset-popover focus-visible:outline-offset-4"
@@ -558,7 +568,7 @@ export function ThemeSwitcher({ className }: { className?: string }) {
                           color: isAsh ? "var(--card)" : ink,
                         }}
                         className={cn(
-                          "touch-hit relative inline-flex size-6 cursor-pointer items-center justify-center rounded-full ring-1 ring-swatch-line transition-transform duration-100 hover:scale-105",
+                          "touch-hit relative inline-flex size-6 cursor-pointer items-center justify-center rounded-full ring-1 ring-swatch-line not-aria-checked:hover:ring-ring",
                           SWATCH_FOCUS,
                           selected &&
                             "ring-2 ring-foreground ring-offset-2 ring-offset-popover focus-visible:outline-offset-4"

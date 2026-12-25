@@ -6,6 +6,7 @@
  *
  *   node scripts/kit-map.mjs <name|path>   what a change to this file can reach
  *   node scripts/kit-map.mjs --check       every kit and widget file is in one family and is used
+ *                                          (in a panel built on the kit: in one family)
  */
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs"
 import { dirname, join, relative, resolve, sep } from "node:path"
@@ -202,7 +203,10 @@ function check() {
   for (const path of listed)
     if (!existsSync(join(ROOT, path))) problems.push(`${path}: listed in ${MAP} but missing`)
   const parked = new Set(all.get("Parked") ?? [])
-  for (const path of tracked) {
+  // Unused is a fault only here: a panel (it has the file `ashy.mjs
+  // init-downstream` writes) carries the whole kit and uses what it needs.
+  const isPanel = existsSync(join(ROOT, ".ashy-version.json"))
+  for (const path of isPanel ? [] : tracked) {
     const users = [...(importers.get(join(ROOT, path)) ?? [])]
       .map(rel)
       .filter((p) => layer(p) !== "tests")

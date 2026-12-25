@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { ActionButton } from "@/components/kit/action-button"
 import { LoadingGate } from "@/components/kit/loading-gate"
+import { PageFrame } from "@/components/kit/page-frame"
+import { PageSkeleton } from "@/components/kit/states"
 import { usePendingPhase } from "@/hooks/use-pending-phase"
 import { withMinDuration } from "@/lib/min-duration"
 
@@ -93,7 +95,12 @@ describe("3-tier loading & anti-blink state machine", () => {
 
   it("usePendingPhase enforces minVisibleMs dwell and fadeOutMs exit once shown", async () => {
     const { rerender } = render(
-      <PhaseProbe active={true} delayMs={150} minVisibleMs={350} fadeOutMs={150} />
+      <PhaseProbe
+        active={true}
+        delayMs={150}
+        minVisibleMs={350}
+        fadeOutMs={150}
+      />
     )
     expect(screen.getByTestId("probe")).toHaveAttribute("data-phase", "delayed")
 
@@ -108,7 +115,12 @@ describe("3-tier loading & anti-blink state machine", () => {
       await vi.advanceTimersByTimeAsync(30)
     })
     rerender(
-      <PhaseProbe active={false} delayMs={150} minVisibleMs={350} fadeOutMs={150} />
+      <PhaseProbe
+        active={false}
+        delayMs={150}
+        minVisibleMs={350}
+        fadeOutMs={150}
+      />
     )
     // Must stay visible during dwell
     expect(screen.getByTestId("probe")).toHaveAttribute("data-phase", "visible")
@@ -227,5 +239,56 @@ describe("3-tier loading & anti-blink state machine", () => {
     })
     expect(screen.getByTestId("content")).toBeInTheDocument()
     expect(screen.queryByTestId("skel")).toBeNull()
+  })
+
+  const wait = (ms: number) =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(ms)
+    })
+  const delayOf = (el: Element | null) =>
+    (el as HTMLElement).style.getPropertyValue("--skeleton-delay")
+
+  it("a skeleton that takes another's place goes on where that one was", async () => {
+    const { container, rerender } = render(
+      <PageFrame>
+        <PageSkeleton key="group" />
+      </PageFrame>
+    )
+    await wait(400)
+    rerender(
+      <PageFrame>
+        <PageSkeleton key="page" />
+      </PageFrame>
+    )
+    const skeleton = container.querySelector("[data-slot=page-skeleton]")
+    // Shown since 150ms, so it neither waits nor fades in again.
+    expect(delayOf(skeleton)).toBe("-250ms")
+    expect(container.querySelector("[data-slot=page-ghost] > *")).toBeNull()
+
+    await wait(100)
+    rerender(<PageFrame>The page</PageFrame>)
+    // Its copy counts from the same moment: 350 of the 500ms are over.
+    const ghost = container.querySelector("[data-slot=page-ghost] > *")
+    expect(delayOf(ghost)).toBe("-350ms")
+    await wait(140)
+    expect(container.querySelector("[data-route-phase=holding]")).not.toBeNull()
+    await wait(20)
+    expect(container.querySelector("[data-route-phase=exiting]")).not.toBeNull()
+    await wait(240)
+    expect(container.querySelector("[data-slot=page-ghost] > *")).toBeNull()
+  })
+
+  it("the skeleton the server sent is held too when React swaps it for the page", async () => {
+    const { container, rerender } = render(
+      <PageFrame>
+        <div key="sent" data-slot="page-skeleton" data-served="true" />
+      </PageFrame>
+    )
+    await wait(200)
+    rerender(<PageFrame>The page</PageFrame>)
+    await wait(0)
+    expect(container.querySelector("[data-route-phase=holding]")).not.toBeNull()
+    await wait(560)
+    expect(container.querySelector("[data-route-phase]")).toBeNull()
   })
 })

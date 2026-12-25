@@ -1,5 +1,12 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react"
-import { useState } from "react"
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react"
+import { StrictMode, useState } from "react"
+import { renderToString } from "react-dom/server"
 import { beforeAll, describe, expect, it, vi } from "vitest"
 
 import { DateField, DateTimeField } from "@/components/kit/date-field"
@@ -7,8 +14,12 @@ import { FormBar } from "@/components/kit/form-bar"
 import { useFormErrors } from "@/components/kit/form-errors"
 import { FormField } from "@/components/kit/form-layout"
 import { useFormState } from "@/components/kit/form-state"
+import { SearchInput } from "@/components/kit/search-input"
 import { MultiSelect } from "@/components/kit/multi-select"
+import { SecretField } from "@/components/kit/secret-field"
 import { Field, FieldError } from "@/components/ui/field"
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
+import { Slider } from "@/components/ui/slider"
 import { ApiError, describeError } from "@/lib/api"
 
 const scrolled = vi.fn()
@@ -76,6 +87,46 @@ describe("useFormErrors", () => {
     render(<Editor error={error} />)
     fireEvent.click(screen.getByRole("button", { name: "Save" }))
     expect(screen.getByRole("alert")).toHaveTextContent(describeError(error))
+  })
+
+  it("a refused save with no wrong field focuses the reason, and the next try never drops focus", async () => {
+    function Retry() {
+      const { formRef, otherErrors, fail, reset } = useFormErrors([])
+      return (
+        <form
+          ref={formRef}
+          onSubmit={(event) => {
+            event.preventDefault()
+            fail(new ApiError(500, "The database is down."))
+          }}
+        >
+          <button type="button" onClick={reset}>
+            Try again
+          </button>
+          <FormBar status="Not created yet" errors={otherErrors}>
+            <button type="submit">Save</button>
+          </FormBar>
+        </form>
+      )
+    }
+    render(
+      <StrictMode>
+        <Retry />
+      </StrictMode>
+    )
+    fireEvent.click(screen.getByRole("button", { name: "Save" }))
+    const reason = document.querySelector("[data-slot=form-bar-errors]")
+    expect(reason).toHaveFocus()
+    // Focus on the alert itself would have it read twice.
+    expect(reason).toContainElement(screen.getByRole("alert"))
+    expect(reason).not.toHaveAttribute("role")
+
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }))
+    await waitFor(() =>
+      expect(
+        document.querySelector("[data-slot=form-bar-status]")
+      ).toHaveFocus()
+    )
   })
 })
 
@@ -286,7 +337,7 @@ describe("useFormState", () => {
     fireEvent.change(timeInput, { target: { value: "99:99" } })
     fireEvent.blur(timeInput)
     expect(
-      screen.getByText("A time from 00:00 to 23:59; 02:00 is still set.")
+      screen.getByText("A time from 00:00 to 23:59; 02:00 is still set")
     ).toBeInTheDocument()
 
     type("f-name", "Other Change")
@@ -440,7 +491,7 @@ describe("useFormState", () => {
     expect(onSave).not.toHaveBeenCalled()
     expect(bar()).toBe("1 field to fix: Freeze (UTC)")
     expect(
-      screen.getByText("A time from 00:00 to 23:59; 02:00 is still set.")
+      screen.getByText("A time from 00:00 to 23:59; 02:00 is still set")
     ).toBeInTheDocument()
     expect(document.querySelector("[data-name='freezeAt']")).toHaveAttribute(
       "data-invalid",
@@ -582,7 +633,7 @@ describe("useFormState", () => {
     expect(timeInput).toHaveAttribute("aria-invalid", "true")
     expect(timeInput).toHaveAttribute("aria-describedby", "p1-freeze-note")
     expect(timeInput).toHaveAccessibleDescription(
-      "A time from 00:00 to 23:59; 02:00 is still set."
+      "A time from 00:00 to 23:59; 02:00 is still set"
     )
 
     // Save refusal focuses the HH:MM input, not the valid DateField button.
@@ -828,5 +879,274 @@ describe("useFormState", () => {
       expect.stringContaining("00:00 to 23:59")
     )
     await waitFor(() => expect(bar()).toBe("No changes yet"))
+  })
+})
+
+describe("FormField marks its control", () => {
+  const refused = (ok: boolean) => (ok ? null : "Refused")
+  const marks = (name: string) =>
+    Array.from(
+      document.querySelectorAll<HTMLElement>(
+        `[data-name=${name}] [aria-invalid]`
+      )
+    )
+
+  function Marks() {
+    const [timeError, setTimeError] = useState<string | null>(null)
+    const { form, formRef } = useFormState(
+      { rate: 10, secret: "a", mode: "b", at: "2026-12-19T02:00", name: "" },
+      {
+        rate: { label: "Rate", check: (v) => refused(v > 50) },
+        secret: { label: "Secret", check: (v) => refused(v !== "a") },
+        mode: { label: "Mode", check: (v) => refused(v !== "b") },
+        at: { label: "At", check: (v) => refused(v > "2027") },
+        name: { label: "Name", check: (v) => refused(Boolean(v)) },
+      }
+    )
+    return (
+      <form
+        ref={formRef}
+        onSubmit={(event) => {
+          event.preventDefault()
+          form.check()
+        }}
+      >
+        <FormField form={form} name="rate" id="m-rate">
+          {({ id, value }) => <Slider id={id} value={[value]} />}
+        </FormField>
+        <FormField form={form} name="secret" id="m-secret">
+          {({ id, value }) => (
+            <SecretField id={id} label="Secret" value={value} />
+          )}
+        </FormField>
+        <FormField form={form} name="mode" id="m-mode">
+          {({ id, value }) => (
+            <RadioGroup id={id} value={value}>
+              <RadioGroupItem value="a" aria-label="A" />
+              <RadioGroupItem value="b" aria-label="B" />
+            </RadioGroup>
+          )}
+        </FormField>
+        <FormField form={form} name="at" id="m-at" error={timeError}>
+          {({ id, value, onChange }) => (
+            <DateTimeField
+              id={id}
+              label="At"
+              value={value}
+              onChange={onChange}
+              onTimeErrorChange={setTimeError}
+            />
+          )}
+        </FormField>
+        <FormField form={form} name="name" id="m-name">
+          {({ id, value, onChange, invalid }) => (
+            <input
+              id={id}
+              value={value}
+              aria-invalid={invalid}
+              onChange={(event) => onChange(event.target.value)}
+            />
+          )}
+        </FormField>
+        <button
+          type="button"
+          onClick={() => {
+            form.set("rate", 60)
+            form.set("secret", "b")
+            form.set("mode", "a")
+            form.set("at", "2028-01-01T02:00")
+            form.set("name", "x")
+          }}
+        >
+          Mend
+        </button>
+        <FormBar form={form}>
+          <button type="submit">Save</button>
+        </FormBar>
+      </form>
+    )
+  }
+
+  it("on the part that takes focus, passed `invalid` or not, until the error goes", () => {
+    render(<Marks />)
+    expect(document.querySelector("[aria-invalid]")).toBeNull()
+    fireEvent.click(screen.getByRole("button", { name: "Save" }))
+
+    expect(marks("rate")).toEqual([document.querySelector("input[type=range]")])
+    expect(marks("secret")).toEqual([document.getElementById("m-secret")])
+    expect(marks("mode")).toEqual(screen.getAllByRole("radio"))
+    expect(marks("at")).toHaveLength(2)
+    expect(marks("name")).toEqual([document.getElementById("m-name")])
+    for (const el of document.querySelectorAll("[aria-invalid]"))
+      expect(el).toHaveAttribute("aria-invalid", "true")
+
+    // The bar leads to each: the group to its chosen option.
+    fireEvent.click(screen.getByRole("button", { name: "Rate" }))
+    expect(document.querySelector("input[type=range]")).toHaveFocus()
+    fireEvent.click(screen.getByRole("button", { name: "Mode" }))
+    expect(screen.getByRole("radio", { name: "B" })).toHaveFocus()
+
+    fireEvent.click(screen.getByRole("button", { name: "Mend" }))
+    expect(document.querySelector("[aria-invalid]")).toBeNull()
+  })
+
+  it("not where the control marks its own wrong half", () => {
+    render(<Marks />)
+    const time = screen.getByRole("textbox", { name: "At time, HH:MM" })
+    fireEvent.change(time, { target: { value: "25:99" } })
+    fireEvent.blur(time)
+    expect(marks("at")).toEqual([time])
+  })
+
+  it("Slider puts its own aria-invalid on the range input", () => {
+    const { rerender } = render(<Slider value={[1]} aria-invalid />)
+    const input = document.querySelector("input[type=range]")
+    expect(Array.from(document.querySelectorAll("[aria-invalid]"))).toEqual([
+      input,
+    ])
+    rerender(<Slider value={[1]} aria-invalid={false} />)
+    expect(document.querySelector("[aria-invalid]")).toBeNull()
+  })
+})
+
+describe("text typed before hydration", () => {
+  const saved = {
+    name: "alpha",
+    due: "2026-12-06T06:00",
+    note: "First line",
+    token: "tok_1",
+  }
+  function EarlyForm() {
+    const { form, formRef } = useFormState(saved, {
+      name: { label: "Name" },
+      due: { label: "Due" },
+      note: { label: "Note" },
+      token: { label: "Token" },
+    })
+    return (
+      <form ref={formRef} aria-label="Early">
+        <input
+          type="text"
+          aria-label="Name"
+          value={form.draft.name}
+          onChange={(event) => form.set("name", event.target.value)}
+        />
+        <DateTimeField
+          id="due"
+          label="Due"
+          value={form.draft.due}
+          onChange={(value) => form.set("due", value)}
+        />
+        <textarea
+          aria-label="Note"
+          value={form.draft.note}
+          onChange={(event) => form.set("note", event.target.value)}
+        />
+        <SecretField id="token" label="token" value={form.draft.token} />
+        <output>{JSON.stringify(form.changes)}</output>
+        <button type="button" onClick={form.discard}>
+          Discard
+        </button>
+      </form>
+    )
+  }
+  const ui = (
+    <StrictMode>
+      <EarlyForm />
+    </StrictMode>
+  )
+  const changes = () => JSON.parse(screen.getByRole("status").textContent!)
+
+  it("counts as an edit, in a filled textarea too, and can be discarded", async () => {
+    const consoleError = vi.spyOn(console, "error")
+    const container = document.createElement("div")
+    document.body.append(container)
+    container.innerHTML = renderToString(ui)
+    const name = screen.getByLabelText<HTMLInputElement>("Name")
+    const note = screen.getByLabelText<HTMLTextAreaElement>("Note")
+    // A password manager's fill of the read-only secret is no edit.
+    container.querySelector<HTMLInputElement>("#token")!.value = "filled"
+    name.value = "alpha-two"
+    screen.getByLabelText<HTMLInputElement>("Due time, HH:MM").value = "0930"
+    note.value = "First line, more"
+    note.focus()
+    note.setSelectionRange(3, 3)
+    render(ui, { container, hydrate: true })
+
+    await waitFor(() => expect(changes()).toHaveLength(3))
+    expect(changes()).toEqual([
+      { name: "name", label: "Name", from: "alpha", to: "alpha-two" },
+      {
+        name: "due",
+        label: "Due",
+        from: "2026-12-06T06:00",
+        to: "2026-12-06T09:30",
+      },
+      {
+        name: "note",
+        label: "Note",
+        from: "First line",
+        to: "First line, more",
+      },
+    ])
+    expect(name.value).toBe("alpha-two")
+    expect(note.value).toBe("First line, more")
+    expect(note.selectionStart).toBe(3)
+
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }))
+    expect(changes()).toEqual([])
+    expect(name.value).toBe("alpha")
+    expect(note.value).toBe("First line")
+    expect(consoleError).not.toHaveBeenCalled()
+    consoleError.mockRestore()
+    container.remove()
+  })
+
+  it("counts a search box inside a form once, though both hand it over", async () => {
+    const heard = vi.fn()
+    function SearchForm() {
+      const { form, formRef } = useFormState(
+        { query: "" },
+        { query: { label: "Query" } }
+      )
+      return (
+        <form ref={formRef}>
+          <SearchInput
+            aria-label="Find"
+            value={form.draft.query}
+            onChange={(value) => {
+              heard(value)
+              form.set("query", value)
+            }}
+          />
+          <output>{JSON.stringify(form.changes)}</output>
+        </form>
+      )
+    }
+    const search = (
+      <StrictMode>
+        <SearchForm />
+      </StrictMode>
+    )
+    const container = document.createElement("div")
+    document.body.append(container)
+    container.innerHTML = renderToString(search)
+    const field = screen.getByLabelText<HTMLInputElement>("Find")
+    field.value = "audit"
+    field.focus()
+    field.setSelectionRange(2, 2)
+    render(search, { container, hydrate: true })
+
+    await waitFor(() => expect(changes()).toHaveLength(1))
+    expect(heard.mock.calls).toEqual([["audit"]])
+    expect(field.value).toBe("audit")
+    expect(field.selectionStart).toBe(2)
+    container.remove()
+  })
+
+  it("changes nothing in a form nobody typed into", async () => {
+    render(ui)
+    await act(async () => {})
+    expect(changes()).toEqual([])
   })
 })

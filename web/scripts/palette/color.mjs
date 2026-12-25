@@ -178,3 +178,41 @@ export function mixOklab(a, b, t = 0.5) {
   const h = ((Math.atan2(m[2], m[1]) * 180) / Math.PI + 360) % 360
   return [m[0], c, c < 1e-6 ? a[2] : h]
 }
+
+/** How red-blind and green-blind readers see linear sRGB (Machado 2009). */
+const BLIND = {
+  protan: [
+    [0.152286, 1.052583, -0.204868],
+    [0.114503, 0.786281, 0.099216],
+    [-0.003882, -0.048116, 1.051998],
+  ],
+  deutan: [
+    [0.367322, 0.860646, -0.227968],
+    [0.280085, 0.672501, 0.047413],
+    [-0.01182, 0.04294, 0.968881],
+  ],
+}
+
+/** The OKLab distance of two colours to the reader who parts them least. */
+export function blindDistance(a, b) {
+  const seen = (colour, matrix) => {
+    const rgb = linearRgb(colour)
+    const [r, g, bl] = matrix.map((row) =>
+      Math.max(0, row.reduce((sum, x, i) => sum + x * rgb[i], 0))
+    )
+    const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * bl)
+    const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * bl)
+    const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * bl)
+    return [
+      0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+      1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+      0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+    ]
+  }
+  return Math.min(
+    ...Object.values(BLIND).map((matrix) => {
+      const [x, y] = [seen(a, matrix), seen(b, matrix)]
+      return Math.hypot(...x.map((v, i) => v - y[i]))
+    })
+  )
+}

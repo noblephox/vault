@@ -520,57 +520,56 @@ export function CredentialEditorDialog({
                               />
                             </Field>
                             <Field orientation="horizontal">
-                              <FieldContent>
-                                <FieldLabel htmlFor={`${id}-gen-upper`}>
-                                  Uppercase (A-Z)
-                                </FieldLabel>
-                              </FieldContent>
                               <Switch
                                 id={`${id}-gen-upper`}
                                 checked={genUppercase}
                                 onCheckedChange={setGenUppercase}
                               />
-                            </Field>
-                            <Field orientation="horizontal">
                               <FieldContent>
-                                <FieldLabel htmlFor={`${id}-gen-digits`}>
-                                  Digits (0-9)
+                                <FieldLabel htmlFor={`${id}-gen-upper`}>
+                                  Uppercase (A-Z)
                                 </FieldLabel>
                               </FieldContent>
+                            </Field>
+                            <Field orientation="horizontal">
                               <Switch
                                 id={`${id}-gen-digits`}
                                 checked={genDigits}
                                 onCheckedChange={setGenDigits}
                               />
-                            </Field>
-                            <Field orientation="horizontal">
                               <FieldContent>
-                                <FieldLabel htmlFor={`${id}-gen-sym`}>
-                                  Symbols (!@#)
+                                <FieldLabel htmlFor={`${id}-gen-digits`}>
+                                  Digits (0-9)
                                 </FieldLabel>
                               </FieldContent>
+                            </Field>
+                            <Field orientation="horizontal">
                               <Switch
                                 id={`${id}-gen-sym`}
                                 checked={genSymbols}
                                 onCheckedChange={setGenSymbols}
                               />
-                            </Field>
-                            <Field orientation="horizontal">
                               <FieldContent>
-                                <FieldLabel htmlFor={`${id}-gen-amb`}>
-                                  Exclude ambiguous (O0l1I)
+                                <FieldLabel htmlFor={`${id}-gen-sym`}>
+                                  Symbols (!@#)
                                 </FieldLabel>
                               </FieldContent>
+                            </Field>
+                            <Field orientation="horizontal">
                               <Switch
                                 id={`${id}-gen-amb`}
                                 checked={genNoAmbiguous}
                                 onCheckedChange={setGenNoAmbiguous}
                               />
+                              <FieldContent>
+                                <FieldLabel htmlFor={`${id}-gen-amb`}>
+                                  Exclude ambiguous (O0l1I)
+                                </FieldLabel>
+                              </FieldContent>
                             </Field>
                             <Button
                               type="button"
                               variant="outline"
-                              size="sm"
                               onClick={handleGeneratePassword}
                             >
                               <DicesIcon data-icon="inline-start" aria-hidden />
@@ -644,7 +643,6 @@ export function CredentialEditorDialog({
                             key={tag}
                             type="button"
                             variant="outline"
-                            size="xs"
                             disabled={saving}
                             onClick={() => addQuickTag(tag)}
                           >

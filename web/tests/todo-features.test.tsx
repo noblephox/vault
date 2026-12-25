@@ -87,13 +87,17 @@ describe("usePoll & useLive keepPreviousData", () => {
     )
     await waitFor(() => expect(result.current.data).toBe("page-1"))
 
+    expect(result.current.loading).toBe(false)
+
     rerender({ k: "b" })
-    // Previous data stays mounted while "b" is in flight.
+    // Previous data stays mounted while "b" is in flight, and says so at once.
     expect(result.current.data).toBe("page-1")
     expect(result.current.initial).toBe(false)
+    expect(result.current.loading).toBe(true)
 
     act(() => resolveSecond("page-2"))
     await waitFor(() => expect(result.current.data).toBe("page-2"))
+    expect(result.current.loading).toBe(false)
   })
 
   it("useLive with keepPreviousData keeps SSR seed while first filter change loads", async () => {
@@ -160,6 +164,21 @@ describe("Meter variant='inline' & MeterStack", () => {
     expect(screen.getByText("64%")).toBeInTheDocument()
     expect(screen.getByText("120%")).toHaveClass("text-warn-label")
     expect(screen.getByText("Memory")).not.toHaveClass("w-8")
+  })
+
+  it("turns amber only from warnAt: a full meter without it stays neutral", () => {
+    render(
+      <>
+        <Meter label="Sample rate" value={100} max={100} />
+        <Meter label="CPU" value={100} max={100} warnAt={0.85} />
+      </>
+    )
+    const [rate, cpu] = screen.getAllByRole("meter")
+    expect(rate.firstElementChild).toHaveClass("bg-chart-value")
+    expect(cpu.firstElementChild).toHaveClass("bg-chart-warn")
+    const [rateValue, cpuValue] = screen.getAllByText("100%")
+    expect(rateValue).not.toHaveClass("text-warn-label")
+    expect(cpuValue).toHaveClass("text-warn-label")
   })
 })
 
@@ -289,7 +308,7 @@ describe("DateField clearable & DateRangeField", () => {
 
     // GEN-98: Mobile preset rail uses a compact horizontal wrapping strip.
     const presetsStrip = document.querySelector('[data-slot="calendar-presets"]')
-    expect(presetsStrip).toHaveClass("flex-row", "flex-wrap")
+    expect(presetsStrip).toHaveClass("grid", "grid-cols-3")
 
     const day20 = document.querySelector<HTMLButtonElement>(
       'button[data-day="2026-11-20"]'
@@ -437,12 +456,12 @@ describe("REVIEW.md Pass #10 structural fixes", () => {
       "align-middle"
     )
     expect(container.querySelector('[data-slot="number-field"]')).toHaveClass(
-      "w-40"
+      "w-(--number-field-w)"
     )
     const section = container.querySelector("section")
     expect(section).toHaveClass("grid-cols-[minmax(0,1fr)]")
     expect(section).toHaveClass("content-start")
-    expect(section).toHaveClass("gap-3")
+    expect(section).toHaveClass("gap-2")
     expect(section).not.toHaveClass("grid-rows-[auto_minmax(0,1fr)]")
   })
 

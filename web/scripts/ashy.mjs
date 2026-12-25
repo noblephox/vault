@@ -159,8 +159,13 @@ export function buildManifest(rootDir, options = {}) {
   }
 }
 
+/** A project built on the kit, not the kit's own repository. */
+const isPanel = (rootDir) =>
+  existsSync(path.join(rootDir, DOWNSTREAM_VERSION_FILE))
+
 /**
- * Compare a recorded manifest against the live files in `rootDir`.
+ * Compare a recorded manifest against the live files in `rootDir`. A panel
+ * keeps files of its own beside the kit's (lib/items-api.ts): not drift.
  */
 export function diffAgainstManifest(rootDir, manifest) {
   const recorded = manifest?.files ?? {}
@@ -183,7 +188,7 @@ export function diffAgainstManifest(rootDir, manifest) {
     }
   }
 
-  for (const rel of [...currentKeys].sort()) {
+  for (const rel of isPanel(rootDir) ? [] : [...currentKeys].sort()) {
     if (!recordedKeys.has(rel)) {
       added.push(rel)
     }
@@ -214,7 +219,9 @@ export function verifyManifest(rootDir, manifestPath = path.join(rootDir, MANIFE
 
   const manifest = JSON.parse(readFileSync(manifestPath, "utf8"))
   const expectedVersion = readPackageVersion(rootDir)
-  const versionMatch = manifest.version === expectedVersion
+  // A panel's package.json carries the panel's own version, not the kit's.
+  const versionMatch =
+    manifest.version === expectedVersion || isPanel(rootDir)
   const diff = diffAgainstManifest(rootDir, manifest)
   return {
     ok: versionMatch && diff.clean,
@@ -441,7 +448,7 @@ function main(argv) {
         `Update available: v${localVersion} -> ${latest.tag} (${latest.url})`
       )
       console.log(
-        `Run \`git fetch ashy --tags && npm run ashy:diff -- ashy/${latest.tag}\` to review changes.`
+        `Run \`git fetch ashy && npm run ashy:diff -- ashy/${latest.tag}\` to review changes.`
       )
     } else if (cmp === 0) {
       console.log(`Remote release (${repo}): up to date (${latest.tag}).`)

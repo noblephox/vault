@@ -254,3 +254,58 @@ describe("fromProxy and operatorFrom (S3)", () => {
     expect(operatorName("  alice  ")).toBe("alice")
   })
 })
+
+describe("authMethodFrom (X-Auth-Method)", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it("reads the method only behind the proxy secret, lowercased and validated", async () => {
+    const { authMethodFrom } = await import("@/lib/proxy-trust")
+    vi.stubEnv("AUTH_MODE", "headers")
+    vi.stubEnv("PROXY_SECRET", "s3cret")
+    const sec = { "X-Proxy-Secret": "s3cret" }
+    expect(authMethodFrom(h({ ...sec, "X-Auth-Method": "SSO" }))).toBe("sso")
+    expect(authMethodFrom(h({ ...sec, "X-Auth-Method": "mtls" }))).toBe("mtls")
+    expect(authMethodFrom(h({ "X-Auth-Method": "sso" }))).toBeNull()
+    expect(
+      authMethodFrom(h({ ...sec, "X-Auth-Method": "sso, mtls" }))
+    ).toBeNull()
+    expect(authMethodFrom(h({ ...sec }))).toBeNull()
+    vi.stubEnv("AUTH_MODE", "public")
+    expect(authMethodFrom(h({ ...sec, "X-Auth-Method": "sso" }))).toBeNull()
+  })
+})
+
+describe("signOutFor", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it("offers sign-out per request: always in proxy mode, only for SSO sessions in headers mode", async () => {
+    const { getAuthConfig, signOutFor } = await import("@/lib/auth")
+    vi.stubEnv("AUTH_MODE", "headers")
+    vi.stubEnv("AUTH_LOGIN_URL", "")
+    const headersAuth = getAuthConfig()
+    expect(signOutFor(headersAuth, "mtls")).toBeNull()
+    expect(signOutFor(headersAuth, null)).toBeNull()
+    expect(signOutFor(headersAuth, "sso")).toMatchObject({
+      logoutEndpoint: "/_auth/logout",
+      afterLogout: "reload",
+    })
+    vi.stubEnv("AUTH_LOGIN_URL", "https://auth.example.com/login")
+    expect(signOutFor(getAuthConfig(), "sso")).toMatchObject({
+      afterLogout: "login",
+      loginUrl: "https://auth.example.com/login",
+    })
+
+    vi.stubEnv("AUTH_MODE", "proxy")
+    vi.stubEnv("AUTH_LOGIN_URL", "")
+    expect(signOutFor(getAuthConfig(), null)).toMatchObject({
+      afterLogout: "login",
+      loginUrl: "/login",
+    })
+    vi.stubEnv("AUTH_MODE", "public")
+    expect(signOutFor(getAuthConfig(), "sso")).toBeNull()
+  })
+})

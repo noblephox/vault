@@ -18,9 +18,7 @@ describe("layouts-1 structural fixes", () => {
     const { container: noActions } = render(
       <PageHeader title="Overview" description="Live fleet health" />
     )
-    const innerNoActions = noActions.querySelector("header > div")!
-    expect(innerNoActions.className).toContain("grid-cols-[minmax(0,1fr)]")
-    expect(innerNoActions.className).not.toContain("grid-cols-[minmax(0,1fr)_auto]")
+    expect(noActions.querySelector('[data-slot="title-row"]')).toBeNull()
     expect(noActions.innerHTML).not.toContain("row-start-3")
     expect(noActions.innerHTML).not.toContain("row-start-4")
 
@@ -39,10 +37,9 @@ describe("layouts-1 structural fixes", () => {
     const actionsSlot = multiActions.querySelector<HTMLElement>(
       '[data-slot="page-actions"]'
     )!
-    expect(actionsSlot.className).toContain(
-      "@max-[56rem]/page:has-[>*:nth-child(2)]:row-start-auto"
-    )
-    expect(actionsSlot.className).not.toContain("row-start-4")
+    // Beside the title while the line fits: wrapping decides, not the page's width.
+    expect(actionsSlot.parentElement).toHaveClass("flex-wrap")
+    expect(actionsSlot.className).not.toContain("/page:")
 
     const { container: sec } = render(
       <Section title="Signals">
@@ -53,7 +50,7 @@ describe("layouts-1 structural fixes", () => {
     const section = sec.querySelector("section")!
     expect(section).toHaveClass("grid-cols-[minmax(0,1fr)]")
     expect(section).toHaveClass("content-start")
-    expect(section).toHaveClass("gap-3")
+    expect(section).toHaveClass("gap-2")
     expect(section).not.toHaveClass("grid-rows-[auto_minmax(0,1fr)]")
   })
 
@@ -159,7 +156,7 @@ describe("layouts-1 structural fixes", () => {
     expect(emptyList.firstChild).toBeNull()
   })
 
-  it("FIX-13A & FIX-15A: CardGrid defaults to 19rem auto-fill with --card-gap and tightens to 8px for density='entries'", () => {
+  it("FIX-13A & FIX-15A: CardGrid defaults to 19rem auto-fill with --card-gap; density='entries' stands 8px apart", () => {
     const { container } = render(
       <>
         <CardGrid>
@@ -179,13 +176,10 @@ describe("layouts-1 structural fixes", () => {
     expect(defaultGrid.className).toContain("[--card-min:19rem]")
     expect(defaultGrid.className).toContain("auto-fill")
     expect(defaultGrid.className).not.toContain("auto-fit")
-    expect(defaultGrid.className).toContain("gap-(--card-gap)")
-    expect(defaultGrid.className).toContain(
-      "[&:has(>[data-slot=link-card])]:[--card-gap:0.5rem]"
-    )
+    expect(defaultGrid.className).toContain("[--grid-gap:var(--card-gap)]")
 
     expect(entriesGrid.getAttribute("data-density")).toBe("entries")
-    expect(entriesGrid.className).toContain("[--card-gap:0.5rem]")
+    expect(entriesGrid.className).toContain("[--grid-gap:0.5rem]")
   })
 
   it("FIX-20: SplitRow stretches asymmetric columns with --card-gap, CardStack balances nested section margins, and DefinitionList applies className to its outer wrapper", () => {
@@ -233,5 +227,17 @@ describe("layouts-1 structural fixes", () => {
     expect(outer.className).toContain("@container")
     const dl = outer.querySelector("dl")!
     expect(dl.className).not.toContain("custom-dl-wrapper")
+  })
+
+  it("a value too long for a phone's column breaks after its @, _ or -, a short one never", () => {
+    const parts = (value: string) => {
+      const { container } = render(
+        <Definition label="Value">{value}</Definition>
+      )
+      return container.querySelector("dd")!.innerHTML.split("<wbr>")
+    }
+    expect(parts("billing@example.com")).toEqual(["billing@", "example.com"])
+    expect(parts("settlement_core_1")).toEqual(["settlement_", "core_", "1"])
+    expect(parts("settlement_core1")).toEqual(["settlement_core1"])
   })
 })

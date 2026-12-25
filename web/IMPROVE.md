@@ -58,7 +58,7 @@ Use this flow when the bug lives in **runtime code, CSS, accessibility, security
 
 1. **Triage & confirm boundary:** Verify the faulty file is inside the kit-owned paths listed in `ashy.manifest.json`.
 2. **Reproduce neutrally in Ashy:**
-   - Write a failing unit test (`tests/*.test.ts(x)`) or Playwright check (`e2e/*.spec.ts`), OR reproduce the exact state on the domain-neutral `/demo` showcase — never paste proprietary domain data or internal names (checked by `tests/neutrality.test.ts`).
+   - Write a failing unit test (`tests/*.test.ts(x)`, or `tests/showcase/` when it needs the demo, the docs or an example: a panel deletes that folder with them) or Playwright check (`e2e/*.spec.ts`), OR reproduce the exact state on the domain-neutral `/demo` showcase — never paste proprietary domain data or internal names (checked by `tests/showcase/neutrality.test.ts`).
 3. **Implement the minimal, backwards-compatible fix:**
    - Fix the root cause in `components/kit/*`, `components/ui/*`, `hooks/*`, `lib/*`, `app/kit.css`, `scripts/palette/spec.mjs` (never `app/themes.css`: it is generated), `app/api/[...path]/route.ts`, `proxy.ts`, or `eslint.config.mjs`.
    - If you edited a `components/ui/*` file, mark the change with a `// Local edit:` comment so future `npx shadcn@latest add --diff` checks preserve it.
@@ -151,7 +151,10 @@ When creating a new project from the `noblephox/ashy` template:
 2. *(Optional)* Add `noblephox/ashy` as a read-only git remote so you can inspect or cherry-pick kit releases directly:
    ```bash
    git remote add ashy git@github.com:noblephox/ashy.git
-   git fetch ashy --tags
+   # The kit's tags land under ashy/ (ashy/vX.Y.Z), apart from your own.
+   git config remote.ashy.tagOpt --no-tags
+   git config --add remote.ashy.fetch '+refs/tags/*:refs/tags/ashy/*'
+   git fetch ashy
    ```
 
 ### Checking for & Applying Kit Updates in a Downstream Project
@@ -162,12 +165,12 @@ When creating a new project from the `noblephox/ashy` template:
    ```
 2. Fetch the release tag and inspect only kit-owned changes:
    ```bash
-   git fetch ashy --tags
+   git fetch ashy
    npm run ashy:diff -- ashy/vX.Y.Z
    ```
-3. Review `CHANGELOG.md` for `vX.Y.Z` (especially any breaking notes or newly added kit files).
-4. Bring the updated kit files into your downstream branch (via `git checkout ashy/vX.Y.Z -- <changed-kit-files>` or cherry-picking the kit commits — never overwriting your project's `lib/ashy-meta.ts`, `kit.config.ts`, or `app/ashy.css` unless intentionally adopting a schema update).
-5. Update `.ashy-version.json` to match `ashy/vX.Y.Z`'s `ashy.manifest.json`, then run your project's `npm run typecheck`, `npm run lint`, `npm test`, and `npm run build`.
+3. Review `CHANGELOG.md` for `vX.Y.Z` (especially any breaking notes or newly added kit files). `next.config.ts` is a kit file: a panel that keeps its own must take over new options by hand. Since the line for a page on its way (`PageOpening`) that is `instrumentationClientInject: ["./lib/page-opening.ts"]`; without it the panel works, without the line.
+4. Bring the updated kit files into your downstream branch (via `git checkout ashy/vX.Y.Z -- <changed-kit-files>` or cherry-picking the kit commits; the kit's tests go with them: `git checkout ashy/vX.Y.Z -- tests ':!tests/showcase'` — never overwriting your project's `lib/ashy-meta.ts`, `kit.config.ts`, or `app/ashy.css` unless intentionally adopting a schema update).
+5. Pin the new version (`git checkout ashy/vX.Y.Z -- ashy.manifest.json && node scripts/ashy.mjs init-downstream`), then run `npm run ashy:verify` and your project's `npm run typecheck`, `npm run lint`, `npm test`, and `npm run build`.
 
 ---
 
@@ -184,4 +187,4 @@ GitHub Actions (free tier) validates every PR and `v*` tag push on `noblephox/as
 - `cmp AGENTS.md CLAUDE.md && cmp AGENTS.md GEMINI.md`
 - On `v*` tags: checks tag matches `package.json` version
 - `npm run serve:build` (builds standalone `.next-serve/standalone/`)
-- Playwright 3-project matrix (`desktop`, `phone`, `webkit`: layout, table/cell geometry, accessibility on every route)
+- Playwright matrix (`desktop` in four parts, `phone` in two, `webkit`, side by side: layout, table/cell geometry, accessibility on every route)

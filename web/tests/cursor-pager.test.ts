@@ -32,6 +32,15 @@ describe("useCursorPager", () => {
     expect(result.current).toMatchObject({ cursor: null, page: 1, offset: 0 })
   })
 
+  it("a second press before the page came does not count its rows twice", () => {
+    const { result } = renderHook(() => useCursorPager("a"))
+    act(() => result.current.next("c2", 50))
+    act(() => result.current.next("c2", 50))
+    expect(result.current).toMatchObject({ cursor: "c2", page: 2, offset: 50 })
+    act(() => result.current.prev())
+    expect(result.current).toMatchObject({ cursor: null, page: 1, offset: 0 })
+  })
+
   it("ignores a missing next cursor (last page)", () => {
     const { result } = renderHook(() => useCursorPager("a"))
     act(() => result.current.next(null, 50))

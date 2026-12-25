@@ -8,6 +8,7 @@ when editing one, copy the exact change to the other two in the same commit.
 
 ## Read First
 
+- **[VISION.md](./VISION.md)** — Where the project is going and how to decide what the rulebooks leave open.
 - **[docs/DESIGN_GUIDELINES.md](./docs/DESIGN_GUIDELINES.md)** — Typography, fonts, sizes,
   buttons, labels, badges, tables, forms, states, motion, and accessibility rules.
 - **[docs/COLOR.md](./docs/COLOR.md)** & **[.agents/skills/ashy-color/SKILL.md](./.agents/skills/ashy-color/SKILL.md)** —
@@ -28,7 +29,7 @@ when editing one, copy the exact change to the other two in the same commit.
   Layers, component families, their invariants and guards; and the procedure for fixing the kit itself
   (reproduce, place, scope with `npm run kit:map -- <name>`, guard, fix at the owner, record in `CHANGELOG.md`).
 - **[.agents/skills/ashy-iterate/SKILL.md](./.agents/skills/ashy-iterate/SKILL.md)** —
-  9-step multi-agent QA/polish iteration workflow (scoped read-only researchers -> fixer convergence -> interactive `/studio` workbench with checkboxes, options, comments & JSON export -> targeted implementation).
+  The autonomous polish loop (`npm run polish`): researchers -> skeptic -> one fix at a time with before/after pictures -> open questions settled from `VISION.md`, scope by scope from colour to motion.
 - **`/studio`** (`components/studio/studio.tsx`, `app/studio/`) — the scratch page for judging a look in the
   real app: build Specimens and tweaks there while deciding, never in a chat mock. It is **empty in every
   commit**: `npm run studio:reset` before committing; `npm run studio:check` (and CI) fails otherwise.
@@ -54,22 +55,24 @@ when editing one, copy the exact change to the other two in the same commit.
   `eslint.config.mjs`. Use `LinkButton`, `RowLink`, `EntityChip`, `Button render={<Link />} nativeButton={false}`,
   `SelectField`, `DateField`, `NumberField`, `RadioGroup`, `Slider`, `SearchInput`, `ConfirmDialog`, `Dialog`, and `lib/format.ts`. Always pair `useLeaveGuard` with
   `<LeaveGuardDialog guard={guard} />`.
-- **Filters & async feedback**: use `FilterBar` for standard pill filters, `QueryFilters` (`lib/filter-engine.ts`) for structured operator/range/negation queries, `ActionButton`/`useActionBusy` for click mutations, and `usePendingPhase`/`LoadingGate` for inline refreshes (never flash spinners < 150ms). Isolate list skeletons in `(list)` route groups (`items/(list)/loading.tsx`).
+- **Filters & async feedback**: use `FilterBar` for standard pill filters, `QueryFilters` (`lib/filter-engine.ts`) for structured operator/range/negation queries, `ActionButton`/`useActionBusy` for click mutations, and `usePendingPhase`/`LoadingGate` for inline refreshes (never flash spinners < 150ms). Isolate list skeletons in `(list)` route groups (`items/(list)/loading.tsx`). Pass the filter bar to what it filters (`filters` on a table or `CardList`, `<Filtered by={filterBar}>` around the rest), never as a block beside it (enforced by ESLint).
 - **Keep pure server config separated**: edit `lib/ashy-meta.ts` for runtime metadata so server
   routes and `lib/utils.ts` (`cn`) never import React or `lucide-react`.
 - **Auth & Security**: Ashy owns UI, safe redirects, and proxy-boundary trust only (upstream
   owns user verification and session cookies; see `docs/AUTH.md`). Supports 4 `AUTH_MODE` flows
   (`public`, `headers` default, `proxy`, and `proxy` + `AUTH_SCOPE` SSO), reads strictly
-  `X-Ashy-Username` (no wildcards, defaulting to `"Anonymous"` when absent;
+  `X-Forwarded-User` (no wildcards, defaulting to `"Anonymous"` when absent;
   group checks are opt-in only), disables cross-origin auth endpoints by default
   (`AUTH_ALLOW_CROSS_ORIGIN=1` opt-in), ships `app/login/page.tsx` + `<LoginScreen>` (60px logo, no
-  subtitle), `<OperatorBadge>` logout menu (`logoutEndpoint` / `onLogout`), and
-  `<AshyProvider auth={auth}>` `401` redirects in `proxy` mode. `PROXY_SECRET` fails closed in
+  subtitle), `<OperatorBadge>` logout menu (`logoutEndpoint` / `onLogout`; wire it with
+  `signOutFor(auth, await getAuthMethod())`, which in `headers` mode offers Sign out only when the
+  proxy sends `X-Auth-Method: sso` and then reloads), and `<AshyProvider auth={{ ...auth, method }}>`
+  `401` handling (redirect in `proxy` mode, one reload for `headers`-mode SSO sessions). `PROXY_SECRET` fails closed in
   production (`lib/proxy-trust.ts`); sanitize data-supplied URLs with `safeHref()`; keep CSP
   nonces wired through `proxy.ts` and `app/layout.tsx`.
 - **Hydration & formatting**: never call `Date.now()` or `.toLocaleString()` during render; use
   `AshyProvider` / `useNow()` and `lib/format.ts`.
-- **Lean copyable examples & dashboard widgets**: `components/examples/*` holds short (~15–125 LOC), self-contained
+- **Lean copyable examples & dashboard widgets**: `components/examples/*` holds short, self-contained
   snippets; full interactive demo screens live under `app/demo/(ashy)/_components/`; reusable dashboard
   widgets (`KpiCard`, `KpiStrip`, `ChartCard`, `SeriesChart`, `DonutChart`, `GaugeChart`, `TreeList`, live
   telemetry, feeds) live under `components/widgets/` (Layer 3.5 above `components/kit/`, gallery at `/widgets`).

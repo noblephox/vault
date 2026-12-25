@@ -5,6 +5,7 @@ import { useMemo, useState } from "react"
 import { CopyButton } from "@/components/kit/copy-button"
 import { NumberField } from "@/components/kit/number-field"
 import { Segmented } from "@/components/kit/segmented"
+import { Field, FieldLabel } from "@/components/ui/field"
 import { Switch } from "@/components/ui/switch"
 
 /** One knob: a set of choices, an on/off, or a number. */
@@ -54,13 +55,26 @@ export function useTweaks<const T extends Record<string, Tweak>>(schema: T) {
   const panel = (
     <aside
       data-slot="studio-tweaks"
-      className="grid gap-4 surface p-4"
+      className="grid gap-4 surface p-(--surface-pad)"
       aria-label="Tweaks"
     >
       <div className="grid gap-3">
         {Object.entries(schema).map(([key, tweak]) => {
           const id = `tweak-${key}`
           const value = state[key]
+          if (typeof value === "boolean")
+            return (
+              <Field key={key} orientation="horizontal" className="min-h-8 py-1.5">
+                <Switch
+                  id={id}
+                  checked={value}
+                  onCheckedChange={(next) => set(key, next)}
+                />
+                <FieldLabel htmlFor={id} className="font-normal">
+                  {tweak.label}
+                </FieldLabel>
+              </Field>
+            )
           return (
             <div
               key={key}
@@ -80,13 +94,7 @@ export function useTweaks<const T extends Record<string, Tweak>>(schema: T) {
                     label: option,
                   }))}
                 />
-              ) : typeof tweak.value === "boolean" ? (
-                <Switch
-                  aria-labelledby={id}
-                  checked={Boolean(value)}
-                  onCheckedChange={(next) => set(key, next)}
-                />
-              ) : (
+              ) : typeof tweak.value === "boolean" ? null : (
                 <NumberField
                   aria-labelledby={id}
                   className="w-32"

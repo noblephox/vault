@@ -5,6 +5,8 @@ import { getAuthMode } from "@/lib/auth"
 import { capped } from "@/lib/body-limit"
 import {
   PROXY_SECRET_HEADER,
+  authMethodFrom,
+  authMethodHeader,
   fromProxy,
   isIdentityHeader,
   operatorFrom,
@@ -22,7 +24,7 @@ import {
  * browser-supplied `Authorization`, `Cookie`, or `X-Nonce` header is stripped
  * before forwarding. Incoming identity headers are stripped; in non-public
  * modes, a single verified identity from `operatorFrom()` is forwarded as
- * `ashyMeta.operatorHeader`.
+ * `ashyMeta.operatorHeader`, with the verified `X-Auth-Method` beside it.
  *
  * Redirects are never followed (`redirect: "manual"`), and a backend redirect
  * must not leak `BACKEND_URL` to the browser: any 3xx `Location` that points
@@ -162,6 +164,8 @@ async function forward(
     const operator = operatorFrom(request.headers)
     if (operator) {
       headers.set(ashyMeta.operatorHeader, operator)
+      const method = authMethodFrom(request.headers)
+      if (method) headers.set(authMethodHeader(), method)
     }
   }
   if (process.env.BACKEND_TOKEN) {

@@ -180,7 +180,7 @@ function CredentialCard({
                   render={
                     <Button
                       variant="ghost"
-                      size="icon-sm"
+                      size="icon"
                       className="text-muted-foreground hover:text-foreground"
                       nativeButton={false}
                       render={
@@ -200,7 +200,7 @@ function CredentialCard({
               </Tooltip>
             ) : null}
             <RowMenu
-              size="icon-sm"
+              size="icon"
               label={`Actions for ${entry.title}`}
               items={[
                 {
@@ -289,7 +289,7 @@ function CredentialCard({
                         <Button
                           type="button"
                           variant="ghost"
-                          size="icon-sm"
+                          size="icon"
                           className="text-muted-foreground hover:text-foreground"
                           aria-label={`Copy ${entry.title} password`}
                           onClick={() =>
@@ -341,7 +341,7 @@ function CredentialCard({
                     <Button
                       type="button"
                       variant="ghost"
-                      size="icon-sm"
+                      size="icon"
                       className="text-muted-foreground hover:text-foreground"
                       aria-label={
                         revealed

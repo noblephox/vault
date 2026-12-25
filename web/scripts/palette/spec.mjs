@@ -54,10 +54,13 @@ export const HOLD = { l: 0.95, full: 0.0328, ramp: [0.65, 0.92] }
    primary/secondary hierarchy; Dark stays brighter because Dark popovers +
    labels stack higher). */
 export const CONTRAST = {
-  text: { light: [16.0, 14.0, 12.2], dark: [14.85, 13.45, 12.15] },
+  text: { light: [16.0, 14.0, 12.2], dark: [14.76, 13.4, 12.15] },
   // Light and Dark both maintain >= 1.55:1 primary-vs-muted hierarchy
   // while clearing 4.5:1 AA on every fill, popover, and status box (and 10%+ level steps).
-  muted: { light: [8.6, 7.1, 6.2], dark: [9.52, 8.62, 7.82] },
+  muted: { light: [8.6, 7.1, 6.2], dark: [9.03, 8.16, 7.38] },
+  // Resting sidebar items, on Dark and on Light's night sidebar: a step under
+  // `text`, so the current item stands out by its ink as well as its fill.
+  nav: [11.2, 10.1, 9.05],
   placeholder: [6, 4.6, 3.6],
   line: [1.62, 1.42, 1.28],
   control: [3, 2.25, 2.02],
@@ -79,37 +82,38 @@ export const LADDER = {
    surface or ink vector: page, hover, label, popover, tooltip).
      row       a hovered table row or clickable card: wide, strictly below quiet (1.5)
      quiet     muted blocks, secondary buttons, read-only fields
-     page      Light: airy tinted canvas below white cards; Dark: below the card (-1.35 rung)
-     popover   Dark: monotonic rung +0.75 above cards (0), closer to page/card yet cleanly lifted
-     tooltip   Dark: monotonic rung +2.75 above popovers (+1.75) while clearing AAA text
+     page      Light: airy tinted canvas below white cards; Dark: below the card (-1.44 / -1.735 / -1.89 rung by level)
+     table     Dark: full-width tables, a little below the card so rows of text sit calmer; Light: the card
+     popover   Dark: monotonic rung +1 above cards (0), closer to page/card yet cleanly lifted
+     tooltip   Dark: monotonic rung +2.5, above popovers (+1) while clearing AAA text
      hover     anything small you point at (menu item, button)
      label     tags, neutral badges: clear even on hovered table rows
      selected  latched toggles, calendar ranges, and sidebar active/hover fills (`--sidebar-accent`)
-     track     tab/segmented tracks
      empty     unfilled part of meters, progress bars, sliders
+     rail      Dark: the track of tabs and segmented switches, a step over quiet; Light: a label's
    Highlights always take the base, never the accent, in every mode. */
 export const FILLS = {
   light: {
     row: 1.2,
     quiet: 1.5,
-    page: [2, 1.45],
+    page: [2.2, 1.45],
     hover: [3, 1.7],
     label: [3.5, 0.85],
     selected: 4,
-    track: 4.5,
     empty: 5,
   },
   dark: {
-    page: [1.35, 1],
-    sidebar: [0.58, 1.15],
+    page: [[1.44, 1.735, 1.89], 1],
+    table: [[0.335, 0.42, 0.54], 1.1],
+    sidebar: [0.83, 1.15],
     row: 1.2,
     quiet: 1.5,
-    popover: [0.75, 1.2],
+    popover: [1, 1.2],
     hover: [2.5, 1.5],
     selected: 3.45,
-    track: 3.2,
     empty: 3,
-    tooltip: [2.75, 1.2],
+    rail: 2.25,
+    tooltip: [2.5, 1.2],
     label: [4.1, 1.6],
   },
 }
@@ -137,7 +141,7 @@ export const OUTLINE = {
 }
 
 /** Dark's card lightness, by level. */
-export const DARK_CARD = { crisp: 0.205, balanced: 0.226, soft: 0.252 }
+export const DARK_CARD = { crisp: 0.214, balanced: 0.235, soft: 0.258 }
 
 /* Light's sidebar: the base's night colour. Its lightness by level and its tint,
    capped so every stacked Night sub-surface stays <= 0.045 chroma (R20). Item fill is derived
@@ -150,7 +154,26 @@ export const NIGHT = {
 
 /* The resting wash of a control (input, select, outlined button) in Dark,
    as a share of --wash; the states stack on it. Light's rest on the card. */
-export const CONTROL_REST = 0.11
+export const CONTROL_REST = 0.095
+
+/* The fill of a badge or a tag in Dark, as a share of --wash: a step that reads
+   as "lighter than what it is on" and stays quieter than a control. In Light it
+   is white. The edge is this much of a separator's. */
+export const PILL = 0.065
+export const PILL_LINE = 0.9
+
+/* `--divider`: the hairline inside a card or between table rows, as a share of
+   the separator's strength. A table head's own rule stays a full `--border`. */
+export const DIVIDER = 0.66
+
+/* `--inner-line`: the line across something that lights up as a whole (a link
+   card), as a share of the separator's strength. The fill rises under it, so it
+   is see-through and a little stronger than a `--divider`. */
+export const INNER_LINE = 0.85
+
+/* Ash's fill in Dark, as OKLCH lightness, the same at every level: a step softer
+   than the text, with room to get brighter under the pointer. */
+export const ASH_FILL = { rest: 0.875, hover: 0.93 }
 
 /* ── Fills on a surface ──────────────────────────────────────────────────
    One ink (--wash) and one share per role. A fill is always the surface it
@@ -161,9 +184,10 @@ export const CONTROL_REST = 0.11
      share  the custom property holding its strength
      over   "surface", another token, or null (see-through: it may lie on
             anything, a lit row or an open control included)
-   See-through: what appears under the pointer, and every line, so a box's edge
-   is laid on the box's own fill. Solid: what must not change as its row lights
-   up (labels, badges), and whole rows (seams).
+   See-through: what appears under the pointer, and every other line, so a box's
+   edge is laid on the box's own fill. Solid: what must not change as its row
+   lights up (the lines between rows), what holds things, and whole rows (seams).
+   Dark's badges are see-through too: solid, they are dark holes in a lit row.
    A control: lit is one hover step on its own white (--control-ground; Dark's
    control is see-through, so nothing), pressed is pushed into the surface,
    disabled has no fill. Told apart everywhere (R23). */
@@ -176,15 +200,26 @@ export const ON_SURFACE = {
   "--control-on": ["--press-ink", "--control-selected-a", null],
   "--accent": ["--wash", "--hover-a", "--surface"],
   "--table-hover": ["--wash", "--row-a", "--surface"],
-  "--pill-bg": ["--wash", "--pill-bg-a", "--status-ground"],
+  // A badge or a tag, and a badge of a status. In Dark see-through: on a lit
+  // row it stands off that row as it does off a resting one. In Light on
+  // white wherever it stands, lighter than any row: see-through it goes brown.
+  "--pill-ground": ["--card", "--clean-a", null],
+  "--pill-bg": ["--wash", "--pill-bg-a", "--pill-ground"],
+  "--pill-line": ["--line-ink", "--pill-line-a", null],
+  "--warn-pill": ["--warn-ink", "--warn-a", "--pill-ground"],
+  "--info-pill": ["--info-ink", "--info-a", "--pill-ground"],
+  "--danger-pill": ["--danger-ink", "--danger-a", "--pill-ground"],
   "--press": ["--wash", "--press-a", "--table-hover"],
   "--muted": ["--wash", "--quiet-a", "--surface"],
   "--secondary": ["--wash", "--quiet-a", "--surface"],
   "--secondary-hover": ["--wash", "--again-a", "--secondary"],
   "--control-readonly": ["--wash", "--readonly-a", "--surface"],
   "--overlay-band": ["--overlay-band-ink", "--overlay-band-a", "--surface"],
-  "--segment-track": ["--wash", "--still-a", "--surface"],
-  "--segment-pill": ["--pill-ink", "--pill-a", "--segment-track"],
+  // Tabs and Segmented: a rail, and on it the chosen part, white in Light and
+  // lit in Dark. Solid: what stands in one is laid on it.
+  "--segment-track": ["--wash", "--rail-a", "--surface"],
+  "--segment-ground": ["--card", "--clean-a", "--segment-track"],
+  "--segment-pill": ["--press-ink", "--segment-a", "--segment-ground"],
   "--label": ["--label-ink", "--label-a", "--surface"],
   "--label-hover": ["--wash", "--again-a", "--label"],
   // The empty part of a meter, a slider, a progress bar.
@@ -194,6 +229,13 @@ export const ON_SURFACE = {
   "--code-highlight": ["--wash", "--quiet-a", null],
   "--border": ["--line-ink", "--line-a", null],
   "--surface-line": ["--line-ink", "--line-a", "--card"],
+  // See-through, so it is as clear on a lit card or row as on one at rest.
+  "--divider": ["--line-ink", "--divider-a", null],
+  // The line across a card that lights up as a whole: it lights up with it.
+  "--inner-line": ["--line-ink", "--inner-line-a", null],
+  // The same line between rows that light up. Solid: it is a part of one of the
+  // two rows, and see-through it would brighten with that one and not the other.
+  "--row-divider": ["--line-ink", "--divider-a", "--surface"],
   // A status in Light is laid on white wherever it stands: over a tinted page
   // red turns brown. Its own colour sets it off there. Dark's is laid in place.
   "--status-ground": ["--card", "--clean-a", "--surface"],
@@ -218,7 +260,17 @@ export const ON_SURFACE = {
                     field as its sibling (a clear button): CSS cannot see that */
 export const SURFACES = {
   "--background": [".bg-background", ".bg-shell-bar"],
-  "--card": [".bg-card", ".surface", ".surface-divided > *"],
+  "--card": [
+    ".bg-card",
+    ".surface",
+    ".surface-divided > *",
+    '.surface-alone:not(:where(td, .surface, [data-slot="card"]) *)',
+  ],
+  "--table": [
+    '.dark .surface:has([data-slot="table-container"], [data-table-home])',
+    '.dark [data-slot="table-container"]:not([data-slot="card"] *)',
+    '.dark [data-slot="skeleton-table"]',
+  ],
   "--popover": [".bg-popover", ".bg-floating-bar", ".cm-tooltip"],
   "--sidebar": [".bg-sidebar"],
   "--sidebar-accent": [".bg-sidebar-accent"],
@@ -227,9 +279,8 @@ export const CONTROLS = [
   ':is(.bg-control, .bg-control-set, .bg-chip):not([data-slot="code-editor"], [data-slot="item"]) > *',
   ".on-control",
 ]
-/** In Light, what only sits on the page (labels, tab tracks)
- *  takes this much of its share there: the full one looks dirty beside the
- *  status badges. */
+/** In Light, a label on the page takes this much of its share there: the full
+ *  one looks dirty beside the status badges. */
 export const STILL_ON_PAGE = 0.65
 export const FILL_SURFACES = {
   "--muted": [".bg-muted", ".bg-subtle", ".cm-panels"],
@@ -308,20 +359,23 @@ export const DEFAULT_BASE = "graphite"
    Tailwind's by-eye lightness and chroma for that hue. From the degree:
      fill     the curve at ACCENT_STEP, the same in Light and Dark
               (--primary, --accent-mark)
-     hover    the curve ACCENT_HOVER_STEP darker in Light, lighter in Dark
-              (half a Tailwind step: a full step jumped too far)
+     hover    Light: the curve ACCENT_HOVER_STEP darker (half a Tailwind
+              step: a full step jumped too far). Dark: the fill's own hue
+              ACCENT_DARK_LIFT lighter, as strong as a screen shows it. The curve's lighter step went pale (the owner's pick,
+              2026-12-25)
      text     near-white where it clears 4.5:1, else near-black
    Ring, line markers and tints are solved from the fill against our own
-   surfaces (R7, R15). Ash is the base itself. Accents are the same at every
+   surfaces (R7, R15). Ash is the base itself (ASH_FILL in Dark). Accents are the same at every
    contrast level and may sit on status hues (a decision). The thirteen sit 14-38 degrees apart
    around the circle. */
 export const ACCENT_STEP = 370
 export const ACCENT_HOVER_STEP = 65
+export const ACCENT_DARK_LIFT = 0.04
 export const ACCENTS = [
   {
     id: "ash",
     label: "Ash",
-    description: "The base itself: its text colour as the button.",
+    description: "The base itself: a button in its text colour, a step softer in Dark.",
     neutral: true,
   },
   { id: "flamingo", label: "Flamingo", description: "Hot pink.", hue: 0 },
@@ -363,20 +417,22 @@ export const STATUS_HUES = { danger: 25, warn: 62, ok: 154, info: 258 }
 
 /* ── Statuses ────────────────────────────────────────────────────────────
    Generated per mode, identical for every base, level and accent:
-     solid  the curve at STATUS_STEP (dots, icons, borders, --destructive);
+     solid  the curve at STATUS_STEP (borders, washes, --destructive);
             in Light stepped deeper until it clears 3:1 on every card, and
             Critical always 0.08 darker than Warning
      text   the curve's chroma at the lightness that reads STATUS_TEXT on
             the card (the worst card of every base and level)
-     wash   Light: the line colour, Dark: the solid, laid over the card until
+     wash   Light: the curve at STATUS_WASH_STEP, Dark: the solid, laid over the card until
             it stands STATUS_WASH off it. Light's solid is too deep for a
             fill: it made the washes dull
-     line   the curve at STATUS_LINE_STEP (a chart series that is a state)
+     line   everything filled with a state, dots included: STATUS_FILL
    Dark sits a little brighter (text 9:1, the solid a step lighter, the wash
    stronger): coloured text and fills read dimmer on dark at the same
    ratio. The one place the modes are deliberately not mirrored. */
 export const STATUS_STEP = { light: 550, dark: 350 }
 export const STATUS_TEXT = { light: 5.6, dark: 9 }
+/** The curve step Light's washes and edges are mixed from: the solid is too deep. */
+export const STATUS_WASH_STEP = 480
 /** The curve step a status text takes its chroma from. */
 export const STATUS_TEXT_STEP = { light: 650, dark: 250 }
 /* Status words and figures without a pill (--*-label). On a badge the text
@@ -407,15 +463,27 @@ export const STATUS_BOX_STEPS = {
      neutral  --chart-1..6: greys of the base, as contrast off the card,
               strongest first. --chart-value, one measure alone, is the first.
               The first four part clearly; past six, fold into "Other".
-     status   --chart-ok/warn/info/danger: the status hues at
-              STATUS_LINE_STEP, for a series or a part that is a state.
+     status   --chart-ok/warn/info/danger: everything filled with a
+              state, dots and legend squares included: STATUS_FILL, [lightness,
+              chroma, hue]. The owner's own pick (2026-12-25),
+              one family per mode. Dark glows: green, amber, a pinkish red, sky.
+              Light is a bright pastel, 1.5 to 2.3:1 on white: Critical is the
+              darkest, and a word or a figure always stands beside a fill. The
+              hues part for colour-blind readers in both (R17).
    Charts always pair a series with a legend, label or value, so a shade is
    never the only carrier. */
 export const CHART_INK = {
   light: [7.5, 4.5, 3, 2.2, 1.75, 1.45],
   dark: [9.5, 5.6, 3.6, 2.5, 1.9, 1.55],
 }
-export const STATUS_LINE_STEP = { light: 480, dark: 400 }
+export const STATUS_FILL = {
+  light: { ok: [0.843, 0.147, 151], warn: [0.858, 0.133, 79], danger: [0.762, 0.146, 10], info: [0.84, 0.079, 262] },
+  dark: { ok: [0.824, 0.159, 152], warn: [0.812, 0.17, 76], danger: [0.682, 0.211, 13], info: [0.74, 0.151, 239] },
+}
+/** The sign on a chart mark that has no word beside it (a day cell): one dark
+ *  ink on every status, in both modes. */
+export const CHART_MARK = [0.2, 0, 0]
 /* A heat ramp (calendars, density grids): four more greys of the base,
-   quietest first, with the page's text on top (4.5:1, R10). */
-export const HEAT_INK = { light: [1.22, 1.52, 1.92, 2.45], dark: [1.34, 1.72, 2.18, 2.68] }
+   quietest first, with the page's text on top (4.5:1, R10). Even steps of about
+   1.23 from the empty cell up: "one" is as far from "none" as "two" from "one". */
+export const HEAT_INK = { light: [1.34, 1.65, 2.02, 2.45], dark: [1.43, 1.77, 2.18, 2.68] }

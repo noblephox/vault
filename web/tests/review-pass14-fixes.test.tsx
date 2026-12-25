@@ -87,7 +87,7 @@ describe("Pass #14 kit bug fixes (GEN-90..GEN-93)", () => {
     const dt = screen.getByText("Active series")
     expect(dt.className).toContain("truncate")
     expect(dt.className).toContain("h-4")
-    expect(dt.className).toContain("leading-4")
+    expect(dt.className).toContain("kicker")
     // Readable in full: no tooltip repeating it (tests/cut-text.test.tsx).
     expect(dt).not.toHaveAttribute("title")
 
@@ -118,6 +118,8 @@ describe("Pass #14 kit bug fixes (GEN-90..GEN-93)", () => {
 
   it("GEN-92: FILTER_BARE resets vertical padding with py-0", () => {
     expect(FILTER_BARE.split(/\s+/)).toContain("py-0")
+    // A Button's own 40px on touch is higher than the pill's inside.
+    expect(FILTER_BARE.split(/\s+/)).toContain("pointer-coarse:min-h-0")
   })
 
   it("GEN-93: SearchSelect lets Escape bubble when closed and suppresses title while open", () => {

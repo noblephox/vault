@@ -8,6 +8,7 @@ import {
 import { renderToString } from "react-dom/server"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
+import { ColumnsContextMenu } from "@/components/kit/columns-menu"
 import { DataTable, type Columns } from "@/components/kit/data-table"
 import { ListTable, type ListColumn } from "@/components/kit/list-table"
 import { TablePrefsProvider } from "@/components/kit/table-prefs-provider"
@@ -253,6 +254,33 @@ describe("the tables", () => {
     expect(
       parseHidden(window.localStorage.getItem(`${COLUMN_PREFS_PREFIX}dt`))
     ).toEqual([])
+  })
+
+  it("the menu says which ticked columns have no room, and no other", async () => {
+    render(
+      <ColumnsContextMenu
+        open={{ x: 10, y: 10 }}
+        onClose={() => {}}
+        noRoom={new Set(["region", "items"])}
+        visibility={{
+          columns: ["name", "region", "items"].map((id) => ({ id, label: id })),
+          hidden: new Set(["items"]),
+          isVisible: (id) => id !== "items",
+          setVisible: () => {},
+          reset: () => {},
+          customised: true,
+        }}
+      />
+    )
+    await screen.findAllByRole("checkbox")
+    // Unseen words keep their place, so the menu does not change its width.
+    const seen = screen
+      .getAllByText("No room")
+      .map((el) => !el.classList.contains("invisible"))
+    expect(seen).toEqual([false, true, false])
+    expect(
+      screen.getByRole("checkbox", { name: "region No room" })
+    ).toBeInTheDocument()
   })
 
   it("ListTable: hides the column in head and body, the link moves on", () => {

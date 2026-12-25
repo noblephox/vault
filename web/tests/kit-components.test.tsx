@@ -383,8 +383,9 @@ describe("web interface guidelines (review fixes)", () => {
   })
 
   it("Freshness keeps its refresh button focusable while refreshing", () => {
-    render(<Freshness updatedAt={null} loading onRefresh={() => {}} />)
+    render(<Freshness updatedAt={null} onRefresh={() => {}} />)
     const button = screen.getByRole("button", { name: "Refresh now" })
+    fireEvent.click(button)
     expect(button).toHaveAttribute("aria-disabled", "true")
     expect(button).not.toHaveAttribute("disabled")
   })
@@ -753,18 +754,18 @@ describe("Pass #15 filter and select kit fixes", () => {
     fireEvent.keyDown(search, { key: "Enter" })
     expect(onMultiChange).toHaveBeenCalledWith(["o-1", "o-2"])
 
-    // P2-10: OptionRow toggles data-ptr on pointer move and data-kbd on keyboard nav.
+    // P2-10: one row is lit: the one a moving mouse is on, then the one the keys go to.
     fireEvent.change(search, { target: { value: "" } })
     const listbox = screen.getByRole("listbox")
     const opts = screen.getAllByRole("option")
     opts[0].focus()
     fireEvent.pointerMove(opts[1], { clientX: 42, clientY: 84 })
-    expect(listbox).toHaveAttribute("data-ptr", "true")
-    expect(listbox).not.toHaveAttribute("data-kbd")
+    expect(listbox.querySelectorAll("[data-lit]")).toHaveLength(1)
+    expect(opts[1]).toHaveAttribute("data-lit")
     expect(document.activeElement).toBe(opts[1])
     fireEvent.keyDown(opts[1], { key: "ArrowDown" })
-    expect(listbox).toHaveAttribute("data-kbd", "true")
-    expect(listbox).not.toHaveAttribute("data-ptr")
+    expect(listbox.querySelectorAll("[data-lit]")).toHaveLength(1)
+    expect(opts[2]).toHaveAttribute("data-lit")
     unmount()
 
     // P2-11 & P2-12: Focusing a populated SearchSelect selects its text so typing
@@ -807,6 +808,32 @@ describe("Pass #15 filter and select kit fixes", () => {
     expect(screen.getByText("No items match")).toBeInTheDocument()
     expect(fireEvent.keyDown(input, { key: "Enter" })).toBe(false)
     expect(onFormSubmit).not.toHaveBeenCalled()
+  })
+
+  it("SearchSelect: Enter on the closed field opens the list and does not submit", () => {
+    const onChange = vi.fn()
+    render(
+      <SearchSelect
+        aria-label="Owner"
+        options={[
+          { value: "t1", label: "Team 1" },
+          { value: "t2", label: "Team 2" },
+        ]}
+        value="t1"
+        onChange={onChange}
+        placeholder="Pick owner"
+      />
+    )
+    const input = screen.getByRole("combobox", { name: "Owner" })
+    input.focus()
+    // Ctrl/Cmd+Enter is left alone. `false` = default prevented: no submit.
+    expect(fireEvent.keyDown(input, { key: "Enter", ctrlKey: true })).toBe(true)
+    expect(input).toHaveAttribute("aria-expanded", "false")
+    expect(fireEvent.keyDown(input, { key: "Enter" })).toBe(false)
+    expect(input).toHaveAttribute("aria-expanded", "true")
+    // Every option, not only the picked one.
+    expect(screen.getAllByRole("option")).toHaveLength(2)
+    expect(onChange).not.toHaveBeenCalled()
   })
 
   it("emits SSR aria-labelledby on Base UI toggle controls before client hydration", () => {

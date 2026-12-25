@@ -42,7 +42,7 @@ export function EntryNotes({ name, notes }: { name: string; notes: string }) {
                 <Button
                   type="button"
                   variant="ghost"
-                  size="icon-sm"
+                  size="icon"
                   className="text-muted-foreground hover:text-foreground"
                   aria-label={`Show ${name} notes`}
                 >
@@ -73,7 +73,7 @@ export function EntryNotes({ name, notes }: { name: string; notes: string }) {
           <CopyButton
             value={notes}
             label={`${name} notes`}
-            size="icon-sm"
+            size="icon"
             className="-my-1 -mr-1.5 shrink-0 text-muted-foreground hover:text-foreground"
             onCopy={(val) => copySecret(val, `${name} notes`)}
           />

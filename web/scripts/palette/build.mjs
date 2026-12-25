@@ -9,21 +9,29 @@ import {
   hueGap,
   fit,
   maxChroma,
+  mixOklab,
   overlay,
 } from "./color.mjs"
 import {
+  ASH_FILL,
   ACCENTS,
   BASES,
   LEVELS,
   STATUS_HUES,
   STATUS_STEP,
-  STATUS_LINE_STEP,
+  STATUS_WASH_STEP,
+  STATUS_FILL,
   STATUS_TEXT,
   STATUS_TEXT_STEP,
   STATUS_WASH,
   STATUS_BOX_STEPS,
   CONTROL_REST,
+  PILL,
+  PILL_LINE,
+  DIVIDER,
+  INNER_LINE,
   ACCENT_STEP,
+  ACCENT_DARK_LIFT,
   ACCENT_HOVER_STEP,
   PAIRING_ANGLES,
   ON_SURFACE,
@@ -59,6 +67,7 @@ export function tokensOf(s) {
   return {
     "--background": s.page,
     "--card": s.card,
+    "--table": s.table,
     "--popover": s.popover,
     "--tooltip": s.tooltip,
     "--foreground": s.text,
@@ -133,8 +142,7 @@ const curves = new Map()
 
 /**
  * The accent curve at a step: Tailwind's 17 hues at that step, sorted by
- * hue, each with the step ACCENT_HOVER_STEP darker (Light hover) and lighter
- * (Dark hover).
+ * hue, each with the step ACCENT_HOVER_STEP darker (Light's hover).
  */
 function anchorsAt(step) {
   if (!curves.has(step))
@@ -143,10 +151,7 @@ function anchorsAt(step) {
       Object.values(TAILWIND)
         .map((s) => ({
           fill: tailwindAt(s, step),
-          hover: {
-            light: tailwindAt(s, step + ACCENT_HOVER_STEP),
-            dark: tailwindAt(s, step - ACCENT_HOVER_STEP),
-          },
+          hover: tailwindAt(s, step + ACCENT_HOVER_STEP),
         }))
         .sort((a, b) => a.fill[2] - b.fill[2])
     )
@@ -154,7 +159,7 @@ function anchorsAt(step) {
 }
 
 /**
- * Lightness and chroma at a degree on the curve, and each mode's hover
+ * Lightness and chroma at a degree on the curve, and Light's hover
  * offset: interpolated between the two Tailwind hues either side.
  */
 export function onCurve(deg, step = ACCENT_STEP) {
@@ -166,14 +171,13 @@ export function onCurve(deg, step = ACCENT_STEP) {
   const b = anchors[(i + 1) % anchors.length]
   const t = fwd(a.fill[2], deg) / (fwd(a.fill[2], b.fill[2]) || 1)
   const mix = (x, y) => x + (y - x) * t
-  const off = (m) => ({
-    l: mix(a.hover[m][0] - a.fill[0], b.hover[m][0] - b.fill[0]),
-    c: mix(a.hover[m][1] - a.fill[1], b.hover[m][1] - b.fill[1]),
-  })
   return {
     l: mix(a.fill[0], b.fill[0]),
     c: mix(a.fill[1], b.fill[1]),
-    hover: { light: off("light"), dark: off("dark") },
+    hover: {
+      l: mix(a.hover[0] - a.fill[0], b.hover[0] - b.fill[0]),
+      c: mix(a.hover[1] - a.fill[1], b.hover[1] - b.fill[1]),
+    },
   }
 }
 
@@ -187,17 +191,20 @@ export function accentMark(accentId) {
 /**
  * An accent's button fill, hover and ink in a mode (R16): the fill is its
  * degree on the curve (the same in both modes); the text near-white where
- * it clears 4.5:1, else near-black; the hover the curve's next step (darker
- * in Light, lighter in Dark) where the text still clears 4.5:1 on it, else
- * the fill moved 0.04 lightness away from the text.
+ * it clears 4.5:1, else near-black; the hover the curve's next darker step
+ * in Light and the fill ACCENT_DARK_LIFT lighter in Dark, where the text
+ * still clears 4.5:1 on it, else the fill moved 0.04 lightness away from the
+ * text.
  */
 export function accentFill(mode, accentId) {
   const a = accent(accentId)
   const k = onCurve(a.hue)
-  const primary = fit([k.l, k.c, a.hue])
+  const primary = accentMark(accentId)
   const white = WHITE(a.hue)
   const ink = contrast(primary, white) >= 4.5 ? white : DARK_INK(a.hue)
-  const next = fit([k.l + k.hover[mode].l, k.c + k.hover[mode].c, a.hue])
+  const next = mode === "dark"
+    ? at(a, primary[0] + ACCENT_DARK_LIFT, primary[1])
+    : fit([k.l + k.hover.l, k.c + k.hover.c, a.hue])
   const hover =
     contrast(next, ink) >= 4.5
       ? next
@@ -206,6 +213,15 @@ export function accentFill(mode, accentId) {
 }
 
 const accentCache = new Map()
+
+/** Ash's button in a set of neutrals (a mode's, or the night sidebar's): what
+ *  `ashLines` in palette.mjs writes as CSS. */
+export function ashButton(cls, s) {
+  if (cls === "light")
+    return { primary: s.text, hover: mixOklab(s.text, s.card, 0.14), ink: s.card }
+  const [, c, h] = s.text
+  return { primary: [ASH_FILL.rest, c, h], hover: [ASH_FILL.hover, c, h], ink: s.card }
+}
 
 /** `fill` ({primary, ink, hover?}) replaces the scale's fill: studio trials. */
 export function accentTokens(mode, levelId, accentId, fill) {
@@ -297,7 +313,7 @@ export const allGrounds = (mode) =>
 
 /**
  * Every surface an accent control (button, checkbox, radio, slider range,
- * the active-row bar, a checked choice card border) can sit on, across bases.
+ * a checked choice card border) can sit on, across bases.
  */
 export const edgeSurfaces = (mode, levelId) =>
   surfacesUnder(mode, levelId, ["page", "card", "popover", "quiet", "hover", "selected", "empty"])
@@ -320,9 +336,9 @@ export const pairing = () =>
   )
 
 /** A point of the accent curve at a degree and step, fitted to sRGB. */
-const curveAt = (hue, step) => {
+const curveAt = (hue, step, share = 1) => {
   const k = onCurve(hue, step)
-  return fit([k.l, k.c, hue])
+  return fit([k.l, k.c * share, hue])
 }
 
 /**
@@ -364,8 +380,8 @@ function solveStatuses(mode) {
   return Object.fromEntries(
     Object.entries(STATUS_HUES).map(([name, h]) => {
       const solid = curveAt(h, stepMap[name])
-      const line = curveAt(h, STATUS_LINE_STEP[mode])
-      const pigment = mode === "light" ? line : solid
+      const line = fit(STATUS_FILL[mode][name])
+      const pigment = mode === "light" ? curveAt(h, STATUS_WASH_STEP) : solid
       let alpha = 0
       while (alpha < 0.5 && contrast(overlay(graphite, pigment, alpha), graphite) < STATUS_WASH[mode])
         alpha += 0.0025
@@ -532,7 +548,7 @@ function iconInks(mode, name, h, solid) {
 
 /* The inks and shares a fill is laid from differ by what it stands on: one
    set for cards and everything on them, one for the page (ON names below). */
-export const ON = ["wash", "label-ink", "press-ink", "row-a", "pill-bg-a", "quiet-a", "still-a", "label-a", "hover-a", "again-a", "press-a", "track-a", "selected-a", "control-hover-a", "quiet-control-hover-a", "control-selected-a", "readonly-a", "overlay-band-a"]
+export const ON = ["wash", "label-ink", "press-ink", "row-a", "pill-bg-a", "quiet-a", "label-a", "hover-a", "again-a", "press-a", "track-a", "selected-a", "control-hover-a", "quiet-control-hover-a", "control-selected-a", "rail-a", "segment-a", "readonly-a", "overlay-band-a"]
 
 const washed = new WeakMap()
 /** The inks and shares of a set of neutrals (spec ON_SURFACE). */
@@ -550,9 +566,8 @@ function solveWash(cls, s) {
     "label-ink": w.labelInk,
     "press-ink": w.ink,
     "row-a": w.row,
-    "pill-bg-a": dark ? w.row : 0,
+    "pill-bg-a": dark ? PILL : 0,
     "quiet-a": w.quiet,
-    "still-a": w.track,
     "label-a": w.label,
     "hover-a": w.hover,
     "again-a": w.hover,
@@ -562,6 +577,10 @@ function solveWash(cls, s) {
     "control-hover-a": stack(rest, w.hover),
     "quiet-control-hover-a": dark ? stack(rest, w.hover) : w.quietLit,
     "control-selected-a": stack(rest, w.selected),
+    // The rail of tabs is a label's step in Light, so white stands on it; a step over a quiet block in Dark.
+    "rail-a": dark ? w.rail : w.label,
+    // One hover step on the rail: any stronger and the chosen tab hides its own outline.
+    "segment-a": dark ? w.hover : 0,
     // Read-only fields and CodeBlock take the full quiet fill in every mode;
     // popup footers (--overlay-band) take quiet wash in Light and a subtle recessed
     // step toward --background in Dark (~1.06-1.08:1 off --popover) so footers and
@@ -574,8 +593,8 @@ function solveWash(cls, s) {
     ? card
     : {
         ...card,
-        "still-a": w.track * STILL_ON_PAGE,
         "label-a": w.label * STILL_ON_PAGE,
+        "rail-a": w.label * STILL_ON_PAGE,
         "press-a": w.hover,
         "control-hover-a": w.pageLit,
         "quiet-control-hover-a": w.pageQuietLit,
@@ -592,9 +611,10 @@ function solveWash(cls, s) {
     line: w.line,
     shared: {
       "--line-a": w.border,
+      "--divider-a": w.border * DIVIDER,
+      "--inner-line-a": w.border * INNER_LINE,
+      "--pill-line-a": w.border * PILL_LINE,
       "--control-a": rest,
-      // The lit tab: pure card white in Light, a clear bright lift off its track in Dark.
-      "--pill-a": dark ? stack(w.selected, w.hover * 0.06) : 1,
       "--clean-a": dark ? 0 : 1,
     },
   }
@@ -608,7 +628,6 @@ function paints(cls, s) {
   const same = {
     ...w.shared,
     "--line-ink": w.line,
-    "--pill-ink": cls === "dark" ? w.card.wash : s.card,
     "--overlay-band-ink": cls === "dark" ? s.page : w.card.wash,
     "--card": s.card,
   }
@@ -654,6 +673,7 @@ export function surfacesOf(cls, s) {
   return {
     page: s.page,
     card: s.card,
+    table: s.table,
     popover: s.popover,
     quiet: s.quiet,
   }

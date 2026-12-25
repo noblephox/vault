@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react"
+import { act, fireEvent, render, screen } from "@testing-library/react"
 import { Trash2Icon, PencilIcon } from "lucide-react"
 import { describe, expect, it, vi } from "vitest"
 
@@ -76,5 +76,60 @@ describe("RowMenu separators", () => {
     expect(
       document.querySelectorAll('[data-slot="dropdown-menu-separator"]')
     ).toHaveLength(0)
+  })
+})
+
+describe("RowMenu while an action runs", () => {
+  const later = () => {
+    let done = () => {}
+    const wait = new Promise<void>((resolve) => (done = resolve))
+    return { wait, done: () => done() }
+  }
+  const rest = (ms: number) => act(() => new Promise((f) => setTimeout(f, ms)))
+
+  it("is busy from the click until the promise settles, and does not open", async () => {
+    const { wait, done } = later()
+    wrap(
+      <RowMenu
+        label="Actions for x"
+        items={[
+          { label: "Edit", onSelect: () => {} },
+          { label: "Mute", onSelect: () => wait },
+        ]}
+      />
+    )
+    const button = screen.getByRole("button", { name: "Actions for x" })
+    fireEvent.click(button)
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Mute" }))
+    expect(button).toHaveAttribute("aria-busy", "true")
+    await rest(50)
+    fireEvent.click(button)
+    await rest(50)
+    expect(screen.queryByRole("menuitem")).toBeNull()
+    done()
+    // The wait itself, then the timer its render starts.
+    await rest(400)
+    await rest(50)
+    expect(button).not.toHaveAttribute("aria-busy")
+    fireEvent.click(button)
+    expect(await screen.findByRole("menuitem", { name: "Mute" })).toBeVisible()
+  })
+
+  it("a menu of one shows it on its button", async () => {
+    const { wait, done } = later()
+    wrap(
+      <RowMenu
+        label="Actions for x"
+        items={[{ label: "Mute", onSelect: () => wait }]}
+      />
+    )
+    const button = screen.getByRole("button", { name: "Mute" })
+    fireEvent.click(button)
+    expect(button).toHaveAttribute("aria-busy", "true")
+    done()
+    // The wait itself, then the timer its render starts.
+    await rest(400)
+    await rest(50)
+    expect(button).not.toHaveAttribute("aria-busy")
   })
 })

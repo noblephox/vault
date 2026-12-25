@@ -1,4 +1,4 @@
-import { render } from "@testing-library/react"
+import { fireEvent, render, screen } from "@testing-library/react"
 import { describe, expect, it } from "vitest"
 
 import { ConfirmDialog } from "@/components/kit/confirm-dialog"
@@ -62,7 +62,7 @@ describe("layouts-3 layout, modal, and form invariants", () => {
 
     const liveRail = stickyAside.querySelector("aside")!
     expect(liveRail.className).toContain("@min-[56rem]/page:sticky")
-    expect(liveRail.className).toContain("@min-[56rem]/page:top-6")
+    expect(liveRail.className).toContain("@min-[56rem]/page:top-(--card-gap)")
   })
 
   it("FIX-02A: DefinitionList uses @[22rem], @[28rem], and @[42rem] thresholds (never @[18rem])", () => {
@@ -117,7 +117,7 @@ describe("layouts-3 layout, modal, and form invariants", () => {
     expect(autoTwo.className).not.toContain("minmax(7rem")
   })
 
-  it("FIX-05A & FIX-16: Section header row uses framed-aware optical symmetry (data-has-note/data-has-actions), Facts 8-item preserves first:pl-4 last:pr-4, and AccordionTrigger uses border-0", () => {
+  it("FIX-05A & FIX-16: Section note is on the title's baseline, Facts 8-item preserves first:pl-4 last:pr-4, and AccordionTrigger uses border-0", () => {
     const { container } = render(
       <>
         <Section title="Shard breakdown" note="4 partitions">
@@ -144,15 +144,9 @@ describe("layouts-3 layout, modal, and form invariants", () => {
       </>
     )
 
-    const section = container.querySelector<HTMLElement>(
-      '[data-slot="section"]'
-    )!
     const sectionHeader = container.querySelector<HTMLElement>(
       '[data-slot="section-header"]'
     )!
-    expect(section).toHaveAttribute("data-inset", "auto")
-    expect(sectionHeader).toHaveAttribute("data-has-note", "")
-    expect(sectionHeader).not.toHaveAttribute("data-has-actions")
     expect(sectionHeader.className).toContain("items-baseline")
 
     const factsList = container.querySelector<HTMLElement>(
@@ -169,7 +163,7 @@ describe("layouts-3 layout, modal, and form invariants", () => {
     expect(trigger.className).toContain("px-1.5")
   })
 
-  it("FIX-06A, FIX-07A, FIX-08A, FIX-11 & FIX-12: Dialog presets clamp viewport margins, headers have border-b py-3.5, AlertDialogHeader left-aligns, DialogBody scrollable toggles cleanly, ConfirmDialog has py-4 and no resting spinner, and CommandInput prevents iOS zoom", () => {
+  it("FIX-06A, FIX-07A, FIX-08A, FIX-11 & FIX-12: Dialog presets clamp viewport margins, headers have border-b py-3, AlertDialogHeader left-aligns, DialogBody scrollable toggles cleanly, ConfirmDialog has py-4 and no resting spinner, and CommandInput prevents iOS zoom", () => {
     render(
       <>
         <Dialog open>
@@ -180,7 +174,7 @@ describe("layouts-3 layout, modal, and form invariants", () => {
             <DialogBody>
               <div>Body</div>
             </DialogBody>
-            <DialogFooter showCloseButton />
+            <DialogFooter />
           </DialogContent>
         </Dialog>
 
@@ -192,7 +186,7 @@ describe("layouts-3 layout, modal, and form invariants", () => {
             <DialogBody scrollable={false}>
               <div>Inner code scroller</div>
             </DialogBody>
-            <DialogFooter showCloseButton />
+            <DialogFooter />
           </DialogContent>
         </Dialog>
 
@@ -229,8 +223,12 @@ describe("layouts-3 layout, modal, and form invariants", () => {
     const xlDialog = document.querySelector<HTMLElement>(
       '[data-slot="dialog-content"][data-size="xl"]'
     )!
-    expect(lgDialog.className).toContain("sm:max-w-[min(42rem,calc(100%-2rem))]")
-    expect(xlDialog.className).toContain("sm:max-w-[min(56rem,calc(100%-2rem))]")
+    expect(lgDialog.className).toContain(
+      "sm:max-w-[min(42rem,calc(100%-2rem))]"
+    )
+    expect(xlDialog.className).toContain(
+      "sm:max-w-[min(56rem,calc(100%-2rem))]"
+    )
 
     const dialogHeader = lgDialog.querySelector<HTMLElement>(
       '[data-slot="dialog-header"]'
@@ -239,24 +237,26 @@ describe("layouts-3 layout, modal, and form invariants", () => {
       "group-data-[layout=3-zone]/dialog-content:border-b"
     )
     expect(dialogHeader.className).toContain(
-      "group-data-[layout=3-zone]/dialog-content:py-3.5"
+      "group-data-[layout=3-zone]/dialog-content:py-3"
     )
 
     const scrollableBody = lgDialog.querySelector<HTMLElement>(
       '[data-slot="dialog-body"]'
     )!
     expect(scrollableBody.getAttribute("tabindex")).toBe("0")
-    expect(scrollableBody.className).toContain("scroll-fade-y")
+    expect(scrollableBody.className).toContain("overflow-y-auto")
 
     const innerScrollBody = xlDialog.querySelector<HTMLElement>(
       '[data-slot="dialog-body"]'
     )!
     expect(innerScrollBody.getAttribute("tabindex")).toBeNull()
-    expect(innerScrollBody.className).not.toContain("scroll-fade-y")
+    expect(innerScrollBody.className).not.toContain("overflow-y-auto")
     expect(innerScrollBody.className).toContain("overflow-hidden")
 
     const alertHeaders = Array.from(
-      document.querySelectorAll<HTMLElement>('[data-slot="alert-dialog-header"]')
+      document.querySelectorAll<HTMLElement>(
+        '[data-slot="alert-dialog-header"]'
+      )
     )
     for (const ah of alertHeaders) {
       expect(ah.className).toContain("place-items-start")
@@ -265,7 +265,7 @@ describe("layouts-3 layout, modal, and form invariants", () => {
         "group-data-[layout=3-zone]/alert-dialog-content:border-b"
       )
       expect(ah.className).toContain(
-        "group-data-[layout=3-zone]/alert-dialog-content:py-3.5"
+        "group-data-[layout=3-zone]/alert-dialog-content:py-3"
       )
     }
 
@@ -275,7 +275,9 @@ describe("layouts-3 layout, modal, and form invariants", () => {
     expect(alertDesc.className).not.toContain("text-balance")
 
     const confirmAlert = Array.from(
-      document.querySelectorAll<HTMLElement>('[data-slot="alert-dialog-content"]')
+      document.querySelectorAll<HTMLElement>(
+        '[data-slot="alert-dialog-content"]'
+      )
     ).find((el) => el.textContent?.includes("Delete rule?"))!
     const confirmBody = confirmAlert.querySelector<HTMLElement>(
       '[data-slot="alert-dialog-body"]'
@@ -337,5 +339,11 @@ describe("layouts-3 layout, modal, and form invariants", () => {
     expect(addon.className).toContain("py-0")
     expect(addon.className).toContain("has-[>button]:mr-0")
     expect(addon.className).not.toContain("mr-[-0.3rem]")
+
+    // The eye's icon and name say the state: not a latched toggle too.
+    fireEvent.click(screen.getByRole("button", { name: "Show Webhook secret" }))
+    expect(
+      screen.getByRole("button", { name: "Hide Webhook secret" })
+    ).not.toHaveAttribute("aria-pressed")
   })
 })

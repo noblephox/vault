@@ -22,6 +22,9 @@ import {
 } from "@/components/widgets/live"
 import { QuoteCarousel } from "@/components/widgets/quote-carousel"
 import { RankedList } from "@/components/widgets/ranked-list"
+import { namedRows } from "@/components/widgets/series-chart"
+import { valueAxisWidth } from "@/components/kit/time-series"
+import { textWidth } from "@/lib/text-width"
 
 describe("widgets", () => {
   it("a Delta is good or bad by direction and by what is good for the figure", () => {
@@ -229,5 +232,42 @@ describe("widgets", () => {
         )
       )
     expect(own).toEqual([])
+  })
+})
+
+describe("SeriesChart", () => {
+  it("names its rows at one step at every width, counted back from the newest row", () => {
+    const days = Array.from(
+      { length: 14 },
+      (_, i) => `${String(i + 1).padStart(2, "0")} Dec`
+    )
+    for (const hasBars of [false, true])
+      for (let width = 40; width <= 1600; width += 10) {
+        const rows = namedRows(days, width, hasBars)
+        expect(rows.at(-1)).toBe(13)
+        const steps = rows.slice(1).map((row, i) => row - rows[i])
+        expect(new Set(steps).size).toBeLessThanOrEqual(1)
+        // Nothing is left out at the old end but what is less than a step.
+        if (steps.length) expect(rows[0]).toBeLessThan(steps[0])
+      }
+    expect(namedRows(days, 1000, false)).toHaveLength(14)
+    expect(namedRows(["Mon"], 300, false)).toEqual([0])
+  })
+
+  it("gives larger letters more room: fewer names, a wider value axis", () => {
+    const days = Array.from({ length: 14 }, (_, i) => `${i + 10} Dec`)
+    expect(namedRows(days, 700, true, 24).length).toBeLessThan(
+      namedRows(days, 700, true).length
+    )
+    const rows = [{ value: 400_000 }]
+    const print = (value: number) => value.toLocaleString("en-US")
+    const width = (rootFontPx: number) =>
+      valueAxisWidth(rows, ["value"], print, { rootFontPx })
+    const label = textWidth("400,000", { size: 12 })
+    // Recharts draws the label 8px inside the axis.
+    for (const rootFontPx of [16, 20, 24])
+      expect(width(rootFontPx) - 8).toBeGreaterThanOrEqual(
+        (label * rootFontPx) / 16
+      )
   })
 })

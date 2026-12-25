@@ -227,7 +227,7 @@ function InitVaultForm({
         <CardTitle as="h2">Initialize vault</CardTitle>
       </CardHeader>
       <CardContent>
-        <form onSubmit={handleSubmit} noValidate className="grid gap-4">
+        <form method="dialog" onSubmit={handleSubmit} noValidate className="grid gap-4">
           {error ? (
             <Alert variant="destructive">
               <AlertCircleIcon aria-hidden />
@@ -463,7 +463,7 @@ function UnlockVaultForm({
         </CardAction>
       </CardHeader>
       <CardContent>
-        <form onSubmit={handleSubmit} noValidate className="grid gap-4">
+        <form method="dialog" onSubmit={handleSubmit} noValidate className="grid gap-4">
           {lockedReason === "idle" && !error && cooldownSec === 0 ? (
             <Alert variant="info">
               <InfoIcon aria-hidden />

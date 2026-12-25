@@ -106,30 +106,24 @@ describe("Iteration 2: scroll memory leak on lock/reset", () => {
   })
 
   it("clears in-memory positions and cancels pending debounced writes so unmount flush never repopulates sessionStorage", () => {
-    const rafCallbacks: FrameRequestCallback[] = []
-    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
-      rafCallbacks.push(cb)
-      return rafCallbacks.length
-    })
-    vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {})
-
     const main = document.createElement("main")
     main.id = "main"
     Object.defineProperty(main, "scrollTop", { value: 360, configurable: true })
     document.body.appendChild(main)
+    const stored = () => window.sessionStorage.getItem(ashyStorageKey("scroll"))
 
-    const { unmount } = render(<NavTrailRecorder />)
-
-    // Trigger scroll inside #main and run the rAF callback so positions & debounce timer are dirty.
+    // Without a lock the place is written when the shell unmounts.
+    const first = render(<NavTrailRecorder />)
     fireEvent.scroll(main)
-    expect(rafCallbacks.length).toBeGreaterThan(0)
-    rafCallbacks[rafCallbacks.length - 1](performance.now())
+    first.unmount()
+    expect(stored()).toContain("360")
 
-    // Simulate lockVault() calling clearScrollMemory() right before the shell unmounts.
+    // lockVault() calls clearScrollMemory() right before the shell unmounts.
+    const second = render(<NavTrailRecorder />)
+    fireEvent.scroll(main)
     clearScrollMemory()
-    unmount()
-
-    expect(window.sessionStorage.getItem(ashyStorageKey("scroll"))).toBeNull()
+    second.unmount()
+    expect(stored()).toBeNull()
     main.remove()
   })
 })

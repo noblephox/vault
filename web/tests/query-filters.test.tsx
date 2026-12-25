@@ -484,7 +484,7 @@ describe("QueryFilters UI", () => {
       '[data-slot="select-content"]'
     )!
     expect(valPop.className).toContain("min-w-[max(var(--anchor-width),13rem)]")
-    const valSearch = screen.getByRole("searchbox", { name: "Search Field 1" })
+    const valSearch = screen.getByRole("searchbox", { name: "Search field 1" })
     fireEvent.change(valSearch, { target: { value: "zzzz" } })
     expect(
       valPop.querySelector('[data-slot="clear-button"]')
@@ -572,7 +572,7 @@ describe("QueryFilters UI", () => {
 
     const valTrigger = screen.getByRole("button", { name: /^Field 1 value:/ })
     fireEvent.keyDown(valTrigger, { key: "ArrowDown" })
-    const valSearch = screen.getByRole("searchbox", { name: "Search Field 1" })
+    const valSearch = screen.getByRole("searchbox", { name: "Search field 1" })
     expect(valSearch).toBeInTheDocument()
 
     // P2-15: Tab in searchable OptionsEditor (empty and 0-match) is never prevented.

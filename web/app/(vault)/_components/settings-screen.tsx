@@ -541,6 +541,7 @@ export function SettingsScreen() {
           <>
             {/* Option A: Inline CardFooter Save/Discard eliminates idle 56px bottom FormBar */}
             <form
+              method="dialog"
               ref={prefsFormRef}
               onSubmit={handleSavePreferences}
               noValidate
@@ -610,7 +611,6 @@ export function SettingsScreen() {
                       <Button
                         type="button"
                         variant="outline"
-                        size="sm"
                         disabled={prefsSaving}
                         onClick={() => prefsForm.discard()}
                       >
@@ -619,7 +619,6 @@ export function SettingsScreen() {
                     ) : null}
                     <ActionButton
                       type="submit"
-                      size="sm"
                       busy={prefsSaving}
                       disabled={!prefsForm.dirty}
                     >
@@ -704,7 +703,6 @@ export function SettingsScreen() {
                                 <Button
                                   type="button"
                                   variant="outline"
-                                  size="sm"
                                   onClick={() => {
                                     setRestoreTarget(rev)
                                     setRestoreOpen(true)
@@ -747,7 +745,7 @@ export function SettingsScreen() {
                     </Definition>
                   </DefinitionList>
 
-                  <form onSubmit={handleRekey} noValidate className="grid gap-4">
+                  <form method="dialog" onSubmit={handleRekey} noValidate className="grid gap-4">
                 {rekeyError ? (
                   <Alert variant="destructive">
                     <AlertCircleIcon aria-hidden />

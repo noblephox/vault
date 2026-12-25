@@ -5,11 +5,13 @@
  * guide, the skill and a failure message all point at the same thing.
  */
 import {
+  blindDistance,
   contrast,
   distance,
   hueGap,
   fit,
   inGamut,
+  maxChroma,
   mixOklab,
   overlay,
 } from "./color.mjs"
@@ -20,6 +22,7 @@ import {
   allCards,
   allLightQuietGrounds,
   allStatusGrounds,
+  ashButton,
   classOf,
   edgeSurfaces,
   onCurve,
@@ -35,7 +38,9 @@ import {
 import { scheme, washOf } from "./engine.mjs"
 import {
   ACCENT_MIN_CHROMA,
+  ACCENT_DARK_LIFT,
   ACCENTS,
+  CHART_MARK,
   BASES,
   CONTROL_REST,
   DANGER_BUTTON_EDGE,
@@ -55,7 +60,6 @@ export const STANDS = {
   "--state-selected": 1.19,
   "--control-on": 1.19,
   "--label": 1.1,
-  "--segment-track": 1.1,
   "--track": 1.1,
   "--skeleton": 1.06,
   "--table-hover": 1.055,
@@ -73,6 +77,9 @@ const ADDS = [
   ["--danger-bg-hover", "--danger-bg", 1.14],
 ]
 
+/* R21: how far the step of a Dark badge off a lit row may be from its step at rest. */
+const PILL_STEP = 0.06
+
 /* R23: the fills of a control, each told from the others on every surface. On a
    white card disabled and at rest share the white: half strength tells them. */
 export const APART = 1.035
@@ -80,7 +87,7 @@ export const APART = 1.035
 /** Hues nobody picked: the engine must hold for them as for the bases (R12). */
 export const TRIAL_HUES = Array.from({ length: 24 }, (_, i) => i * 15 + 7)
 
-const FILLS_WITH_TEXT = ["card", "page", "popover", "row", "hover", "selected", "quiet", "track"]
+const FILLS_WITH_TEXT = ["card", "page", "popover", "row", "hover", "selected", "quiet"]
 
 export function audit() {
   const errors = []
@@ -178,7 +185,6 @@ export function audit() {
           "hover",
           "selected",
           "quiet",
-          "track",
           "label",
           "border",
           "control",
@@ -255,10 +261,23 @@ export function audit() {
             const borderOnRow = contrast(overlay(rowBg, washTokens(cls, set).line, washTokens(cls, set).shared["--line-a"]), rowBg)
             if (borderOnRow < 1.2)
               fail("R21", where, `--border on --table-hover only ${borderOnRow.toFixed(3)} < 1.2`)
+            for (const fill of ["--card", "--table-hover"]) {
+              const under = fill === "--card" ? set.card : as(fill)
+              const line = standsAs("--divider", cls, set, under)
+              if (contrast(line, under) < 1.13)
+                fail("R21", where, `--divider on ${fill} only ${contrast(line, under).toFixed(3)} < 1.13`)
+            }
+            // The line across a card stays as clear when the card lights up.
+            const inner = (under) => contrast(standsAs("--inner-line", cls, set, under), under)
+            if (inner(rowBg) < inner(set.card) - 0.02 || inner(set.card) <= contrast(as("--divider"), under))
+              fail("R21", where, `--inner-line ${inner(set.card).toFixed(3)} at rest, ${inner(rowBg).toFixed(3)} lit`)
+            // The line between rows lies on what the rows lie on, never on a lit row.
+            if (contrast(as("--row-divider"), under) < 1.13)
+              fail("R21", where, `--row-divider only ${contrast(as("--row-divider"), under).toFixed(3)} < 1.13`)
             const minRowDist = cls === "dark" ? 0.036 : 0.025
-            for (const n of ["ok", "warn", "info", "danger"])
-              if (distance(as(`--${n}-bg`), rowBg) < minRowDist)
-                fail("R21", where, `--${n}-bg on --table-hover too close ${distance(as(`--${n}-bg`), rowBg).toFixed(3)}`)
+            for (const n of ["warn", "info", "danger"])
+              if (distance(standsAs(`--${n}-pill`, cls, set, rowBg), rowBg) < minRowDist)
+                fail("R21", where, `--${n}-pill on --table-hover too close ${distance(standsAs(`--${n}-pill`, cls, set, rowBg), rowBg).toFixed(3)}`)
           }
           if (cls === "dark" && contrast(as("--pill-bg"), under) < STANDS["--table-hover"])
             fail("R21", where, `--pill-bg on the ${spot} ${contrast(as("--pill-bg"), under).toFixed(3)} < ${STANDS["--table-hover"]}`)
@@ -277,6 +296,29 @@ export function audit() {
                 fail("R23", where, `a control ${a} and ${b} on the ${spot} only ${contrast(x, y).toFixed(3)} apart`)
           // R1 pill ink exception (--label-fg: 76% Light / 90% Dark & Night).
           const labelFg = mixOklab(set.text, set.muted, cls === "dark" ? 0.1 : 0.24)
+          // What is well wears the neutral pill: its green icon has to show there.
+          const okIcons = [statusTokens(cls).ok].flatMap((x) => [x.icon, x.pageIcon, x.quietIcon])
+          const okOn = (pill) => Math.min(...okIcons.map((c) => contrast(c, pill)))
+          if (okOn(as("--pill-bg")) < 3) fail("R17", where, `--ok-icon on --pill-bg on the ${spot} ${ratio(okOn(as("--pill-bg")))} < 3`)
+          // On a lit row, in a table or a popover, a badge keeps its look:
+          // Dark's lifts by the step it has at rest, Light's stays white and never
+          // darker than the row. Its text and icon stay readable (R1, R17, R21).
+          // The bare page has no rows.
+          for (const row of spot === "page" ? [] : ["--table-hover", "--accent"]) {
+            const ground = as(row)
+            for (const n of ["neutral", "warn", "info", "danger"]) {
+              const token = n === "neutral" ? "--pill-bg" : `--${n}-pill`
+              const pill = standsAs(token, cls, set, ground)
+              const [step, atRest] = [contrast(pill, ground), contrast(as(token), under)]
+              if (cls === "dark" ? pill[0] <= ground[0] || Math.abs(step - atRest) > PILL_STEP : n === "neutral" && pill[0] < ground[0])
+                fail("R21", where, `${token} stands ${step.toFixed(3)} off ${row} on the ${spot}, ${atRest.toFixed(3)} at rest`)
+              const ink = n === "neutral" ? labelFg : statusTokens(cls)[n].text
+              if (contrast(ink, pill) < 4.5)
+                fail("R1", where, `text of ${token} on ${row} on the ${spot} ${ratio(contrast(ink, pill))} < 4.5`)
+              if (n === "neutral" && okOn(pill) < 3)
+                fail("R17", where, `--ok-icon on ${token} on ${row} on the ${spot} ${ratio(okOn(pill))} < 3`)
+            }
+          }
           // And in a status box: rest, hover, latched, and neutral --pill-bg part cleanly (R23)
           // while clearing WCAG AA >= 4.5:1 text/icons and moving strictly in mode direction (R1/R21).
           if (BASES.some((x) => x.id === name)) for (const n of ["ok", "warn", "info", "danger"]) {
@@ -289,6 +331,7 @@ export function audit() {
               : overlay(set.card, t.pigment, t.boxCtrlHoverAlpha)
             const ctrlOnInBox = overlay(box, t.pigment, t.boxOnAlpha)
             const pillInBox = cls === "dark" ? overlay(box, t.pigment, t.boxHoverAlpha) : set.card
+            if (okOn(pillInBox) < 3) fail("R17", where, `--ok-icon on --pill-bg in a ${n} box on the ${spot} ${ratio(okOn(pillInBox))} < 3`)
             if (contrast(pillInBox, box) < (cls === "dark" ? 1.1 : 1.14))
               fail("R21", where, `--pill-bg in a ${n} box on the ${spot} ${contrast(pillInBox, box).toFixed(3)} < ${cls === "dark" ? 1.1 : 1.14}`)
             if (contrast(labelFg, pillInBox) < (cls === "dark" ? 6.5 : 7))
@@ -340,7 +383,7 @@ export function audit() {
         }
 
         // R18 a highlight wears the base's hue, in every mode.
-        for (const name of ["row", "hover", "selected", "quiet", "track", "label", "empty"])
+        for (const name of ["row", "hover", "selected", "quiet", "label", "empty"])
           if (b === null ? s[name][1] > 0.001 : hueGap(s[name][2], b) > 3)
             fail("R18", where, `${name} is not in the base's hue`)
         // R19 monotonic surface/fill ordering on LADDER in both modes.
@@ -354,7 +397,11 @@ export function audit() {
         // R20 a sidebar carries its own texts, and always the base's hue.
         const r = s.sidebar
         for (const [name, f] of [["sidebar", r.fill], ["its lit item", r.item]]) {
-          if (contrast(r.text, f) < 7) fail("R20", where, `text on ${name} < 7`)
+          // The current (or hovered) item wears --sidebar-accent-foreground; the
+          // resting ink only crosses its fill while the colours change.
+          const ink = f === r.item ? r.itemText : r.text
+          if (contrast(ink, f) < 7) fail("R20", where, `text on ${name} < 7`)
+          if (contrast(r.text, f) < 4.5) fail("R20", where, `resting text on ${name} < 4.5`)
           if (contrast(r.muted, f) < 4.5) fail("R20", where, `muted text on ${name} < 4.5`)
           if (b === null ? f[1] > 0.001 : f[1] > 0.001 && hueGap(f[2], b) > 3)
             fail("R20", where, `${name} is not in the base's hue`)
@@ -362,8 +409,8 @@ export function audit() {
         if (contrast(r.item, r.fill) < 1.12) fail("R20", where, "the lit item blends into the sidebar")
         if (contrast(r.actionHover, r.item) < 1.12)
           fail("R20", where, `--sidebar-action-hover (${contrast(r.actionHover, r.item).toFixed(3)}) blends into --sidebar-accent`)
-        if (contrast(r.text, r.actionHover) < 7)
-          fail("R20", where, `text on --sidebar-action-hover ${ratio(contrast(r.text, r.actionHover))} < 7`)
+        if (contrast(r.itemText, r.actionHover) < 7)
+          fail("R20", where, `text on --sidebar-action-hover ${ratio(contrast(r.itemText, r.actionHover))} < 7`)
         if (s.night) {
           if (contrast(s.night.text, s.night.card) > 17)
             fail("R2", where, `night text on sidebar ${ratio(contrast(s.night.text, s.night.card))} > 17`)
@@ -432,6 +479,23 @@ export function audit() {
           if (contrast(ring, f) < 3) fail("R20", `${lv.id}/${b.id}/${a.id}`, `sidebar ring on ${name} < 3`)
         if (contrast(edge, r.fill) < 3)
           fail("R20", `${lv.id}/${b.id}/${a.id}`, `sidebar primary-edge on sidebar < 3`)
+      }
+      // The open page's bar and icon are the accent (Ash: its button's grey),
+      // on the sidebar and on the lit item; the bar under the pointer is half
+      // of the sidebar's ink. In Ash only their greys and heights differ.
+      for (const mode of ["light", "dark"]) {
+        const m = schemeOf(mode, lv.id, b.id)
+        const { fill, item, text } = m.sidebar
+        const hoverBar = overlay(fill, text, 0.5)
+        const ash = ashButton("dark", mode === "light" ? m.night : m).primary
+        const where = `${mode}/${lv.id}/${b.id}`
+        if (contrast(hoverBar, fill) < 3) fail("R20", where, "the pointer's bar on the sidebar < 3")
+        if (contrast(ash, hoverBar) < 3) fail("R20", where, "Ash's open bar off the pointer's bar < 3")
+        for (const a of ACCENTS) {
+          const mark = a.neutral ? ash : accentTokens(mode, lv.id, a.id).primary
+          for (const [name, f] of [["sidebar", fill], ["lit item", item]])
+            if (contrast(mark, f) < 3) fail("R20", `${where}/${a.id}`, `the open page's bar or icon on the ${name} < 3`)
+        }
       }
     }
 
@@ -525,7 +589,8 @@ export function audit() {
           if (i && distance(colour, s.chart[i - 1]) < (i < 4 ? 0.07 : 0.045))
             fail("R10", where, `chart-${i} and chart-${i + 1} too alike`)
           for (const line of lines)
-            if (distance(colour, line) < 0.08) fail("R10", where, `chart-${i + 1} too close to a status line`)
+            // The faintest two greys may come nearer to Light's pale blue: a label parts them.
+            if (distance(colour, line) < (mode === "light" && i > 3 ? 0.055 : 0.08)) fail("R10", where, `chart-${i + 1} too close to a status line`)
         })
         s.heat.forEach((colour, i) => {
           if (contrast(s.text, colour) < 4.5) fail("R10", where, `text on heat-${i + 1} ${ratio(contrast(s.text, colour))} < 4.5`)
@@ -540,7 +605,7 @@ export function audit() {
             fail("R10", where, `heat-empty on card ${contrast(heatEmpty, s.card).toFixed(3)} < 1.06`)
           if (mode === "light" ? heatEmpty[0] <= s.heat[0][0] : heatEmpty[0] >= s.heat[0][0])
             fail("R10", where, `heat-empty on ${surfName} inverts past heat-1 (${heatEmpty[0].toFixed(3)} vs ${s.heat[0][0].toFixed(3)})`)
-          if (contrast(s.heat[0], heatEmpty) < 1.09)
+          if (contrast(s.heat[0], heatEmpty) < 1.18)
             fail("R10", where, `heat-1 too close to heat-empty on ${surfName} (${contrast(s.heat[0], heatEmpty).toFixed(3)})`)
         }
       }
@@ -620,7 +685,12 @@ export function audit() {
       const lineDistWorst = Math.min(...cardAndRows.map((c) => distance(x.line, c)))
       if (mode === "dark" && lineWorst < 3)
         fail("R17", where, `chart-${name} on card/row ${ratio(lineWorst)} < 3`)
-      if (mode === "light" && (lineWorst < 1.65 || lineDistWorst < 0.14))
+      // Light: the owner's pale set (2026-12-25). A word or a figure always stands beside
+      // such a fill, so it only has to be seen: Critical first, at 2.2:1.
+      const least = name === "danger" ? 2.2 : 1.5
+      if (mode === "light" && Math.min(...all.map((c) => contrast(x.line, c))) < least)
+        fail("R17", where, `chart-${name} on a card < ${least}`)
+      if (mode === "light" && (lineWorst < 1.4 || lineDistWorst < 0.14))
         fail("R17", where, `chart-${name} on card/row ${ratio(lineWorst)} (d=${lineDistWorst.toFixed(3)})`)
     }
     if (t.warn.solid[0] - t.danger.solid[0] < 0.08 - 1e-6 || distance(t.warn.solid, t.danger.solid) <= 0.15)
@@ -634,7 +704,36 @@ export function audit() {
     for (let i = 0; i < ls.length; i++)
       for (let j = i + 1; j < ls.length; j++)
         if (distance(ls[i], ls[j]) < 0.08) fail("R17", mode, "two status lines too alike")
+    for (const [name, x] of Object.entries(t))
+      if (contrast(CHART_MARK, x.line) < 4.5) fail("R17", `${mode}/${name}`, `the sign on a chart mark ${ratio(contrast(CHART_MARK, x.line))} < 4.5`)
+    // In a chart, what is well has less colour than what is wrong (the fills are one
+    // soft family, so lightness no longer says it), and red-blind and green-blind
+    // readers still part the two.
+    for (const calm of ["ok", "info"])
+      for (const wrong of ["warn", "danger"]) {
+        // Light's fills are all pale: there Critical leads by being the darkest.
+        if (mode === "dark" && t[calm].line[1] > t[wrong].line[1] - 0.01)
+          fail("R17", mode, `chart-${calm} is as loud as chart-${wrong}`)
+        const apart = blindDistance(t[calm].line, t[wrong].line)
+        if (apart < 0.065) fail("R17", mode, `chart-${calm} and chart-${wrong} ${apart.toFixed(3)} apart to a colour-blind reader`)
+      }
   }
+
+  // R7 the word on a filled button, at rest and hovered.
+  const buttonInk = (where, t) => {
+    for (const fill of [t.primary, t.hover]) {
+      if (!inGamut(fill)) fail("R15", where, "button fill is outside sRGB")
+      const ink = contrast(t.ink, fill)
+      if (ink < 4.5) fail("R7", where, `ink on the button ${ratio(ink)} < 4.5`)
+    }
+  }
+  for (const lv of LEVELS)
+    for (const b of BASES) {
+      const light = schemeOf("light", lv.id, b.id)
+      buttonInk(`light/${lv.id}/${b.id}/ash`, ashButton("light", light))
+      buttonInk(`night/${lv.id}/${b.id}/ash`, ashButton("dark", light.night))
+      buttonInk(`dark/${lv.id}/${b.id}/ash`, ashButton("dark", schemeOf("dark", lv.id, b.id)))
+    }
 
   // R15 accents are never greyish; edge matches primary directly (clearing 3:1
   // in Dark) and knob matches primary-foreground (>= 4.5:1 on fill and hover).
@@ -651,6 +750,7 @@ export function audit() {
           if (worst < 3) fail("R15", `${mode}/${a.id}/${lv.id}`, `accent edge on a surface it sits on ${worst.toFixed(2)} < 3`)
         }
       }
+      buttonInk(`${mode}/${a.id}`, t)
       const knobWorst = Math.min(contrast(t.knob, t.primary), contrast(t.knob, t.hover))
       if (knobWorst < 4.5) fail("R15", `${mode}/${a.id}`, `knob on the fill ${knobWorst.toFixed(2)} < 4.5`)
       if (c < ACCENT_MIN_CHROMA)
@@ -660,15 +760,21 @@ export function audit() {
   // R16 an accent is its degree on the curve: the fill is the curve at
   // ACCENT_STEP for that hue, the same in both modes; the text is near-white
   // exactly where white clears 4.5:1 on it; the hover is the curve's next
-  // step wherever the text still clears 4.5:1 on it; and no two accents sit
-  // closer than 12 degrees (they would look alike).
+  // step in Light, and in Dark the fill's own hue a step lighter and never
+  // paler than a screen makes it there, wherever the text still clears 4.5:1
+  // on it; and no two accents sit closer than 12 degrees (they would look
+  // alike).
   const chromatic = ACCENTS.filter((x) => !x.neutral)
   for (const mode of MODES)
     for (const a of chromatic) {
       const t = accentTokens(mode, LEVELS[0].id, a.id)
       const k = onCurve(a.hue)
       const fill = fit([k.l, k.c, a.hue])
-      const next = fit([k.l + k.hover[mode].l, k.c + k.hover[mode].c, a.hue])
+      const lifted = fill[0] + ACCENT_DARK_LIFT
+      const next =
+        mode === "dark"
+          ? [lifted, Math.min(fill[1], maxChroma(lifted, a.hue)), a.hue]
+          : fit([k.l + k.hover.l, k.c + k.hover.c, a.hue])
       const same = (x, y) => x.every((v, n) => Math.abs(v - y[n]) < 0.002)
       if (!same(t.primary, fill)) fail("R16", `${mode}/${a.id}`, "fill is not the curve at the accent's degree")
       const whiteFits = contrast(fill, [0.99, 0.004, a.hue]) >= 4.5

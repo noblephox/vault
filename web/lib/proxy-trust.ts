@@ -3,16 +3,22 @@
 import { createHash, timingSafeEqual } from "node:crypto"
 
 import {
+  AUTH_METHOD_HEADER,
   CANONICAL_OPERATOR_HEADER,
   DEFAULT_OPERATOR_NAME,
   ashyMeta,
 } from "@/lib/ashy-meta"
 import { getAuthMode } from "@/lib/auth"
 
-export { CANONICAL_OPERATOR_HEADER, DEFAULT_OPERATOR_NAME }
+export { AUTH_METHOD_HEADER, CANONICAL_OPERATOR_HEADER, DEFAULT_OPERATOR_NAME }
+
+/** The configured auth-method header (`ashyMeta.authMethodHeader`). */
+export function authMethodHeader(): string {
+  return ashyMeta.authMethodHeader?.trim() || AUTH_METHOD_HEADER
+}
 
 /**
- * What the panel checks before it trusts a request (DESIGN.md §15).
+ * What the panel checks before it trusts a request (docs/AUTH.md §4).
  *
  * 1. **It came through the access proxy.** The proxy sends
  *    `X-Proxy-Secret: <PROXY_SECRET>` with every request, and the panel
@@ -162,10 +168,10 @@ export function operatorName(value: string | null | undefined): string {
 }
 
 /**
- * True when `name` matches the panel's configured upstream identity header
- * (`ashyMeta.operatorHeader`, default `X-Forwarded-User`). Wildcard header
- * patterns are intentionally rejected so reverse proxies can strip a single
- * exact header name cleanly.
+ * True when `name` is one of the panel's upstream identity headers: the
+ * username (`ashyMeta.operatorHeader`, default `X-Forwarded-User`) or the
+ * auth method (`X-Auth-Method`). Wildcard header patterns are intentionally
+ * rejected so reverse proxies can strip exact header names cleanly.
  */
 export function isIdentityHeader(
   name: string,
@@ -174,7 +180,20 @@ export function isIdentityHeader(
   const lower = name.trim().toLowerCase()
   const expected = operatorHeader.trim().toLowerCase()
   if (!lower || !expected) return false
-  return lower === expected
+  return lower === expected || lower === authMethodHeader().toLowerCase()
+}
+
+/**
+ * How the proxy authenticated the request (`"sso"`, `"mtls"`, `"token"`, ...,
+ * lowercased), or `null`: in `public` mode, without a trusted proxy secret,
+ * or when the header is missing or malformed.
+ */
+export function authMethodFrom(headers: Headers): string | null {
+  if (getAuthMode() === "public") return null
+  if (!fromProxy(headers)) return null
+  const value = headers.get(authMethodHeader())?.trim().toLowerCase()
+  if (!value || !/^[a-z0-9_-]{1,32}$/.test(value)) return null
+  return value
 }
 
 /**

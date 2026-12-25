@@ -101,6 +101,8 @@ describe("format: numbers", () => {
     expect(withUnit(null, "ms")).toBe("—")
     expect(money(1240.5)).toBe("€1,240.50")
     expect(money(310)).toBe("€310.00")
+    // No line ends between the minus and the sign (word joiner).
+    expect(money(-310)).toBe("−\u2060€310.00")
     expect(money(undefined)).toBe("—")
   })
 })

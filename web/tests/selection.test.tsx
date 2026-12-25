@@ -6,7 +6,7 @@ import {
   screen,
   within,
 } from "@testing-library/react"
-import { describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 const navigate = vi.fn()
 vi.mock("next/link", () => ({
@@ -35,12 +35,15 @@ vi.mock("next/link", () => ({
   },
 }))
 
+import { BulkButton } from "@/components/kit/bulk-bar"
 import { DataTable, type Columns } from "@/components/kit/data-table"
 import { ListTable, type ListColumn } from "@/components/kit/list-table"
 import { useRowSelection, type RowSelection } from "@/hooks/use-row-selection"
+import { MIN_ACTION_MS } from "@/lib/min-duration"
 import {
   BULK_TYPE_THRESHOLD,
-  bulkConfirmPhrase,
+  bulkNeedsConfirm,
+  confirmNames,
   isOnlyPage,
   namesSummary,
   offPageCount,
@@ -117,13 +120,19 @@ describe("selection logic", () => {
     expect(prune(set("c", "gone", "a"), ORDER)).toEqual(["a", "c"])
   })
 
-  it("asks to type a phrase only past the threshold", () => {
-    const noun = { one: "item", other: "items" }
-    expect(
-      bulkConfirmPhrase("Delete", BULK_TYPE_THRESHOLD, noun)
-    ).toBeUndefined()
-    expect(bulkConfirmPhrase("Delete", 12, noun)).toBe("delete 12 items")
-    expect(bulkConfirmPhrase("Delete", 1, noun, 0)).toBe("delete 1 item")
+  it("confirms past the threshold or off screen", () => {
+    expect(bulkNeedsConfirm(BULK_TYPE_THRESHOLD, 0)).toBe(false)
+    expect(bulkNeedsConfirm(BULK_TYPE_THRESHOLD + 1, 0)).toBe(true)
+    expect(bulkNeedsConfirm(1, 1)).toBe(true)
+  })
+
+  it("names what a bulk delete takes: ten, then how many more", () => {
+    const names = Array.from({ length: 12 }, (_, i) => `x${i}`)
+    expect(confirmNames(names.slice(0, 2))).toBe("x0, x1")
+    expect(confirmNames(names, 3)).toBe(
+      "x0, x1, x2, x3, x4, x5, x6, x7, x8, x9 and 2 more (3 on other pages)"
+    )
+    expect(confirmNames(["x0"], 1)).toBe("x0 (on another page)")
   })
 })
 
@@ -349,6 +358,14 @@ describe("DataTable selection", () => {
 })
 
 describe("ListTable selection & Select Mode", () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+  /** Past the shortest time "Select all N" shows that it is busy. */
+  const settle = () =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(MIN_ACTION_MS)
+    })
   const columns: ListColumn<Row>[] = [
     { id: "name", header: "Name", cell: (r) => r.name, wrap: "clamp-2" },
   ]
@@ -358,12 +375,14 @@ describe("ListTable selection & Select Mode", () => {
     selectionMode = "toggle",
     onRowOpen,
     selectAll,
+    bulkActions = () => null,
   }: {
     page: Row[]
     resetKey?: string
     selectionMode?: "toggle" | "always"
     onRowOpen?: (row: Row) => void
     selectAll?: React.ComponentProps<typeof ListTable<Row>>["selectAll"]
+    bulkActions?: (ids: readonly string[]) => React.ReactNode
   }) {
     const selection = useRowSelection({ resetKey })
     return (
@@ -379,13 +398,14 @@ describe("ListTable selection & Select Mode", () => {
         selectionMode={selectionMode}
         selectLabel={(r) => `Select ${r.name}`}
         selectAll={selectAll}
-        bulkActions={() => null}
+        bulkActions={bulkActions}
         empty="none"
       />
     )
   }
 
   it("Select all N fetches every id the filter matches; a failure changes nothing", async () => {
+    vi.useFakeTimers()
     const ids = vi.fn(async () => ROWS.map((r) => r.name))
     const { container, rerender } = render(
       <Paged page={ROWS.slice(0, 2)} selectAll={{ count: 4, ids }} />
@@ -398,6 +418,7 @@ describe("ListTable selection & Select Mode", () => {
       })
     }
     expect(ids).toHaveBeenCalledTimes(1)
+    await settle()
     expect(chip()).toHaveTextContent("All 4 rows selected · 2 on other pages")
     expect(menuItem("Select all 4")).toHaveAttribute("aria-disabled", "true")
     // From everything straight to this page only.
@@ -417,6 +438,11 @@ describe("ListTable selection & Select Mode", () => {
       })
     }
     expect(failing).toHaveBeenCalledTimes(1)
+    // Over as soon as it fails, together with the screen's toast.
+    expect(
+      screen.getByRole("region", { name: "Bulk actions" })
+    ).not.toHaveAttribute("aria-busy")
+    await settle()
     expect(chip()).toHaveTextContent("2 rows selected")
   })
 
@@ -573,7 +599,62 @@ describe("ListTable selection & Select Mode", () => {
     }
   })
 
+  it("while Select all N loads its ids the bar is busy and its actions wait", async () => {
+    vi.useFakeTimers()
+    let answer!: (ids: string[]) => void
+    const ids = () => new Promise<string[]>((resolve) => (answer = resolve))
+    const onPause = vi.fn()
+    const { container } = render(
+      <Paged
+        page={ROWS.slice(0, 2)}
+        selectAll={{ count: 4, ids }}
+        bulkActions={(on) => (
+          <BulkButton onClick={() => onPause(on)}>Pause</BulkButton>
+        )}
+      />
+    )
+    fireEvent.contextMenu(container.querySelector("tbody tr")!)
+    const bar = screen.getByRole("region", { name: "Bulk actions" })
+    const pause = within(bar).getByRole("button", { name: "Pause" })
+    const spinner = () => chip().querySelector('[data-slot="spinner"]')
+    pick("Select all 4")
+
+    // At once, without a delay.
+    expect(bar).toHaveAttribute("aria-busy", "true")
+    expect(spinner()).not.toBeNull()
+    expect(chip()).toHaveTextContent("1 row selected")
+    expect(screen.getByText("Selecting all 4 rows")).toHaveRole("status")
+    // Held back, not `disabled`: focus stays.
+    expect(pause).toHaveAttribute("aria-disabled", "true")
+    expect(pause).not.toBeDisabled()
+    fireEvent.click(pause)
+    await settle()
+    expect(onPause).not.toHaveBeenCalled()
+    expect(bar).toHaveAttribute("aria-busy", "true")
+
+    await act(async () => answer(ROWS.map((r) => r.name)))
+    expect(bar).not.toHaveAttribute("aria-busy")
+    expect(spinner()).toBeNull()
+    expect(
+      screen.getByText("All 4 rows selected · 2 on other pages")
+    ).toHaveRole("status")
+    fireEvent.click(pause)
+    expect(onPause).toHaveBeenCalledExactlyOnceWith(ROWS.map((r) => r.name))
+
+    // A row clicked meanwhile ends it: the actions are back at once.
+    pick("Select this page (2)")
+    pick("Select all 4")
+    expect(pause).toHaveAttribute("aria-disabled", "true")
+    fireEvent.click(box("alpha"))
+    expect(bar).not.toHaveAttribute("aria-busy")
+    expect(pause).not.toHaveAttribute("aria-disabled")
+    await act(async () => answer(ROWS.map((r) => r.name)))
+    await settle()
+    expect(chip()).toHaveTextContent("1 row selected")
+  })
+
   it("C1-8: ignores stale async Select all N responses after filter change, Done/Escape, Clear, manual change, or superseding request", async () => {
+    vi.useFakeTimers()
     function deferred<T>() {
       let resolve!: (value: T) => void
       const promise = new Promise<T>((res) => {
@@ -613,7 +694,7 @@ describe("ListTable selection & Select Mode", () => {
     expect(signal1?.aborted).toBe(true)
     await act(async () => {
       req1.resolve(ROWS.map((r) => r.name))
-      await Promise.resolve()
+      await vi.advanceTimersByTimeAsync(MIN_ACTION_MS)
     })
     expect(chip()).toHaveTextContent("Select rows")
     expect(checked("gamma")).toBe("false")
@@ -645,7 +726,7 @@ describe("ListTable selection & Select Mode", () => {
     expect(signal2?.aborted).toBe(true)
     await act(async () => {
       req2.resolve(["gamma", "delta"])
-      await Promise.resolve()
+      await vi.advanceTimersByTimeAsync(MIN_ACTION_MS)
     })
     expect(chip()).toHaveTextContent("Select rows")
 
@@ -670,7 +751,7 @@ describe("ListTable selection & Select Mode", () => {
     expect(screen.queryByRole("region", { name: "Bulk actions" })).toBeNull()
     await act(async () => {
       req3.resolve(ROWS.map((r) => r.name))
-      await Promise.resolve()
+      await vi.advanceTimersByTimeAsync(MIN_ACTION_MS)
     })
     expect(screen.queryByRole("region", { name: "Bulk actions" })).toBeNull()
     expect(screen.queryAllByRole("checkbox")).toHaveLength(0)
@@ -696,7 +777,7 @@ describe("ListTable selection & Select Mode", () => {
     expect(signal4?.aborted).toBe(true)
     await act(async () => {
       req4.resolve(ROWS.map((r) => r.name))
-      await Promise.resolve()
+      await vi.advanceTimersByTimeAsync(MIN_ACTION_MS)
     })
     expect(chip()).toHaveTextContent("2 rows selected")
 
@@ -716,11 +797,11 @@ describe("ListTable selection & Select Mode", () => {
     fireEvent.click(menuItem("Select all 4"))
     await act(async () => {
       req5b.resolve(["alpha", "beta", "gamma"])
-      await Promise.resolve()
+      await vi.advanceTimersByTimeAsync(MIN_ACTION_MS)
     })
     await act(async () => {
       req5a.resolve(ROWS.map((r) => r.name))
-      await Promise.resolve()
+      await vi.advanceTimersByTimeAsync(MIN_ACTION_MS)
     })
     expect(chip()).toHaveTextContent("3 rows selected · 1 on another page")
 
@@ -746,7 +827,7 @@ describe("ListTable selection & Select Mode", () => {
     expect(signal6?.aborted).toBe(true)
     await act(async () => {
       req6.resolve(ROWS.map((r) => r.name))
-      await Promise.resolve()
+      await vi.advanceTimersByTimeAsync(MIN_ACTION_MS)
     })
     expect(chip()).toHaveTextContent("Select rows")
 
@@ -771,7 +852,7 @@ describe("ListTable selection & Select Mode", () => {
     expect(signal7?.aborted).toBe(true)
     await act(async () => {
       req7.resolve(ROWS.map((r) => r.name))
-      await Promise.resolve()
+      await vi.advanceTimersByTimeAsync(MIN_ACTION_MS)
     })
     expect(screen.queryByRole("region", { name: "Bulk actions" })).toBeNull()
   })

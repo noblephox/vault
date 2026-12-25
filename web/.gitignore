@@ -42,6 +42,8 @@ next-env.d.ts
 /test-results/
 /playwright-report/
 /.visual/
+# The polish loop's memory and pictures (scripts/polish.mjs)
+/.polish/
 
 # `npm run serve` and check builds (NEXT_DIST_DIR) land here, apart from .next
 /.next-serve/

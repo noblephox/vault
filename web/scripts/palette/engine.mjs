@@ -143,6 +143,7 @@ function neutrals(cls, i, base, card, t, look = FILLS[cls], maxC = Infinity) {
     levelIndex: i,
     card,
     page,
+    table: dark ? rung(own.table, -1) : card,
     popover,
     tooltip,
     row: rung(own.row),
@@ -150,7 +151,6 @@ function neutrals(cls, i, base, card, t, look = FILLS[cls], maxC = Infinity) {
     selected: rung(own.selected),
     /** For what is not a highlight. */
     quiet: rung(own.quiet),
-    track: rung(own.track),
     label: rung(own.label),
     border,
     control: line(k.control[i]),
@@ -163,8 +163,12 @@ function neutrals(cls, i, base, card, t, look = FILLS[cls], maxC = Infinity) {
     placeholder: ink(k.placeholder[i]),
     muted,
     text,
+    /** A resting sidebar item. */
+    nav: ink(k.nav[i]),
     /** The empty part of a meter: a fill on the surface ladder. */
     empty: rung(own.empty),
+    /** The track of tabs and segmented switches. */
+    rail: rung(own.rail ?? own.label),
     off: line((Array.isArray(OUTLINE.off) ? OUTLINE.off : OUTLINE.off[cls])[i], WEIGHT.off),
     offHover: line((Array.isArray(OUTLINE.offHover) ? OUTLINE.offHover : OUTLINE.offHover[cls])[i], WEIGHT.off),
     /** Data marks and heat: greys of the base, never the accent. */
@@ -194,7 +198,7 @@ function sidebar(mode, levelId, base, s) {
       fill: s.night.card,
       item,
       actionHover,
-      text: s.night.text,
+      text: s.night.nav,
       muted: s.night.muted,
       itemText: s.night.text,
     }
@@ -209,7 +213,7 @@ function sidebar(mode, levelId, base, s) {
     fill,
     item,
     actionHover,
-    text: s.text,
+    text: s.nav,
     muted: s.muted,
     itemText: s.text,
   }
@@ -253,9 +257,9 @@ export function washOf(mode, s) {
     line,
     row: share("row"),
     quiet: share("quiet"),
-    track: share("track"),
     label: shareFor(labelInk, s.card, contrast(s.label, s.card)),
     empty: share("empty"),
+    rail: share("rail"),
     hover: share("hover"),
     /** A lit white control on a pale page / quiet block / page-laid quiet block / label: one hover step past it. */
     pageLit: shareFor(ink, s.card, contrast(overlay(s.page, ink, share("hover")), s.card)),

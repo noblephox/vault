@@ -119,6 +119,7 @@ describe("layouts-4 padding architecture and invariants", () => {
     const kitCss = readFileSync(join(ROOT, "app/kit.css"), "utf8")
     for (const token of [
       "--page-px:",
+      "--surface-pad:",
       "--card-spacing:",
       "--strip-px:",
       "--strip-py:",
@@ -145,7 +146,9 @@ describe("layouts-4 padding architecture and invariants", () => {
     )
     expect(badgeDelta.className).toContain("px-(--pill-px)")
     expect(badgeDelta.className).not.toMatch(/(?:^|\s)px-1\.5(?:\s|$)/)
-    expect(badgeDelta.className).not.toContain("in-data-[badge-size=regular]:px-2")
+    expect(badgeDelta.className).not.toContain(
+      "in-data-[badge-size=regular]:px-2"
+    )
     expect(textDelta.className).not.toContain("px-(--pill-px)")
   })
 
@@ -157,10 +160,7 @@ describe("layouts-4 padding architecture and invariants", () => {
           Beta
         </Badge>
         <Badge size="regular">Featured</Badge>
-        <StatusBadge
-          size="regular"
-          look={{ tone: "ok", label: "Healthy" }}
-        />
+        <StatusBadge size="regular" look={{ tone: "ok", label: "Healthy" }} />
       </>
     )
 
@@ -179,7 +179,9 @@ describe("layouts-4 padding architecture and invariants", () => {
 
     expect(statusBadge).toHaveAttribute("data-badge-size", "regular")
     expect(statusBadge.className).toContain("px-(--pill-px)")
-    expect(statusBadge.className).toContain("ps-[calc(var(--pill-px)-0.125rem)]")
+    expect(statusBadge.className).toContain(
+      "ps-[calc(var(--pill-px)-0.125rem)]"
+    )
   })
 
   it("FIX-02: EmptyState, NoMatches, LoadingState, and Accordion apply in-data-[slot=card-content] padding negotiation", () => {
@@ -234,11 +236,10 @@ describe("layouts-4 padding architecture and invariants", () => {
       '[data-slot="accordion-trigger"]'
     )!
     expect(trigger.className).toContain(
-      "not-disabled:not-aria-disabled:hover:**:data-[slot=accordion-trigger-indicator]:bg-hover"
+      "in-data-[slot=card-content]:not-disabled:not-aria-disabled:hover:bg-table-hover"
     )
-    expect(trigger.className).not.toContain("hover:bg-table-hover")
     expect(
-      trigger.querySelector('[data-slot="accordion-trigger-indicator"]')
+      trigger.querySelector('[data-slot="accordion-trigger-icon"]')
     ).not.toBeNull()
   })
 
@@ -359,9 +360,8 @@ describe("layouts-4 padding architecture and invariants", () => {
     const selectGroup = document.querySelector<HTMLElement>(
       '[data-slot="select-group"]'
     )!
-    const selectList = selectContent.querySelector<HTMLElement>(
-      '[role="listbox"]'
-    )!
+    const selectList =
+      selectContent.querySelector<HTMLElement>('[role="listbox"]')!
     expect(selectList.className.split(/\s+/)).toContain("p-1")
     expect(selectGroup.className.split(/\s+/)).not.toContain("p-1")
 
@@ -410,7 +410,7 @@ describe("layouts-4 padding architecture and invariants", () => {
     }
   })
 
-  it("FIX-05 & FIX-19: DialogHeader and SheetHeader gate pr-12 on direct close button and all 4 overlay headers unify on py-3.5", () => {
+  it("FIX-05 & FIX-19: DialogHeader and SheetHeader keep room only for a cross that shows and all 4 overlay headers unify on py-3", () => {
     render(
       <>
         <Dialog open>
@@ -458,10 +458,10 @@ describe("layouts-4 padding architecture and invariants", () => {
       '[data-slot="dialog-header"]'
     )!
     expect(dialogHeader.className).toContain(
-      "group-data-[layout=3-zone]/dialog-content:py-3.5"
+      "group-data-[layout=3-zone]/dialog-content:py-3"
     )
     expect(dialogHeader.className).toContain(
-      "group-has-[>[data-slot=dialog-close]]/dialog-content:pr-12"
+      "group-data-[layout=3-zone]/dialog-content:pr-(--close-room)"
     )
     expect(dialogHeader.className).not.toMatch(/(?:^|\s)pr-12(?:\s|$)/)
 
@@ -474,26 +474,24 @@ describe("layouts-4 padding architecture and invariants", () => {
     const sheetHeader = sheetContent.querySelector<HTMLElement>(
       '[data-slot="sheet-header"]'
     )!
-    expect(sheetHeader.className).toContain("py-3.5")
-    expect(sheetHeader.className).toContain(
-      "group-has-[>[data-slot=sheet-close]]/sheet-content:pr-12"
-    )
+    expect(sheetHeader.className).toContain("py-3")
+    expect(sheetHeader.className).toContain("pr-(--close-room)")
     expect(sheetHeader.className).not.toMatch(/(?:^|\s)pr-12(?:\s|$)/)
 
     const alertHeader = document.querySelector<HTMLElement>(
       '[data-slot="alert-dialog-header"]'
     )!
     expect(alertHeader.className).toContain(
-      "group-data-[layout=3-zone]/alert-dialog-content:py-3.5"
+      "group-data-[layout=3-zone]/alert-dialog-content:py-3"
     )
     expect(alertHeader.className).toContain(
-      "group-data-[layout=scroll]/alert-dialog-content:py-3.5"
+      "group-data-[layout=scroll]/alert-dialog-content:py-3"
     )
 
     const drawerHeader = document.querySelector<HTMLElement>(
       '[data-slot="drawer-header"]'
     )!
-    expect(drawerHeader.className).toContain("py-3.5")
+    expect(drawerHeader.className).toContain("py-3")
   })
 
   it("FIX-07 & FIX-16: DateField aligns to pl-2.5/pr-8 standalone and omits hidden chevron when active+clearable in FilterField", () => {
@@ -557,7 +555,7 @@ describe("layouts-4 padding architecture and invariants", () => {
     expect(alert).toHaveTextContent("Server rejected changes.")
   })
 
-  it("FIX-04: Item variant='row' applies border-0 rounded-none px-4 py-3 and CappedList supports comfortable/compact row densities", () => {
+  it("FIX-04: Item variant='row' applies border-0 rounded-none px-(--surface-pad) py-3 and CappedList supports comfortable/compact row densities", () => {
     const { container } = render(
       <>
         <CappedList
@@ -586,7 +584,7 @@ describe("layouts-4 padding architecture and invariants", () => {
     expect(item).toHaveAttribute("data-variant", "row")
     expect(item.className).toContain("border-0")
     expect(item.className).toContain("rounded-none")
-    expect(item.className).toContain("px-4")
+    expect(item.className).toContain("px-(--surface-pad)")
     expect(item.className).toContain("py-3")
 
     const lists = Array.from(
@@ -597,57 +595,28 @@ describe("layouts-4 padding architecture and invariants", () => {
       "has-[>[data-slot=item]]:p-0"
     )
     expect(lists[1]).toHaveAttribute("data-density", "compact")
-    expect(lists[1].querySelector("li")!.className).toContain("px-4")
+    expect(lists[1].querySelector("li")!.className).toContain(
+      "px-(--surface-pad)"
+    )
     expect(lists[1].querySelector("li")!.className).toContain("py-2.5")
   })
 
-  it("FIX-03: Section applies framed-aware optical symmetry (data-has-note/data-has-actions) and supports explicit inset={true|false}", () => {
+  it("Section: bare text is 4px in from what it stands over, 8px above it", () => {
     const { container } = render(
-      <>
-        <Section title="Auto framed" note="4 items">
-          <Card>
-            <CardContent>Framed</CardContent>
-          </Card>
-        </Section>
-        <Section title="Explicit inset" inset={true}>
-          <p>Inset prose</p>
-        </Section>
-        <Section title="Explicit inset with note" note="2 notes" inset={true}>
-          <p>Inset prose with note</p>
-        </Section>
-        <Section title="Explicit flush" inset={false}>
-          <Card>
-            <CardContent>Flush header</CardContent>
-          </Card>
-        </Section>
-      </>
+      <Section title="Framed" note="4 items">
+        <Card>
+          <CardContent>Framed</CardContent>
+        </Card>
+      </Section>
     )
-
-    const sections = Array.from(
-      container.querySelectorAll<HTMLElement>('[data-slot="section"]')
+    const section = container.querySelector('[data-slot="section"]')!
+    const header = container.querySelector('[data-slot="section-header"]')!
+    expect(section.className.split(/\s+/)).toContain("gap-2")
+    // Not the row itself: a button in it stands on the block's edge.
+    expect(header.className).not.toMatch(/\bp[lrx]-/)
+    expect(header.querySelector("h2")!.parentElement!.className).toContain(
+      "px-1"
     )
-    const headers = Array.from(
-      container.querySelectorAll<HTMLElement>('[data-slot="section-header"]')
-    )
-    expect(sections[0]).toHaveAttribute("data-inset", "auto")
-    expect(headers[0]).toHaveAttribute("data-has-note", "")
-    expect(headers[0]).not.toHaveAttribute("data-has-actions")
-    expect(headers[0].className).toContain("pl-0")
-    const kitCss = readFileSync(join(ROOT, "app/kit.css"), "utf8")
-    expect(kitCss).toContain('[data-slot="section"][data-inset="auto"]:has(')
-    expect(kitCss).toContain(
-      '> [data-slot="section-header"][data-has-note]:not([data-has-actions])'
-    )
-
-    expect(sections[1]).toHaveAttribute("data-inset", "true")
-    expect(headers[1]).not.toHaveAttribute("data-has-note")
-    expect(headers[1].className.split(/\s+/)).toContain("pl-4")
-
-    expect(sections[2]).toHaveAttribute("data-inset", "true")
-    expect(headers[2]).toHaveAttribute("data-has-note", "")
-    expect(headers[2].className.split(/\s+/)).toContain("px-4")
-
-    expect(sections[3]).toHaveAttribute("data-inset", "false")
-    expect(headers[3].className.split(/\s+/)).toContain("pl-0")
+    expect(header.lastElementChild!.className).toContain("px-1")
   })
 })

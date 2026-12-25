@@ -194,7 +194,7 @@ function TotpCard({
         </div>
         <CardAction className="-mr-1.5">
           <RowMenu
-            size="icon-sm"
+            size="icon"
             label={`Actions for ${labelWithAccount}`}
             items={[
               {

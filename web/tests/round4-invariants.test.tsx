@@ -28,6 +28,7 @@ import { SidebarContent } from "@/components/ui/sidebar"
 import { Switch } from "@/components/ui/switch"
 import { TreeList, type TreeNode } from "@/components/widgets/tree-list"
 import { useRowSelection } from "@/hooks/use-row-selection"
+import { DURATION } from "@/lib/motion"
 
 afterEach(() => {
   cleanup()
@@ -36,7 +37,7 @@ afterEach(() => {
 })
 
 describe("Round 4 regression invariants", () => {
-  it("A3-13 / A3-14: BulkBar clears body[data-has-bulk-bar] immediately on close while snapshotting trailing during the 150ms exit", () => {
+  it("A3-13 / A3-14: BulkBar clears body[data-has-bulk-bar] immediately on close while snapshotting trailing during the exit", () => {
     vi.useFakeTimers()
 
     const { rerender } = render(
@@ -69,14 +70,14 @@ describe("Round 4 regression invariants", () => {
 
     // Body clearance marker clears immediately so toasts & padding glide back
     expect(document.body.dataset.hasBulkBar).toBeUndefined()
-    // Bar stays mounted during the 150ms exit window with snapshotted "Done"
+    // Bar stays mounted during its exit (as long as the checkbox column) with snapshotted "Done"
     const bar = document.querySelector<HTMLElement>('[data-slot="bulk-bar"]')
     expect(bar).not.toBeNull()
     expect(bar).toHaveAttribute("data-state", "closed")
     expect(bar).toHaveTextContent("Done")
 
     act(() => {
-      vi.advanceTimersByTime(150)
+      vi.advanceTimersByTime(DURATION.fold + 32)
     })
     expect(document.querySelector('[data-slot="bulk-bar"]')).toBeNull()
   })

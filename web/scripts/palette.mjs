@@ -20,6 +20,7 @@ import {
   MODES,
   accentMark,
   accentTokens,
+  ashButton,
   classOf,
   pairing,
   schemeOf,
@@ -32,11 +33,13 @@ import { css, fit, hex } from "./palette/color.mjs"
 import { audit } from "./palette/rules.mjs"
 import {
   ACCENTS,
+  ASH_FILL,
   BASES,
   DEFAULT_ACCENT,
   DEFAULT_BASE,
   DEFAULT_LEVEL,
   LEVELS,
+  CHART_MARK,
   DANGER_HOVER,
   ON_SURFACE,
   FILL_SURFACES,
@@ -90,8 +93,6 @@ function inkLines(cls, s) {
     `--on-label-control-hover-a: ${(labelHover * 100).toFixed(2)}%;`,
     `--line-ink: ${val(line)}`,
     ...alphaLines(shared),
-    // Light's fields and lit tab are the card; Dark's are laid from the ink.
-    `--pill-ink: var(${cls === "dark" ? "--on-card-wash" : "--card"});`,
     // Light's overlay footer washes toward --on-card-wash; Dark's recesses toward --background.
     `--overlay-band-ink: var(${cls === "dark" ? "--background" : "--on-card-wash"});`,
     // What a lit control is laid on: its own white. Dark's is see-through.
@@ -159,7 +160,7 @@ function literalNightInkLines(night) {
 const asNightVars = (lines) => lines.map((line) => line.replace(/^--/, "--night-"))
 
 /** All night-sidebar token names bound inside Light's night sidebar.
- *  `var()`-bearing tokens (--on-page-*, --pill-ink, --control) are declared
+ *  `var()`-bearing tokens (--on-page-*, --control) are declared
  *  directly here so they evaluate against night's own --wash and --control-a. */
 function nightSidebarBindings(levelId, baseId) {
   const { night } = schemeOf("light", levelId, baseId)
@@ -173,7 +174,6 @@ function nightSidebarBindings(levelId, baseId) {
       return `${name}: var(--night-${name.slice(2)});`
     }),
     ...ON.map((name) => `--on-page-${name}: var(--on-card-${name});`),
-    "--pill-ink: var(--on-card-wash);",
     "--overlay-band-ink: var(--background);",
   ]
 }
@@ -302,7 +302,7 @@ function surfaceBlocks() {
         const share =
           x === "pill-bg-a"
             ? "box-pill-a"
-            : x === "control-selected-a"
+            : x === "control-selected-a" || x === "segment-a"
               ? "on-a"
               : x === "control-hover-a" || x === "quiet-control-hover-a"
                 ? "box-ctrl-hover-a"
@@ -320,6 +320,10 @@ function surfaceBlocks() {
   }
   place(IN_SIDEBAR, ["--surface: var(--sidebar);", ...inks("card"), ...labels("card")])
   place(ROOTS, ["--surface: var(--background);", ...inks("page"), ...labels("page")])
+  // In one rule, under its own @supports: Tailwind writes a fallback for every
+  // color-mix() outside one, as a rule of its own. That made 64 copies of this
+  // list, each tried on every element of a page at every restyle, and a click
+  // on a table froze it for most of a second (tests/surface-cost.test.ts).
   rule(
     placed,
     Object.entries(ON_SURFACE).map(
@@ -327,7 +331,8 @@ function surfaceBlocks() {
         `${name}: color-mix(in srgb, var(${ink}) var(${share}), ${over ? `var(${over})` : "transparent"});`
     )
   )
-  // Inside Dark & Night active tab triggers, recess count tags (--label, --table-hover, --pill-bg)
+  out.push(`@supports (color: color-mix(in srgb, red, red)) {\n${out.pop()}}\n`)
+  // Inside Dark & Night active tab triggers, recess stepped fills (--label, --table-hover)
   // onto the captured parent track fill (--seg-track-bg) instead of stacking another white wash
   // onto --segment-pill (R1). Excludes .dark .light nested Light previews.
   rule(
@@ -335,7 +340,7 @@ function surfaceBlocks() {
       `.dark ${ACTIVE_SEG}:not(.dark .light *) > *`,
       `:is(${ALL_NIGHT_SIDEBAR}) ${ACTIVE_SEG} > *`,
     ],
-    ["--label: var(--seg-track-bg);", "--table-hover: var(--seg-track-bg);", "--pill-bg: var(--seg-track-bg);"]
+    ["--label: var(--seg-track-bg);", "--table-hover: var(--seg-track-bg);"]
   )
   // Popover rows hover to --accent (stronger than --table-hover): re-anchor --press
   // off --accent using --press-a so nested buttons clear >= 1.15:1 everywhere (incl. Dark Soft Mist).
@@ -358,13 +363,15 @@ function surfaceBlocks() {
   return out
 }
 
-/** Ash is the text colour of wherever it stands, the night sidebar included. */
+/** Ash is the text colour of wherever it stands, the night sidebar included;
+ *  its fill in Dark a step darker than the text (spec ASH_FILL). */
+const ashFill = (l) => `oklch(from var(--foreground) ${l} c h)`
 const ashLines = (mode) => [
-        "--primary: var(--foreground);",
+        `--primary: ${mode === "light" ? "var(--foreground)" : ashFill(ASH_FILL.rest)};`,
         "--primary-foreground: var(--card);",
         "--primary-edge: var(--foreground);",
         "--primary-knob: var(--card);",
-        `--primary-hover: color-mix(in oklab, var(--foreground) ${mode === "light" ? 86 : 88}%, var(--card));`,
+        `--primary-hover: ${mode === "light" ? "color-mix(in oklab, var(--foreground) 86%, var(--card))" : ashFill(ASH_FILL.hover)};`,
         "--ring: var(--muted-foreground);",
       ]
 
@@ -423,9 +430,7 @@ export function kitErrors(css = readFileSync(join(ROOT, "app", "kit.css"), "utf8
     "--within-quiet-hover",
     "--seg-within",
     "--seg-track-bg",
-    "--pill-ink",
     "--overlay-band-ink",
-    "--pill-a",
     "--line-ink",
     "--line-a",
     "--clean-a",
@@ -558,7 +563,7 @@ export function renderCss() {
    accent (spec "Statuses"). --destructive is the danger solid. */`)
   for (const mode of MODES) {
     const t = statusTokens(mode)
-    const lines = []
+    const lines = [`--chart-mark: ${val(CHART_MARK)}`]
     for (const [name, x] of Object.entries(t)) {
       const solid = val(x.solid).replace(/;.*$/, "")
       const pigment = val(x.pigment).replace(/;.*$/, "")
@@ -630,9 +635,9 @@ export function renderCss() {
     block(
       [ALL_NIGHT_SIDEBAR],
       [
-        "--primary: var(--primary-night, var(--foreground));",
+        `--primary: var(--primary-night, ${ashFill(ASH_FILL.rest)});`,
         "--primary-foreground: var(--primary-fg-night, var(--card));",
-        "--primary-hover: var(--primary-hover-night, color-mix(in oklab, var(--foreground) 88%, var(--card)));",
+        `--primary-hover: var(--primary-hover-night, ${ashFill(ASH_FILL.hover)});`,
         "--primary-edge: var(--primary-edge-night, var(--foreground));",
         "--primary-knob: var(--primary-knob-night, var(--card));",
         "--accent-mark: var(--accent-mark-night, var(--foreground));",
@@ -659,7 +664,7 @@ export function renderTs() {
   const swatch = (mode, lv, a) => {
     if (a.neutral) {
       const n = schemeOf(mode, lv.id, "graphite")
-      return { fill: css(n.text), ink: css(n.card) }
+      return { fill: css(ashButton(mode, n).primary), ink: css(n.card) }
     }
     // The switcher shows the accent's fill.
     const t = accentTokens(mode, lv.id, a.id)

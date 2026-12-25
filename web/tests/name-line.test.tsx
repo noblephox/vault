@@ -34,6 +34,14 @@ describe("NameLine", () => {
     ).toHaveLength(1)
   })
 
+  it("lets a tag shrink to half the line, and no further", () => {
+    const { container } = render(<NameLine trailing={<Tag>edge</Tag>}>a</NameLine>)
+    expect(container.firstElementChild).toHaveClass(
+      "[&>[data-slot=tag]]:flex-[1_0_50%]",
+      "[&>[data-slot=tag]]:max-w-max"
+    )
+  })
+
   it("wraps the name instead of truncating it when asked", () => {
     render(<NameLine wrap>checkout_core</NameLine>)
     expect(screen.getByText("checkout_core")).not.toHaveClass("truncate")

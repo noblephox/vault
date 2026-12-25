@@ -35,6 +35,7 @@ vi.mock("next/link", () => ({
 }))
 
 import { DataTable, type Columns } from "@/components/kit/data-table"
+import { Tag } from "@/components/kit/tag"
 import { LinkButton } from "@/components/kit/link-button"
 
 type Row = { name: string; owner: string }
@@ -100,6 +101,40 @@ describe("rows that open (docs/DESIGN_GUIDELINES.md › Rows that open)", () => 
     expect(owner.closest("[data-row-link]")).toBeNull()
     fireEvent.click(owner)
     expect(navigate).toHaveBeenCalledExactlyOnceWith("/owners/team-a")
+  })
+
+  it("a pressed row has the focus, on its tags too, so a closed dialog gives it back", () => {
+    const onRowOpen = vi.fn()
+    render(
+      <DataTable
+        columns={[
+          { accessorKey: "name", header: "Name" },
+          { id: "tag", header: "Tag", cell: () => <Tag>beta</Tag> },
+        ]}
+        data={ROWS.slice(0, 1)}
+        getRowId={(r) => r.name}
+        onRowOpen={onRowOpen}
+        rowLabel={(r) => `Edit ${r.name}`}
+        empty="none"
+      />
+    )
+    const row = screen.getByRole("button", { name: "Edit alpha" })
+    // Safari focuses a clicked button only when its tabindex is written out.
+    expect(row.getAttribute("tabindex")).toBe("0")
+    // jsdom's MouseEvent refuses vitest's `window` as its view.
+    const Mouse = window.MouseEvent
+    vi.stubGlobal(
+      "MouseEvent",
+      class extends Mouse {
+        constructor(type: string, init: MouseEventInit = {}) {
+          super(type, { ...init, view: null })
+        }
+      }
+    )
+    fireEvent.click(screen.getByText("beta"))
+    vi.unstubAllGlobals()
+    expect(onRowOpen).toHaveBeenCalledOnce()
+    expect(document.activeElement).toBe(row)
   })
 
   it("rows that open nothing have no link, hover or pointer", () => {

@@ -56,8 +56,9 @@ Crisp → balanced → soft: **contrast falls and tint rises**, the same in ever
 | | Crisp | Balanced | Soft |
 |---|---|---|---|
 | Tint (`TINT`) | 0.2 | 0.55 | 0.9 |
-| Text on a card (Light / Dark) | 16 / 14.85 | 14 / 13.45 | 12.2 / 12.15 |
-| Muted text (Light / Dark) | 8.6 / 9.52 | 7.1 / 8.62 | 6.2 / 7.82 |
+| Text on a card (Light / Dark) | 16 / 14.76 | 14 / 13.4 | 12.2 / 12.15 |
+| Muted text (Light / Dark) | 8.6 / 9.03 | 7.1 / 8.16 | 6.2 / 7.38 |
+| Resting sidebar item | 11.2 | 10.1 | 9.05 |
 | Placeholder | 6 | 4.6 | 3.6 |
 | Control outline | 3 | 2.25 | 2.02 |
 | Separator | 1.62 | 1.42 | 1.28 |
@@ -97,20 +98,21 @@ a single contrast step $r$ per mode × contrast level (`Light: 1.07 / 1.06 / 1.0
 
 | Role | For | Light (`r = 1.07 / 1.06 / 1.053`) | Dark (`r = 1.102 / 1.094 / 1.084`) |
 |---|---|---|---|
-| card | cards, fields | white (`0`) | L 0.205 / 0.226 / 0.252 (`DARK_CARD`, `0`) |
+| card | cards, fields | white (`0`) | L 0.214 / 0.235 / 0.258 (`DARK_CARD`, `0`) |
+| table | full-width tables | white (`0`) | rung `-0.335 / -0.42 / -0.54` × 1.1 (`--table`: a little below the card, so rows of text sit calmer) |
 | row | a hovered table row or clickable card | rung `1.2` | rung `1.2` |
 | quiet | muted blocks, secondary button, read-only | rung `1.5` | rung `1.5` |
-| page | the page, top bar | rung `2` × 1.45 | rung `-1.35` × 1 (below the card) |
-| sidebar | Dark navigation rail | night (`NIGHT`: L 0.215 / 0.235 / 0.265) | rung `-0.58` × 1.15 (mid-step off the page) |
-| popover | floating menus, dialogs, drawers | white (`0`) + shadow | rung `0.75` × 1.2 (cleanly lifted above cards, closer to page/card) |
+| page | the page, top bar | rung `2.2` × 1.45 | rung `-1.44 / -1.735 / -1.89` × 1 (below the card) |
+| sidebar | Dark navigation rail | night (`NIGHT`: L 0.215 / 0.235 / 0.265) | rung `-0.83` × 1.15 (mid-step off the page) |
+| popover | floating menus, dialogs, drawers | white (`0`) + shadow | rung `1` × 1.2 (cleanly lifted above cards) |
 | hover | a menu item, button or sidebar item you point at | rung `3` × 1.7 | rung `2.5` × 1.5 |
 | label | tags, neutral badges (`--label-ink`, `--label-a`) | rung `3.5` × 0.85 | rung `4.1` × 1.6 |
 | selected | latched toggles (`aria-pressed`), calendar ranges | rung `4` | rung `3.45` |
-| track | tab/segmented tracks | rung `4.5` | rung `3.2` |
-| tooltip | floating tooltip bubbles | `--foreground` | rung `2.75` × 1.2 (above popovers) |
+| tooltip | floating tooltip bubbles | `--foreground` | rung `2.5` × 1.2 (above popovers) |
 | empty | unfilled meters, bars, sliders | rung `5` | rung `3` |
+| rail | the track of tabs and segmented switches | as `label` | rung `2.25` |
 
-**One consistent direction per mode.** In Light the page sits at rung `2` below white cards (`1.14 / 1.12 / 1.11×`) and every highlight steps down past it on both cards and the page. In Dark everything steps up from the card (only the page at rung `-1.35` and the sidebar at rung `-0.58` sit below it); nested states add cleanly in rung space ($r^a \cdot r^b = r^{a+b}$).
+**One consistent direction per mode.** In Light the page sits at rung `2.2` below white cards (`1.16 / 1.14 / 1.12×`) and every highlight steps down past it on both cards and the page. In Dark everything steps up from the card (only the page, the sidebar at rung `-0.83` and full-width tables sit below it); nested states add cleanly in rung space ($r^a \cdot r^b = r^{a+b}$).
 
 **A wide fill is paler than a small one** (R19): a hovered row runs across the whole table.
 
@@ -131,6 +133,9 @@ nothing in Dark.
   in screens (or nest grounded panels inside cards/popovers without intent).
 - **Whatever hands down a surface or an ink lays every fill again, in the same step** (`place` in `palette.mjs`). A fill
   finished for the page and inherited by something on a white control was the second half of those bugs.
+  All the fills are laid in **one rule**, inside its own `@supports (color: color-mix(...))`. Without that Tailwind splits
+  it into a fallback and a copy per fill (64 rules), and a browser tries each of them on every element at every restyle.
+  `tests/surface-cost.test.ts` counts the rules in the built CSS.
 - **In a control the surface is see-through**: the control changes colour under its parts. A part laid over a field as its
   sibling (a clear button) says so itself with `on-control`; CSS cannot see it.
 - **One table says which role a token takes**: `ON_SURFACE` in `spec.mjs`. The CSS and the rules both read it.
@@ -138,7 +143,7 @@ nothing in Dark.
 - **See-through** is what appears under the pointer: it may lie on a lit row or an open control. **Solid** is what
   must not change as its row lights up (labels, badges), and whole rows (a see-through row shows seams).
 - **In a status box the ink is the status's own**, so a hovered button on red lights up in red. Grey on red is mud.
-- **A control has four looks, apart on every surface** (R23): at rest its own white (or 11% wash in Dark), lit one hover step on that rest,
+- **A control has four looks, apart on every surface** (R23): at rest its own white (or 9.5% wash in Dark), lit one hover step on that rest,
   pressed pushed into what it stands on, disabled no fill at all with line and text at `--disabled-opacity` (`0.60` Light / `0.45` Dark & Night). One disabled look for
   every button and field.
 - On Light's page it is the cards' ink, and what only sits there (labels, tab tracks) takes 65% of its
@@ -154,7 +159,10 @@ The sidebar is the frame, so it **always takes the base**, whatever the accent:
 | **Light** | night: the base at L 0.215 / 0.235 / 0.265 by level, with a tint capped ≤ 0.032 chroma (`NIGHT`, keeping every sub-surface ≤ 0.045 chroma), inherited via `--night-*` tokens for safe nested previews |
 | **Dark** | halfway between the page and the card |
 
-A hovered item and the current page share one fill on purpose.
+A hovered item and the current page share one fill on purpose. **The bar at the menu's edge and the icon tell the open
+page**: under the pointer the bar is short and half of `--sidebar-foreground` (`--menu-bar`), on the open page it is 60%
+of the item and `--primary`, as is the icon (`--menu-open`, 0 to 100%, is how far it is there; `app/kit.css`, "The side menu's bar"). Both stand 3:1 off the sidebar and
+the lit item with every accent, and Ash's bar 3:1 off the pointer's (R20).
 
 **Light's sidebar is a Dark surface whose card is the night colour.** Everything inside `[data-slot="sidebar-inner"]`
 gets a whole set of neutrals of its own, from the same offsets: texts, lines, controls, labels, statuses, Ash's
@@ -173,13 +181,14 @@ Light. In Dark, every weight is drawn a notch heavier at every level: 400 / 500 
 
 A top-bar button, card button, menu item and outlined control all take the **same** hover. **There are only
 two highlight shades**: hover (open looks like hover) and the deeper selected (latched `aria-pressed` toggles,
-calendar ranges). Selected rows and checked choice cards wear **no fill**: the checkbox or `border-primary-edge`
+calendar ranges). In a table a row that was clicked, or whose details are open, has no fill of its own.
+Ticked rows and checked choice cards wear **no fill**: the checkbox or `border-primary-edge`
 carries it, so a checked row hovers like any other. More steps stacked on each other is what turns muddy.
 
 **No momentary `:active` press state on buttons or controls.** Buttons do nothing visually on mouse-down (`:active`),
 enforced across the codebase by ESLint (`ACTIVE_PRESSED_RE`). Documented exceptions:
 - **Drag handles only:** `components/ui/slider.tsx` (thumb grab cursor & halo) and `components/ui/drawer.tsx` (swipe handle grab cursor & `--handle-active`).
-- **Latched toggle states (`aria-pressed="true"`):** distinct from momentary `:active` — standalone on/off toggles (`Toggle`, `SecretField` reveal, active calendar presets) use `bg-selected` / `bg-control-on` only while enabled. Active table-toolbar states (`FilterField`, `Columns`, Select Mode) belong to the calmer border-led `bg-control-set` + `border-control-set-line` family so the toolbar stays visually unified.
+- **Latched toggle states (`aria-pressed="true"`):** distinct from momentary `:active` — standalone on/off toggles (`Toggle`, active calendar presets) use `bg-selected` / `bg-control-on` only while enabled. A button whose icon and name change with its state (the eye of `SecretField` and the sign-in page, "Show" / "Hide") is not one: no fill, no `aria-pressed`. Active table-toolbar states (`FilterField`, `Columns`, Select Mode) belong to the calmer border-led `bg-control-set` + `border-control-set-line` family so the toolbar stays visually unified.
 
 | Off the card, with any hue | Crisp | Balanced | Soft |
 |---|---|---|---|
@@ -203,17 +212,16 @@ neutral state fills in the kit:
 | Control | `bg-control` | `bg-control-hover` | `bg-control-on` (a pressed outline toggle) | inputs, selects, outlined buttons, unset filter pills |
 | Control with a value | `bg-control-set` with `border-control-set-line` (Light: white, the edge says "set"; Dark: the same fill as its neighbours, the edge says "set") | `bg-control-set-hover` | | set filter pills, SelectField off its default, columns menu with hidden columns, Select Mode on |
 | Secondary | `bg-secondary` | `bg-secondary-hover` | | secondary buttons |
-| Label / passive pill | `bg-pill` (`--pill-bg`: `#ffffff` card white in Light everywhere including hovered rows & status boxes; steady `--table-hover` in Dark & Night with no hover-row color shift, recessed to `--seg-track-bg` inside Dark/Night active tabs, and calibrated `--{status}-box-pill-a` in Dark status boxes) + hairline `border-border bg-clip-border` (`rounded-full`, calibrated `text-label-fg`); `ComboboxChip` uses `bg-label` | `bg-label-hover` (one hover step more), only where it can be pressed; that one wears `border-action-line` | | `Tag`, neutral `StatusBadge`, `Badge variant="secondary"`, `ComboboxChip` (`bg-label`), folded `OverflowList` labels, flat `Delta`, `NotificationsBell` count/tile, `ActivityFeed` neutral tile, unlinked `EntityChip`, pressable `Button variant="label"` / bulk chip |
+| Label / passive pill | `bg-pill` (`--pill-bg`: `#ffffff` in Light everywhere; in Dark & Night a small share of `--wash`, see-through, so it lifts by the same step off a resting and a lit row, a popup and the chosen tab; `--{status}-box-pill-a` in Dark status boxes) + hairline `border-border bg-clip-border` (`rounded-full`, calibrated `text-label-fg`); `ComboboxChip` uses `bg-label` | `bg-label-hover` (one hover step more), only where it can be pressed; that one wears `border-action-line` | | `Tag`, neutral `StatusBadge`, `Badge variant="secondary"`, `ComboboxChip` (`bg-label`), folded `OverflowList` labels, flat `Delta`, `NotificationsBell` count/tile, `ActivityFeed` neutral tile, unlinked `EntityChip`, pressable `Button variant="label"` |
 | Outlined in content | `bg-chip` (`var(--card)` in Light, surface-relative `var(--control)` in Dark) | `bg-control-hover`, or the in-row `--press` step | | `EntityChip` links, clickable fold buttons |
-| Table row & clickable card | card | `bg-table-hover` (unified rung `1.2` for abutting rows, `LinkCard`, and standalone `.surface > .row-host:only-child`) | **no fill: the checkbox says it** (still hovers to `bg-table-hover`) | desktop and phone rows, `LinkCard`, clickable cards (opaque, so rows never show compositing seams); a button in a row adds `--press` (`--press-a` over `--table-hover`), a lit fill on a lit fill |
+| Table row & clickable card | card | `bg-table-hover` (unified rung `1.2` for abutting rows, `LinkCard`, and standalone `.surface > .row-host:only-child`) | clicked, open or ticked: **no fill** (still hovers to `bg-table-hover`); the checkbox says what is ticked | desktop and phone rows, `LinkCard`, clickable cards (opaque, so rows never show compositing seams); a button in a row adds `--press` (`--press-a` over `--table-hover`), a lit fill on a lit fill |
 | Popover row | popover | `bg-accent` (elevated hover step) | **no fill** | `NotificationsBell` popover rows — re-anchor `--press` off `--accent` via `--press-a` so inner buttons stay ≥ 1.15:1 everywhere |
-| Sidebar | sidebar | `bg-sidebar-accent` (rung `3.45`); inline `SidebarMenuAction` uses calm two-step hover (`bg-sidebar-accent` on inactive rows, `bg-sidebar-action-hover` on active rows) | `bg-sidebar-accent` | hover and the current page share one fill on purpose; expanded disclosure toggles do not stay filled |
+| Sidebar | sidebar | `bg-sidebar-accent` (rung `3.45`); inline `SidebarMenuAction` uses calm two-step hover (`bg-sidebar-accent` on inactive rows, `bg-sidebar-action-hover` on active rows) | `bg-sidebar-accent` | hover and the current page share one fill on purpose; the bar at the menu's edge and the icon in `--primary` tell the current page; expanded disclosure toggles do not stay filled |
 | Mark inside a control | nothing | `bg-hover` on resting inputs and fields; `bg-press` over lit pills (`ClearButton`) | | clear (×) buttons (`SearchInput`, `FilterField`, `DateField`, `DateRangeField`, `ComboboxInput`, `ComboboxChip`) |
 | Disabled / read-only | `bg-control-disabled`, `bg-control-readonly` | | | disabled, filled buttons included: no fill, the control's line and the text at `--disabled-opacity` (`0.60` Light / `0.45` Dark & Night). Read-only: the full quiet fill (`w.quiet`, ≥ 1.06:1 on every surface) with the separator's line, for fields, code and text to copy alike |
 
-Surfaces worth knowing: the selected tab / segmented pill is borderless — the card fill on its track in Light
-and a lighter elevated pill (`--pill-a`) in Dark: a place you are,
-not a thing you picked, so it has no accent and no border; a popup's head is the popup's own colour with a
+Surfaces worth knowing: tabs and segmented switches are a rail (`bg-segment-track`), and
+on it the chosen part as an outlined button (`bg-segment-pill`): a place you are, not a thing you picked, so it has no accent; a popup's head is the popup's own colour with a
 line under it, its foot and side rail are `bg-overlay-band` (quiet fill in Light; a subtle `34%` recessed wash toward `--background` (`--overlay-band-ink`) over `--surface` in Dark, ~1.06–1.08:1 off `--popover`, so modal/drawer footers and calendar rails frame cleanly while preserving button/text contrast); an
 editable code editor is a control (`bg-control`), never the muted fill, which reads as disabled.
 Neutral mixes are done in sRGB (highlights, as the browser composites them) or OKLab, never in
@@ -242,24 +250,24 @@ in `ON_SURFACE` and in this table.
 
 ### Outlines
 
-**An interactive outline (`border-input`, `border-action-line`) is for what does something when clicked**, and for cards and what floats. **A line is see-through, so a box's edge is laid on the box's own fill**: white boxes
-look alike on the page, and a frame around the page's colour shows. Neutral passive pills (`Tag`, neutral `StatusBadge`, `Badge variant="secondary"`, folded `OverflowList` labels, flat `Delta`, `ActivityFeed` neutral tile) wear a calm rounded pill (`rounded-full bg-pill`) framed by quiet separator hairline `border-border bg-clip-border` (`ComboboxChip` uses `bg-label`; both stay distinct from stronger `border-input` / `border-action-line` on pressables and transparent `Badge variant="outline"` with `border-input text-foreground`), with arrow cursor (`cursor: default`) and click-through inside `.row-host`. Status badges, pills, and icon tiles (`StatusBadge`, `Badge variant="destructive"`, `Delta`, `NotificationsBell`, `ActivityFeed`, `ToastIcon`) wear tinted washes with matching hairlines (`border-{status}-edge bg-{status}-bg bg-clip-border`).
+**An interactive outline (`border-input`, `border-action-line`) is for what does something when clicked**, and for cards and what floats. **A line is see-through, so a box's edge is laid on the box's own fill** (only the line between rows is solid, `--row-divider`: it belongs to one of the two, and must not light up with it): white boxes
+look alike on the page, and a frame around the page's colour shows. Neutral passive pills (`Tag`, neutral `StatusBadge`, `Badge variant="secondary"`, folded `OverflowList` labels, flat `Delta`, `ActivityFeed` neutral tile) wear a calm rounded pill (`rounded-full bg-pill`) framed by quiet separator hairline `border-border bg-clip-border` (`ComboboxChip` uses `bg-label`; both stay distinct from stronger `border-input` / `border-action-line` on pressables and transparent `Badge variant="outline"` with `border-input text-foreground`), with arrow cursor (`cursor: default`) and click-through inside `.row-host`. Badges, pills and icon tiles (`StatusBadge`, `Badge variant="destructive"`, `Delta`, `NotificationsBell`, `ActivityFeed`; one map, `TONE_CLASS`) wear a tinted wash with a matching hairline (`border-{status}-edge bg-{status}-pill bg-clip-border`) only when the state asks for a look: warning, danger, info. **What is well is quiet**: `ok` wears the neutral pill, and only its icon is green (`text-ok-icon`), so a column of healthy rows does not hide the broken one. The answer to an action (`Alert`, a success toast) keeps its green.
 
 Every outline is one of these. A share of the text colour chosen in a component is a lint error.
 
 | Token | For | Light | Dark |
 |---|---|---|---|
-| `border-border` (`--border`), `--shell-line`, `--surface-line` | separators, table lines, card sections, quiet neutral-pill hairlines | 1.62 / 1.42 / 1.28 off the card by level | 1.62 / 1.42 / 1.28 |
+| `border-border` (`--border`), `border-shell-line`, `--surface-line` | separators, the line under a table head, quiet neutral-pill hairlines | 1.62 / 1.42 / 1.28 off the card by level | 1.62 / 1.42 / 1.28 |
 | `ring-card-edge` | the edge of a card | `--border` | none at top level (`--border` when nested inside cards, overlays, muted blocks, or Light's night sidebar) |
 | `border-input` | inputs, selects, outlined buttons, `Badge variant="outline"` | 3 / 2.25 / 2.02 | 3 / 2.25 / 2.02 |
 | `border-control-set-line` | a control holding a value, a latched toggle, calendar today | uniform 1.3 × the control outline (`OUTLINE.set`) | same |
-| `border-action-line` | outlined things inside content: entity chips, fold buttons, a label that can be pressed ("+N", the bulk chip) | control outline 86% | same |
+| `border-action-line` | outlined things inside content: entity chips, fold buttons, a label that can be pressed ("+N") | control outline 86% | same |
 | `border-box-line`, `-hover` | an unticked checkbox or radio, also in menus | 4.2 / 3.3 / 2.85 by level (`OUTLINE.box`, clearly above `OUTLINE.set` at every level); hovered 1.35 × it | same |
-| `ring-swatch-line` | colour swatches, heat cells, the slider thumb | text 14% / 12% / 10% by level (`--swatch-edge`) | same |
+| `ring-swatch-line` | colour swatches, the chart samples in the docs | text 14% / 12% / 10% by level (`--swatch-edge`) | same |
 | `border-popup-line` (`--popup-line`) | everything that floats: menus, dialogs, toasts, the bulk bar (`--sidebar-float-edge` for Light's floating night sidebar over pale canvas) | solved to control outline contrast off `--popover` (3 / 2.25 / 2.02, base-tinted) | solved to control outline contrast off `--popover` (3 / 2.25 / 2.02, base-tinted) |
 | `border-kbd-line`, `-inverse` (in a tooltip) | key hints | `--border`; card 25% | `--border`; text 18% |
 | `border-{status}-edge`, `border-danger-button-edge`, `border-danger-line` | status badges/pills/tiles (`StatusBadge`, `Badge destructive`, `Delta`, `NotificationsBell`, `ActivityFeed`, `ToastIcon`) and status boxes (`Alert`/`ErrorState`); destructive / `outline-danger` buttons & error toasts; invalid fields | see Statuses | |
-| `border-ring` + `ring-halo` (`--halo` / `--halo-field`) | focus: `--ring` is neutral `var(--muted-foreground)` across every accent (clears 3:1 on every surface); `--halo` is `50% --ring` everywhere, while bordered Light fields attenuate to `16% --ring` via `--halo-field` across all Light accents (`var(--halo)` in Dark & Light's night sidebar). Filled accent controls (primary buttons, checked checkboxes/radios/switches, selected calendar days) use an offset 2px `outline-foreground` instead. An invalid field is a red line at rest; focus adds a whole 2px `--danger` ring (checked boxes/switches shift their offset outline to `--danger`) | ring 16% (field) / 50% (halo) | ring 50% |
+| `border-ring` + `ring-halo` (`--halo` / `--halo-field`) | focus: `--ring` is neutral `var(--muted-foreground)` across every accent (clears 3:1 on every surface); `--halo` is `50% --ring` everywhere, while bordered Light fields attenuate to `16% --ring` via `--halo-field` across all Light accents (`var(--halo)` in Dark & Light's night sidebar). Filled accent controls (primary buttons, checked checkboxes/radios/switches, selected calendar days) use an offset 2px `outline-foreground` instead, and coloured chart cells (hours, days) the same 1px off; beside `outline-none` it needs `focus-visible:outline-solid`, or nothing is drawn (lint). A latched or open control in focus gives its state's edge up for the focus edge. An invalid field is a red line at rest; focus adds a whole 2px `--danger` ring (checked boxes/switches shift their offset outline to `--danger`) | ring 16% (field) / 50% (halo) | ring 50% |
 | `border-primary-edge` | a line that carries the accent alone | see Accents | |
 
 ### Accents: thirteen degrees on one curve, plus Ash
@@ -278,7 +286,7 @@ From the degree, every accent gets the same treatment:
 | Token | From | Notes |
 |---|---|---|
 | `--primary` (button, checkbox, switch, slider, dot) and `--accent-mark` | the curve at step 370 | The same colour in Light and Dark. |
-| `--primary-hover` | the curve `ACCENT_HOVER_STEP` (65) darker (Light) / lighter (Dark) | Noticeable even on bright yellows (`citron`/`kiwi`) without jumping a full Tailwind 100 step. Unless the text drops under 4.5:1 on it; then the fill moves 0.04 away from the text. |
+| `--primary-hover` | Light: the curve `ACCENT_HOVER_STEP` (65) darker. Dark: the fill's own hue, `ACCENT_DARK_LIFT` (0.04) lighter | In Dark it keeps as much colour as a screen can show at that lightness: the curve's own lighter step went paler *(the owner's pick, 2026-12-25)*. Where the text would drop under 4.5:1 on it, the fill moves 0.04 away from the text instead. |
 | `--primary-foreground` | — | Near-white where it clears 4.5:1, else near-black (L 0.15). At step 370 every accent takes black. |
 | `--primary-knob` (switch thumb, radio dot) | `--primary-foreground` | Matches the accent's button ink (`≥ 4.5:1` on both fill and hover, consistent with Checkbox's checkmark). Ash: `--card`. |
 | `--primary-edge` (line-only accent marker) | `--primary` | Matches the accent's vivid fill directly in both modes (never darkened into muddy brown/olive on bright hues; 3:1 checked against every Dark surface in R15). Ash: `--foreground`. |
@@ -286,20 +294,20 @@ From the degree, every accent gets the same treatment:
 
 | Accent | ° | Fill | Hover Light | Hover Dark | Text |
 |---|---|---|---|---|---|
-| Ash | — | the base's text colour | | | inverse |
-| Flamingo | 0 | `#ff7aa8` | `#fe5297` | `#ffa1be` | black 8.1:1 |
-| Coral | 20 | `#ff7a7e` | `#ff5361` | `#ffa1a1` | black 7.9:1 |
-| Papaya | 34 | `#ff866a` | `#ff6543` | `#ffa894` | black 8.3:1 |
-| Marigold | 72 | `#ffad2e` | `#f39f00` | `#ffc273` | black 10.5:1 |
-| Citron | 108 | `#dfda00` | `#d2cd00` | `#ebe61e` | black 13.2:1 |
-| Kiwi | 122 | `#bbe500` | `#afd600` | `#c8f042` | black 13.3:1 |
-| Mint | 160 | `#20de95` | `#00ce88` | `#67ebac` | black 11.2:1 |
-| Lagoon | 180 | `#00dbc1` | `#00cab1` | `#43ebd1` | black 11.1:1 |
-| Glacier | 200 | `#00dae3` | `#00c9d1` | `#43eaf2` | black 11.3:1 |
-| Sky | 228 | `#26c8ff` | `#00b8ee` | `#74d6ff` | black 10.1:1 |
-| Cornflower | 252 | `#66afff` | `#379bff` | `#8fc4ff` | black 8.6:1 |
-| Periwinkle | 274 | `#8598ff` | `#6d7eff` | `#a2b3ff` | black 7.4:1 |
-| Lavender | 290 | `#a795ff` | `#9578ff` | `#bcb2ff` | black 7.9:1 |
+| Ash | — | the base's text colour; in Dark a step darker (`#d6d6d6` on Graphite) | 86% of the text | `#e8e8e8` | inverse |
+| Flamingo | 0 | `#ff7aa8` | `#fe5297` | `#ff93b6` | black 8.1:1 |
+| Coral | 20 | `#ff7a7e` | `#ff5361` | `#ff9293` | black 7.9:1 |
+| Papaya | 34 | `#ff866a` | `#ff6543` | `#ff9c85` | black 8.3:1 |
+| Marigold | 72 | `#ffad2e` | `#f39f00` | `#ffbf6d` | black 10.5:1 |
+| Citron | 108 | `#dfda00` | `#d2cd00` | `#ece72a` | black 13.2:1 |
+| Kiwi | 122 | `#bbe500` | `#afd600` | `#c8f22b` | black 13.3:1 |
+| Mint | 160 | `#20de95` | `#00ce88` | `#3aeca2` | black 11.2:1 |
+| Lagoon | 180 | `#00dbc1` | `#00cab1` | `#2de9ce` | black 11.1:1 |
+| Glacier | 200 | `#00dae3` | `#00c9d1` | `#2de7f0` | black 11.3:1 |
+| Sky | 228 | `#26c8ff` | `#00b8ee` | `#67d2ff` | black 10.1:1 |
+| Cornflower | 252 | `#66afff` | `#379bff` | `#80bcff` | black 8.6:1 |
+| Periwinkle | 274 | `#8598ff` | `#6d7eff` | `#95a7ff` | black 7.4:1 |
+| Lavender | 290 | `#a795ff` | `#9578ff` | `#b3a5ff` | black 7.9:1 |
 
 - **Spacing.** The thirteen sit 14–38° apart, closer where Tailwind's hues change fastest
   (reds, yellow-greens) and wider through the blues. R16 fails two accents under 12° apart.
@@ -307,11 +315,11 @@ From the degree, every accent gets the same treatment:
   default.
 - **Tuning the whole set** is one knob, `ACCENT_STEP`: lower is lighter and softer, higher is
   deeper. Tuning one accent means moving its degree, never its lightness or chroma.
-- **Filled controls have no outline of their own**: buttons, badges, checked checkboxes and
-  radios, the switch track, calendar days, dots. Their border is transparent so the fill runs under
-  it; a border or ring in the fill colour drifts from the fill on hover and leaves a seam on rounded
-  edges (lint bans `border-primary`, `ring-primary`, `inset-ring-primary`). `--primary-edge` is
-  for any line that carries the accent on its own (the slider thumb rim, the active-row bar, a checked choice card's
+- **A filled button is painted 1px smaller than its box** (`bg-clip-padding` over a clear border): a fill looks larger than an
+  outlined button of its size. It needs no edge colour. Other filled marks (badges, ticked
+  boxes and radios, the switch track, calendar days, dots) have a transparent border and the fill runs under it. Never a line in the full fill colour (lint bans `border-primary`, `ring-primary`,
+  `inset-ring-primary`). `--primary-edge` is
+  for any line that carries the accent on its own (the slider thumb rim, a checked choice card's
   border; `UnifiedDateCalendar` active preset ticks use `text-foreground`).
 - One solid accent area per screen: the primary action. Everything else accent-coloured is a small
   mark: a tick, a switch, a dot.
@@ -369,12 +377,12 @@ neutral or show a status (see Charts).
 
 | Token | From | Light | Dark |
 |---|---|---|---|
-| `--ok`, `--warn`, `--info`, `--destructive` (solid: dots, icons, invalid borders) | curve at `STATUS_STEP`; in Light stepped deeper until it clears **3:1** on every card (and Critical stays ≥ 0.08 darker than Warning and > 0.15 apart in OKLab); Dark solids ≥ **3:1** | `550` (`STATUS_STEP.light`) | `350` (`STATUS_STEP.dark`) |
+| `--ok`, `--warn`, `--info`, `--destructive` (solid: invalid borders, and what Dark's washes and edges are mixed from; never a fill) | curve at `STATUS_STEP`; in Light stepped deeper until it clears **3:1** on every card (and Critical stays ≥ 0.08 darker than Warning and > 0.15 apart in OKLab); Dark solids ≥ **3:1** | `550` (`STATUS_STEP.light`) | `350` (`STATUS_STEP.dark`) |
 | `--*-fg` (text) | curve chroma at `STATUS_TEXT_STEP` (`650` Light / `250` Dark) at the lightness that reads `STATUS_TEXT` on every card (≥ 4.5:1 on its wash, status-box hovers, and hovered danger wash; also used by 12px `FieldError` copy and 12px prose on quiet surfaces like `DemoStatusChip`) | **5.6:1** | **9:1** |
 | `--*-label` (bare KPI/delta/meter/phone-row values without a pill; `--on-card-*-label`, `--on-page-*-label`, `--on-quiet-*-label`) | `STATUS_LABEL` — Light: **4.5:1** AA at `0.24` chroma with shifted clean hues (`danger 22°`, `warn 48°`, `ok 152°`, `info 256°`), solved separately for card/row, page, and quiet blocks (`--on-quiet-*-label`); Dark: **8.2:1** at `1.3×` the text-step chroma | **4.5:1** | **8.2:1** |
 | `--*-icon` (a status icon beside a plain word: `StatusText`, filter options, a copy's tick; `--on-card-*-icon`, `--on-page-*-icon`, `--on-quiet-*-icon`) | Light: `STATUS_LABEL.light`'s clean hues & `0.24` chroma at the solid's lightness, deeper where 3:1 asks (solved per card/row, page, and quiet grounds `--on-quiet-*-icon`). Dark: the label. **Copy ticks (`CopyButton` / `CodeBlockCopyButton`) use green `text-ok-icon` ONLY on neutral buttons over neutral surfaces; on colored/status buttons (`default`, `destructive`, `outline-danger`, `ghost-danger`) and inside status frames (`bg-*-bg`) the tick inherits `text-current` (matching button ink — near-black/white on primary, `--danger-fg` on danger buttons and frames) so green never clashes on colored backgrounds.** | **3:1** | the label |
-| `--*-bg` (wash) | Light: `--chart-*` (`STATUS_LINE_STEP`), Dark: the solid (`STATUS_STEP`), laid over `--status-ground` until it stands `STATUS_WASH` off the card. Light's is mixed over white card (`--clean-a: 100%`) so a lit row or tinted page cannot dirty a badge; Dark's wash is laid in place | 1.18 | 1.26 |
-| `--chart-*` (large filled status graphics: donuts, bars, meters, day strips, sparklines) | curve at `STATUS_LINE_STEP` (always paired with legends/labels/values) | `480` (`STATUS_LINE_STEP.light`) | `400` (`STATUS_LINE_STEP.dark`) |
+| `--*-bg` (wash) | Light: the curve at `480` (`STATUS_WASH_STEP`), Dark: the solid (`STATUS_STEP`), laid over `--status-ground` until it stands `STATUS_WASH` off the card. Light's is mixed over white card (`--clean-a: 100%`) so a lit row or tinted page cannot dirty a badge; Dark's wash is laid in place | 1.18 | 1.26 |
+| `--chart-*` (**the one set for everything filled with a status**: donuts, bars, meters, day cells, chart lines, legend squares and status dots, `TONE_DOT`) | `STATUS_FILL`: one family per mode, set by lightness, chroma and hue: Dark glows (green, amber, a pinkish red, sky), Light is a bright pastel; the four part for colour-blind readers. Always paired with legends, labels or values | on a card: danger ≥ 2.2:1, the others ≥ 1.5:1, so never alone: a word or a figure beside each | ≥ 3:1 (today 4.8 to 10.7) |
 
 - **Curve-derived per mode**: Light and Dark share the same four degrees (`STATUS_HUES`) on the Tailwind curve; Dark sits brighter (`STATUS_TEXT` 9:1, `STATUS_STEP` 350, `STATUS_WASH` 1.26) because coloured text and fills read dimmer on dark at the same ratio.
 - **Critical is always darker than Warning**: Critical sits ≥ 0.08 lightness below Warning and > 0.15 apart in OKLab in both modes, so the two part for colour-blind readers too.
@@ -393,9 +401,9 @@ neutral or show a status (see Charts).
 - **Statuses are only statuses.** Code highlighting has its own tokens (`--syntax-keyword`,
   `--syntax-string`, `--syntax-number`, `--syntax-fn`, search `--search-match*`, in `app/kit.css`), so a keyword
   never reads as info or a number as a warning.
-- Today: Light danger `#ed0027` (text `#b9001c`, label `#e20033`, chart `#fc3b41`, button edge `#ff7c74`), warn `#da7e00` (text `#884c00`, label `#ba5200`, chart `#f99000`), ok `#00a95d`
-  (text `#006938`, label `#008241`, chart `#00c76f`), info `#0076fc` (text `#0056bd`, label `#006edd`, chart `#3689ff`). Dark danger `#ff5f5b` (text `#fcb6b0`, label `#ffb1a9`, chart `#ff6964`, button edge `#c24240`), warn
-  `#ffa54c` (text `#f8bf8e`, label `#feb573`, chart `#ff9613`), ok `#50e890` (text `#89e1a7`, label `#60db90`, chart `#00dd7c`), info `#7ab0ff` (text `#a8cafc`, label `#a0c6ff`, chart `#5d9fff`).
+- Today: Light danger `#ed0027` (text `#b9001c`, label `#e20033`, chart `#ff879c`, button edge `#ff7c74`), warn `#da7e00` (text `#884c00`, label `#ba5200`, chart `#ffc663`), ok `#00a95d`
+  (text `#006938`, label `#008241`, chart `#7ce799`), info `#0076fc` (text `#0056bd`, label `#006edd`, chart `#afcbff`). Dark danger `#ff5f5b` (text `#fcb6b0`, label `#ffb3ac`, chart `#ff4f73`, button edge `#c24240`), warn
+  `#ffa54c` (text `#f5bc8b`, label `#ffb777`, chart `#ffb008`), ok `#50e890` (text `#86dea4`, label `#62dd91`, chart `#69e291`), info `#7ab0ff` (text `#a8c9fb`, label `#a3c8ff`, chart `#33b6ff`).
 
 ### Charts: neutral, or a status
 
@@ -408,16 +416,26 @@ Cartesian gridlines use surface-aware `--border`.
 |---|---|---|
 | **Neutral** (anything without a status: donuts, bars, lines) | `--chart-1..6` | greys of the base, as contrast off the card (`CHART_INK`: 7.5 / 4.5 / 3 / 2.2 / 1.75 / 1.45 in Light, 9.5 / 5.6 / 3.6 / 2.5 / 1.9 / 1.55 in Dark), strongest first |
 | **One measure** | `--chart-value` | `--chart-1` |
-| **Status** (a series or part that *is* a state) | `--chart-ok/warn/info/danger` | curve at `STATUS_LINE_STEP` (`480` Light / `400` Dark) |
-| **Heat** (calendars, density grids) | `--heat-1..4` | four greys of the base (`HEAT_INK`), tinted more, with the page's text on top at 4.5:1 or more |
+| **Status** (a series or part that *is* a state) | `--chart-ok/warn/info/danger` | `STATUS_FILL`, see Statuses |
+| **Heat** (calendars, density grids) | `--heat-1..4` | four greys of the base (`HEAT_INK`: 1.34 / 1.65 / 2.02 / 2.45 in Light, 1.43 / 1.77 / 2.18 / 2.68 in Dark), even steps from the empty cell up, tinted more, with the page's text on top at 4.5:1 or more |
+| **Sign** | `--chart-mark` | the icon on a day cell: one near-black (`CHART_MARK`), 4.5:1 or more on every status in both modes (R17) |
 | **Context** | `--chart-cursor`, `--chart-area` | neutral, in `app/kit.css` |
 
 - **One main ink.** Progress bars, bar lists, ranked lists, meters and sparklines draw in `--chart-value`. A hot
   meter turns `--chart-warn`; a sparkline turns ok or danger only where the change is good or bad.
 - **A colour in a chart always means a state**, the same one as on the badge beside it.
+- **What is filled is bright**, never as deep as a badge's text or a red button *(the owner's pick, 2026-12-25)*. In Dark what is well and
+  info have less colour than a warning or an error (R17), so the wrong part still shows first.
+- **Light is a bright pastel**: on white that cannot be 3:1. Critical is the darkest, at 2.2:1 or more, the others at 1.5:1 or more, and
+  each has a word or a figure beside it. Never let such a fill say something alone.
 - **Shades part by strength**: up to five active parts stay unfolded, and past five they fold into the top four plus "Other (n)". Two lines on one chart
   also differ in kind (solid and dashed, line and bars).
-- **Always with a legend, label or value**, so a shade is never the only carrier.
+- **Always with a legend, label or value**, so a shade is never the only carrier. A mark that is a state and has neither
+  word nor figure beside it (a day cell) wears the badge's icon (`ChartMarkIcon`) in `--chart-mark`, and so does its
+  key; what is well has none.
+- **In Windows high contrast** (`forced-colors`, one block in `app/kit.css`) backgrounds are gone. A mark whose colour is the
+  message (a day, a heat cell, a status bar, a legend or theme swatch) keeps it, with a line in the system's text colour round it;
+  a bar in the one main ink takes that colour. What is chosen has a `Highlight` outline, today a dashed one.
 
 ### How every colour is made
 
@@ -433,21 +451,23 @@ given ratio, darker in Light, lighter in Dark.
 **3. The card** is white in Light, `DARK_CARD` in Dark at 1.15 × the level's tint.
 
 **4. Fills** start as rungs on `LADDER` off the card (`r ** rung`, amount = `TINT` × weight). The ink `--wash` is the way from the card to the hover step, carried on as far as
-sRGB goes; each role's share of it (`--row-a`, `--quiet-a`, `--still-a`, `--hover-a`, `--selected-a`) is what lands on its
+sRGB goes; each role's share of it (`--row-a`, `--quiet-a`, `--hover-a`, `--selected-a`) is what lands on its
 step on the card (`--on-card-*`); on Light's page static labels and tab tracks take 65% (`STILL_ON_PAGE`) and lit white controls go one hover step past the page (`--on-page-*`). Then every fill is laid on `--surface` (`ON_SURFACE`):
 
 | Token | What |
 |---|---|
-| `--background`, `--card`, `--popover`, `--tooltip` | page (`LADDER` rung `2` Light / `-1.35` Dark); card (`0`); the card in Light, rung `0.75` above it in Dark; `--foreground` in Light, rung `2.75` above the card in Dark |
+| `--table` | what a full-width table paints: the card in Light, just below it in Dark (`FILLS.dark.table`) |
+| `--background`, `--card`, `--popover`, `--tooltip` | page (`LADDER` rung `2.2` Light / `-1.735` Dark balanced); card (`0`); the card in Light, rung `1` above it in Dark; `--foreground` in Light, rung `2.5` above the card in Dark |
 | `--surface`, `--within`, `--within-2`, `--within-quiet-hover`, `--seg-within`, `--seg-track-bg` | what things here stand on (in a control: see-through); a fill that holds things itself, handed to them (depth 1 & 2); the page-vs-card `--quiet-control-hover-a` passed into quiet blocks; the tab/segmented surface handed to trigger children (`--seg-track-bg` captures the parent track fill before `ON_SURFACE` re-lays `--segment-track` on children) |
 | `--state-hover`, `--state-selected` | `--wash` at `--hover-a`; `--press-ink` at `--selected-a` |
-| `--control` (rest), `--control-hover`, `--control-on` | Laid in `ON_SURFACE` (`--wash` at `--control-a` over `--control-ground`: Light `0%` over `--card`; Dark `CONTROL_REST` 11% over transparent, so Dark status boxes tint controls in status ink). Lit: `--press-ink` at `--control-hover-a` over `--control-ground` (stepping past card-laid & page-laid quiet blocks via `--quiet-control-hover-a` / `--within-quiet-hover`, and `.bg-label` via `--on-label-control-hover-a`). On: `--press-ink` at `--control-selected-a`, see-through |
+| `--control` (rest), `--control-hover`, `--control-on` | Laid in `ON_SURFACE` (`--wash` at `--control-a` over `--control-ground`: Light `0%` over `--card`; Dark `CONTROL_REST` 9.5% over transparent, so Dark status boxes tint controls in status ink). Lit: `--press-ink` at `--control-hover-a` over `--control-ground` (stepping past card-laid & page-laid quiet blocks via `--quiet-control-hover-a` / `--within-quiet-hover`, and `.bg-label` via `--on-label-control-hover-a`). On: `--press-ink` at `--control-selected-a`, see-through |
 | `--accent` (menu highlight), `--table-hover`, `--press` (`--press-a`) | the surface with `--hover-a`; with `--row-a`; the lit row (`--table-hover`, or `--accent` inside popover rows) with `--press-a` (Dark `w.selected`, Light card `1.18 × w.hover`, Light page `w.hover`) |
-| `--pill-bg`, `--pill-bg-a` (`bg-pill`) | `--wash` at `--pill-bg-a` over `--status-ground`: Light `0%` (pure `#ffffff` card everywhere including hovered rows & status boxes); Dark & Night steady `w.row` (`--table-hover`, no hover-row shift), recessed to `--seg-track-bg` in Dark/Night active tabs, and using `--{status}-box-pill-a` (`boxHoverAlpha`) in Dark status boxes |
+| `--pill-bg`, `--pill-bg-a` (`bg-pill`); `--pill-line`, `--pill-line-a`; `--pill-ground` | `--wash` at `--pill-bg-a` (Dark & Night `PILL`, 6.5%; Light 0%) over `--pill-ground`: `--card` in Light, nothing in Dark, where the badge is see-through; the edge of a tag and a neutral badge, `--line-ink` at `PILL_LINE` (90%) of `--line-a`. In a Dark status box the share is `--{status}-box-pill-a` (`boxHoverAlpha`) |
+| `--warn-pill`, `--info-pill`, `--danger-pill` | the wash of a status (`--{status}-ink` at `--{status}-a`) over `--pill-ground`: `StatusBadge`, `Badge destructive`, `Delta` and the icon tiles. `--{status}-bg`, solid, is for boxes that hold things |
 | `--muted` (also `bg-subtle`), `--secondary`; `--secondary-hover` | the surface with `--quiet-a`; and `--again-a` more |
 | `--skeleton`, `--code-highlight`; `--heat-empty` | `--quiet-a`, see-through; `--heat-empty` anchors `--quiet-a` over `--card` so empty heat cells stay calibrated to the card |
-| `--segment-track`; `--label`, `--label-ink`, `--label-a`; `--label-hover` | the surface with `--still-a`; `--label-ink` at `--label-a` (calm neutral tint in Light, crisp lift in Dark; active Dark/Night tab triggers recess `--label`, `--table-hover`, and `--pill-bg` to `--seg-track-bg` so pills/count tags clear R1); and `--again-a` more |
-| `--segment-pill`, `--pill-ink`, `--pill-a` (the lit tab) | Light: the card. Dark: the track with an elevated step (`stack(w.selected, w.hover * 0.06)`) |
+| `--segment-track`, `--rail-a`; `--label`, `--label-ink`, `--label-a`; `--label-hover` | a label's step in Light, a step over a quiet block in Dark (`FILLS.dark.rail`, rung `2.25`); `--label-ink` at `--label-a` (calm neutral tint in Light, crisp lift in Dark; active Dark/Night tab triggers recess `--label` and `--table-hover` to `--seg-track-bg`, R1); and `--again-a` more |
+| `--segment-pill` (the chosen tab), `--segment-ground`, `--segment-a` | white in Light; in Dark `--press-ink` at `--segment-a` on the rail: the hover step, so its outline still shows, as an outlined button's |
 | `--control-readonly`, `--readonly-a` | the surface with the full quiet share (`w.quiet`) in every mode |
 | `--overlay-band`, `--overlay-band-ink`, `--overlay-band-a` | Light: `--on-card-wash` at the quiet share (`w.quiet`); Dark: `--background` at `34%` over `--surface` (recessed band ~1.06–1.08:1 off `--popover`) |
 | `--chip` | Laid in `ON_SURFACE` alongside `--control`: `--card` in Light; surface-relative `--wash` at `--control-a` in Dark & Night (status-aware inside status boxes) |
@@ -458,6 +478,9 @@ step on the card (`--on-card-*`); on Light's page static labels and tab tracks t
 |---|---|
 | `--foreground`, `--muted-foreground`, `--placeholder` | text, muted, placeholder; `--*-foreground` repeat the text |
 | `--border` (also `border-shell-line`, `border-kbd-line`), `--surface-line` | the line ink (`--line-ink`) at `--line-a`, see-through; laid on the card |
+| `--divider` | the quiet hairline inside a card and between loading rows: `--line-ink` at `--divider-a` (`DIVIDER`, 66% of `--line-a`), see-through. A table head keeps the full `--border` under it |
+| `--row-divider` | the same hairline between rows that light up (tables, lists, trees), laid solid on `--surface`: the lines above and below a lit row look the same, and as they did at rest |
+| `--inner-line` | the line across something that lights up as a whole (`LinkCard`): `--line-ink` at `--inner-line-a` (`INNER_LINE`, 85% of `--line-a`), see-through, so it rises with the fill and is as clear lit as at rest |
 | `--input`, `--surface-input` | control (`--surface-input` stores the neutral control outline so neutral containers inside status boxes reset `--input` cleanly) |
 | `--control-set-line`, `--box-line`, `--box-line-hover` | see "Outlines" |
 | `--track` (empty part of meters, bars, sliders, rings) | the surface with `--track-a`: rung `5` in Light / rung `3` in Dark (`FILLS.*.empty`) |
@@ -471,7 +494,7 @@ is the surface. Inside a status box, interactive highlights and neutral pills us
 
 | Token | Light | Dark |
 |---|---|---|
-| `--sidebar` | `NIGHT.l` at `NIGHT.tint` (`0.25 / 0.72 / 0.92`, chroma ≤ 0.032; handed down via `--night-*`) | `LADDER` rung `-0.58` (between page and card) |
+| `--sidebar` | `NIGHT.l` at `NIGHT.tint` (`0.25 / 0.72 / 0.92`, chroma ≤ 0.032; handed down via `--night-*`) | `LADDER` rung `-0.83` (between page and card) |
 | `--sidebar-foreground`, `--sidebar-muted` | `s.night.text`, `s.night.muted` (level-scaled, base-tinted) | text, muted |
 | `--sidebar-accent` (hovered and current) | `s.night.selected` (rung `3.45`, descends crisp → soft) | sidebar + card selected contrast step (rung `3.45`) |
 | `--sidebar-action-hover` (`SidebarMenuAction` hover) | one hover step above `--sidebar-accent` (chroma ≤ 0.045) | one hover step above `--sidebar-accent` |
@@ -492,9 +515,10 @@ is the surface. Inside a status box, interactive highlights and neutral pills us
 | `--card-edge` | `--border` | none (`--border` when nested inside a card, overlay, quiet block, sidebar, or Light's night sidebar) |
 | `--label-fg` (flat-label ink exception) | 76% `--foreground` / 24% `--muted-foreground` | 90% `--foreground` / 10% `--muted-foreground` (R1-checked ≥ 7:1 AAA on page/card/quiet/sidebar, ≥ 6.5:1 on elevated Soft popovers) |
 | `--disabled-opacity` | `0.6` | `0.45` |
-| `--tooltip-fg`, `--tooltip-edge`, `--floating-bar` | `--card`; card 22% (composited via `bg-clip-border` over dark `--tooltip`); popover 95% (`--tooltip` is generated) | `--foreground`; solved off Dark `--tooltip` in `app/themes.css`; popover 95% (`--tooltip` is generated at rung `2.75`) |
+| `--tooltip-fg`, `--tooltip-edge`, `--floating-bar` | `--card`; card 22% (composited via `bg-clip-border` over dark `--tooltip`); popover 95% (`--tooltip` is generated) | `--foreground`; solved off Dark `--tooltip` in `app/themes.css`; popover 95% (`--tooltip` is generated at rung `2.5`) |
 | `--popup-line`, `--swatch-edge`, `--kbd-line-inverse`, `--kbd-shadow` | solved off `--popover` in `app/themes.css` (see "Outlines"); `0 1px 0 var(--border)` | solved off `--popover` in `app/themes.css` (see "Outlines"); `0 1px 0 oklch(0 0 0 / 0.35)` |
 | `--backdrop`, `--nested-modal-brightness` | the shadow ink (the base's) 27%; nested modal `0.92` | black 64% / 58% / 52% by level (Crisp → Soft; scoped to `.dark`); nested modal `0.82` |
+| `--tooltip-shadow` | `--shadow-ink` at 10%, one small layer | black 24% |
 | `--popup-shadow`, `--toast-shadow`, `--toast-shadow-behind` | omnidirectional `--shadow-ink` at 10%+12%; 10%+14%; 8% | omnidirectional black 40%+48%; 42%+52%; 35% (also applies to Light night-sidebar portaled popups) |
 | `--surface-shadow`, `--control-shadow` | none (flat) | none |
 
@@ -503,15 +527,17 @@ is the surface. Inside a status box, interactive highlights and neutral pills us
 | Token | How |
 |---|---|
 | `--primary`, `--accent-mark` | curve at `ACCENT_STEP` (370), both modes |
-| `--primary-hover`, `--primary-hover-night` | curve 65 steps darker (Light) / lighter (Dark, also emitted as `--primary-hover-night` for Light's night sidebar), or the fill moved 0.04 L away from its text where the text would drop under 4.5:1 |
+| `--primary-hover`, `--primary-hover-night` | curve 65 steps darker (Light) / the fill 0.04 L lighter in its own hue (Dark, also emitted as `--primary-hover-night` for Light's night sidebar), or the fill moved 0.04 L away from its text where the text would drop under 4.5:1 |
 | `--primary-foreground` | L 0.99 where it clears 4.5:1 on the fill, else L 0.15 |
 | `--ring` | neutral `var(--muted-foreground)` across every accent (`--ring-night`: `var(--sidebar-muted)` in Light's night sidebar); clears 3:1 on every surface and highlight |
 | `--primary-edge` | `--primary` directly in both modes (vivid; 3:1 checked against every Dark surface in R15) |
 | `--primary-knob` | `--primary-foreground` (matches the accent's button ink, ≥ 4.5:1 on the fill and its hover) |
 | `--sidebar-primary`, `--sidebar-ring` | `--primary`, `--ring` |
 
-**Ash** has no hue: fill and edge = the text colour, text and knob = the card, ring = muted text, hover = 86% (Light) /
-88% (Dark) of the text mixed into the card. So Ash follows the base and the level; every other accent
+**Ash** has no hue of its own: `--primary-edge` = the text colour, text and knob = the card, ring = muted text. In Light the
+fill is the text colour, hover 86% of it mixed into the card. In Dark, and in Light's night sidebar, the fill is the text
+colour at lightness 0.875 (`ASH_FILL`), hover 0.93, at every level: a step
+softer than the text, with room to get brighter under the pointer. So Ash follows the base, and in Light the level; every other accent
 ignores both (only `--ring`, which is neutral `var(--muted-foreground)` everywhere, moves with base and level).
 
 **9. Statuses** depend only on the mode; chart greys and heat on mode, level (tint) and base: see their sections above.
@@ -536,16 +562,16 @@ syntax token and `--muted-foreground` ≥ 4.5:1 in both editable and read-only b
 
 | | Light | Dark |
 |---|---|---|
-| page / sidebar / card | `#f0f1f9` / `#1c1e24` / `#ffffff` | `#0d0e13` / `#15161c` / `#1a1c21` |
-| muted / border / control outline | `#f4f5f9` / `#d6d8e1` / `#aaacb7` | `#25272e` / `#34363f` / `#52545d` |
-| set outline / unticked box | `#9497a1` / `#8b8d98` | `#63656e` / `#6b6d77` |
-| text / muted text / placeholder | `#2b2c2e` / `#58585a` / `#757577` | `#e4e4e6` / `#b8b8ba` / `#848487` |
-| on a card: row / hover / selected | `#f6f7fa` / `#e9ebf4` / `#e2e4f0` | `#23252c` / `#2c2d36` / `#32333c` |
-| on the page: hover / label / pressed | `#dcdfef` / `#e2e4ee` / `#d6daec` | `#212229` / `#2a2c34` / `#272931` |
+| page / sidebar / card | `#eef0f8` / `#1c1e24` / `#ffffff` | `#0b0c11` / `#15161c` / `#1d1e24` |
+| muted / border / control outline | `#f4f5f9` / `#d6d8e1` / `#aaacb7` | `#272930` / `#363740` / `#53555f` |
+| set outline / unticked box | `#9497a1` / `#8b8d98` | `#646670` / `#6c6e78` |
+| text / muted text / placeholder | `#2b2c2e` / `#58585a` / `#757577` | `#e6e6e8` / `#b5b5b7` / `#868688` |
+| on a card: row / hover / selected | `#f6f7fa` / `#e9ebf4` / `#e2e4f0` | `#25272e` / `#2d2f37` / `#33353e` |
+| on the page: hover / label / pressed | `#dbdeee` / `#e1e3ec` / `#d5d9eb` | `#1f2028` / `#292a32` / `#26272f` |
 | the cards' ink | `#7681b9` | `#878b9f` |
 | sidebar item / action hover | `#333540` / `#41434f` | `#2e3038` / `#3d3f47` |
-| button / hover / text | `#8598ff` / `#6d7eff` / near-black | `#8598ff` / `#a2b3ff` / near-black |
-| ring / edge / knob | `#58585a` / `#8598ff` / `#090b14` | `#b8b8ba` / `#8598ff` / `#090b14` |
+| button / hover / text | `#8598ff` / `#6d7eff` / near-black | `#8598ff` / `#95a7ff` / near-black |
+| ring / edge / knob | `#58585a` / `#8598ff` / `#090b14` | `#b5b5b7` / `#8598ff` / `#090b14` |
 
 ---
 
@@ -565,18 +591,18 @@ for 24 trial hues no base or accent uses, and by `tests/theme-colours.test.ts`. 
 | **R7** | Accent ink ≥ **4.5:1** on the fill and on its hover; focus ring ≥ **3:1** on every surface and every highlight on it, in every mode. | The button label is text. The ring is a WCAG 1.4.11 indicator. |
 | **R8** | *(Relaxed by decision.)* Accents may sit on status hues. | The accent curve covers red, orange, green and blue too. Use Ash, Periwinkle or Lavender where a button must not read as a state. |
 | **R9** | Every colour inside **sRGB**. The generator lowers chroma to fit and never moves hue or lightness. | Out-of-gamut OKLCH is clipped per channel by the browser, and the hue shifts. |
-| **R10** | Charts are neutral: `--chart-1..6` are greys of the base (chroma ≤ 0.03), the same for every accent; the first two ≥ 3:1 on a card, the first four clearly apart, all ≥ 0.08 from every status line; text ≥ 4.5:1 on every heat step; `--heat-empty` is anchored to `--card` (≥ 1.06 off card, ≥ 1.09 off `--heat-1`, never inverts past `--heat-1`), and `heat-(i)->heat-(i+1)` chroma jump stays ≤ 1.32×. | A colour in a chart must mean a state. |
+| **R10** | Charts are neutral: `--chart-1..6` are greys of the base (chroma ≤ 0.03), the same for every accent; the first two ≥ 3:1 on a card, the first four clearly apart, all ≥ 0.08 from every status line; text ≥ 4.5:1 on every heat step; `--heat-empty` is anchored to `--card` (≥ 1.06 off card, ≥ 1.18 off `--heat-1`, never inverts past `--heat-1`), and `heat-(i)->heat-(i+1)` chroma jump stays ≤ 1.32×. | A colour in a chart must mean a state. |
 | **R11** | Crisp → balanced → soft, text, muted text, placeholder, control outline and separator each lose at least 6% contrast, in every mode, for any hue; Dark `popover`, `tooltip`, `popupLine`, and `tooltipEdge` descend monotonically without inverting and Dark `border` lightness steps ≥ 0.008 Balanced → Soft; the tint of the page and the lines rises. | A level that barely changes contrast or collapses between Balanced and Soft is not worth choosing. |
 | **R12** | **Colour agnostic**: every role (including `popover`, `popupLine`, and Dark `tooltip`, `tooltipEdge`) stands as far off the card for any hue as with none, within 2%. | The offsets are the design. A hue that needs its own number means an offset is wrong. |
 | **R13** | Selected ≥ 1.05 stronger than hover; a see-through highlight on the card lands on its opaque step (within 0.02). | A ghost button and a menu item under the pointer must match. |
 | **R14** | Every base × accent pair has a rating (recommended / ok / avoid); Graphite and Ash pair with everything; every base has ≥ 2 recommended accents besides Ash; every accent is recommended on ≥ 1 tinted base. | A tint and an accent can fight. The table says which pairs to steer away from instead of pretending all 112 (8 × 14) are rated. |
-| **R15** | Every accent button fill is ≥ 0.085 chroma, `--primary-edge` matches `--primary` directly (and stands ≥ 3:1 off every Dark surface it sits on), and `--primary-knob` matches `--primary-foreground` (≥ 4.5:1 off the fill and its hover). | An accent is the brand colour: never greyish, vivid on lines, and high-contrast on thumbs/dots. |
+| **R15** | Every accent button fill but Ash is ≥ 0.085 chroma, the word on it is ≥ 4.5:1 on the fill and its hover (Ash included, on every base and level and in the night sidebar), `--primary-edge` matches `--primary` directly (and stands ≥ 3:1 off every Dark surface it sits on), and `--primary-knob` matches `--primary-foreground` (≥ 4.5:1 off the fill and its hover). | An accent is the brand colour: never greyish, vivid on lines, and high-contrast on thumbs/dots. |
 | **R16** | An accent is its degree on the accent curve: the fill is the curve at `ACCENT_STEP` for that degree; the text is near-white exactly where white clears 4.5:1; the hover is the curve's next step wherever the text still clears 4.5:1 on it; no two accents are under 12° apart. | One curve keeps every accent in one family; the degree is the only thing an accent chooses. |
-| **R17** | Statuses are generated per mode: text ≥ `STATUS_TEXT` (5.6 Light / 9 Dark) on every card and ≥ 4.5:1 on its own wash (and on `--danger-bg-hover`); `--*-label` clears `STATUS_LABEL` (4.5 Light / 8.2 Dark) across card/row, page, and quiet grounds and `--*-icon` clears ≥ 3:1 across card/row, page, and quiet grounds; the wash stands `STATUS_WASH` (1.18 Light / 1.26 Dark) off the card and `--*-edge` uses relative `oklch(from pigment l c h / 25%|35%)`; `--danger-button-edge` clears `DANGER_BUTTON_EDGE` (2.5 Light / 2.65 Dark) off grounds; Dark solids and Light `--danger` solid ≥ 3:1 on every card and page (other Light dots ≥ 2:1); Dark `--chart-*` ≥ 3:1 and Light `--chart-*` ≥ 1.65:1 + OKLab ≥ 0.14 off cards and hovered rows; Critical ≥ 0.08 darker than Warning and > 0.15 apart; the four status lines distinct. | A status must read clearly, look consistent across Light and Dark, and never be mistaken for another. |
+| **R17** | Statuses are generated per mode: text ≥ `STATUS_TEXT` (5.6 Light / 9 Dark) on every card and ≥ 4.5:1 on its own wash (and on `--danger-bg-hover`); `--*-label` clears `STATUS_LABEL` (4.5 Light / 8.2 Dark) across card/row, page, and quiet grounds and `--*-icon` clears ≥ 3:1 across card/row, page, and quiet grounds, `--ok-icon` also on `--pill-bg` wherever a pill can stand; the wash stands `STATUS_WASH` (1.18 Light / 1.26 Dark) off the card and `--*-edge` uses relative `oklch(from pigment l c h / 25%|35%)`; `--danger-button-edge` clears `DANGER_BUTTON_EDGE` (2.5 Light / 2.65 Dark) off grounds; Dark solids and Light `--danger` solid ≥ 3:1 on every card and page (other Light dots ≥ 2:1); Dark `--chart-*` ≥ 3:1 and Light `--chart-*` ≥ 1.4:1 + OKLab ≥ 0.14 off cards and hovered rows, on a card ≥ 1.5:1 and `--chart-danger` ≥ 2.2:1; Critical ≥ 0.08 darker than Warning and > 0.15 apart; the four status lines distinct; in a Dark chart healthy and info have ≥ 0.01 less chroma than Warning and Critical, and are ≥ 0.065 from both as red-blind and green-blind readers see them (`blindDistance`). | A status must read clearly, look consistent across Light and Dark, and never be mistaken for another. |
 | **R18** | Every highlight wears the base's hue, in every mode; without a base hue it is plain grey. | Another hue reads as another palette. Accent highlights fought most bases. |
 | **R19** | Monotonic ladder ordering from the card. **Light** (down): `row` off card (≥ 1.06), `quiet` off `row` (≥ 1.015), `page` off `row` (≥ 1.03), `hover` off `page` (≥ 1.035), `selected` off `hover` (≥ 1.05). **Dark** (up): `card` off `page` (≥ 1.10), `popover` off `card` (≥ 1.055), `row` off `card` (≥ 1.09), `quiet` off `row` (≥ 1.02), `hover` off `quiet` (≥ 1.05), `selected` off `hover` (≥ 1.07), `label` off `selected` (≥ 1.03). | A highlight never blends into the page or swaps order with a neighbouring elevation. |
-| **R20** | A sidebar's own text ≥ 7:1 and muted text ≥ 4.5:1 on it and on its lit item, both in the base's hue; the item ≥ 1.12 off the sidebar; its focus ring ≥ 3:1; every actual Night CSS `color-mix` fill stays ≤ 0.045 chroma. | The night sidebar cannot use the page's text colours or oversaturate on big surfaces. |
-| **R21** | **Every fill stands off everything it can sit on**: page, card, popover, quiet block (both card-laid and page-laid), Dark sidebar, and Light's night sidebar (including night popover & quiet). Hover ≥ 1.14, selected / `--control-on` ≥ 1.19, `--segment-pill` ≥ 1.10 off `--segment-track`, `--label-hover` ≥ 1.10 off `--label`, `--secondary-hover` ≥ 1.12 off `--secondary`, `--press` ≥ 1.12 off `--table-hover` (and ≥ 1.15 off `--accent` in popover rows), `--danger-bg-hover` ≥ 1.14 off `--danger-bg`, labels/tab tracks/meters' empty parts ≥ 1.10, a lit row (`--table-hover`) ≥ 1.055, Dark `--pill-bg` ≥ 1.055 off every surface (and status-box `--pill-bg` ≥ 1.14 Light / 1.10 Dark off its wash), quiet blocks / `--control-readonly` / skeleton / heat-empty ≥ 1.06, `--overlay-band` ≥ 1.055 (Light everywhere, Dark/Night on popover); card-laid `--label` ≥ 1.11, `--border` ≥ 1.20, and status washes OKLab ≥ 0.025 Light / 0.036 Dark off `--table-hover`; a status wash parts by colour (OKLab ≥ 0.016 Light / 0.022 Dark); a label shows in a lit control (≥ 1.12). | A fill measured only on the card vanishes elsewhere. |
+| **R20** | A sidebar's own text ≥ 7:1 on it, the active item's text ≥ 7:1 on the lit item and the action hover (resting text ≥ 4.5:1 there, it only crosses them while colours change), muted text ≥ 4.5:1 on both, all in the base's hue; the item ≥ 1.12 off the sidebar; its focus ring, the open page's bar and icon and the pointer's bar ≥ 3:1; every actual Night CSS `color-mix` fill stays ≤ 0.045 chroma. | The night sidebar cannot use the page's text colours or oversaturate on big surfaces. |
+| **R21** | **Every fill stands off everything it can sit on**: page, card, popover, quiet block (both card-laid and page-laid), Dark sidebar, and Light's night sidebar (including night popover & quiet). Hover ≥ 1.14, selected / `--control-on` ≥ 1.19, `--segment-pill` ≥ 1.10 off `--segment-track`, `--label-hover` ≥ 1.10 off `--label`, `--secondary-hover` ≥ 1.12 off `--secondary`, `--press` ≥ 1.12 off `--table-hover` (and ≥ 1.15 off `--accent` in popover rows), `--danger-bg-hover` ≥ 1.14 off `--danger-bg`, labels/meters' empty parts ≥ 1.10, a lit row (`--table-hover`) ≥ 1.055, Dark `--pill-bg` ≥ 1.055 off every surface (and status-box `--pill-bg` ≥ 1.14 Light / 1.10 Dark off its wash), quiet blocks / `--control-readonly` / skeleton / heat-empty ≥ 1.06, `--overlay-band` ≥ 1.055 (Light everywhere, Dark/Night on popover); card-laid `--label` ≥ 1.11, `--border` ≥ 1.20, `--inner-line` as clear on a lit card as at rest (± 0.02) and stronger than `--divider`, and status badges (`--{status}-pill`) OKLab ≥ 0.025 Light / 0.036 Dark off `--table-hover`; **on a lit row, in a table or a popover, Dark's badge lifts by the step it has at rest (± 0.06) and Light's stays white, text ≥ 4.5 and the green icon ≥ 3**; a status wash parts by colour (OKLab ≥ 0.016 Light / 0.022 Dark); a label shows in a lit control (≥ 1.12). | A fill measured only on the card vanishes elsewhere. |
 | **R22** | `app/kit.css` sets no fill, surface or ink that the generator lays (`ON_SURFACE`), reads none at a theme root (including attribute-qualified roots), never combines `[data-sidebar-surface]` with `.light`/`.dark` on the same element, and neither CSS nor components/libs/hooks reference `:root`-resolved `var(--color-*)` tokens. | A hand-mixed copy, or one finished at the root, is laid for the page and worn everywhere. |
 | **R23** | A control at rest, lit, pressed and disabled are ≥ 1.035 apart on every surface (including inside status boxes; white and no fill on a white card excepted: `--disabled-opacity` tells them), and a lit control in a status box ≥ 1.1 off the box. | Disabled controls never read as lit or resting. |
 
@@ -615,13 +641,15 @@ These are free to tune in `spec.mjs` as long as the rules still pass. This is th
 | `ON_SURFACE`, `SURFACES`, `FILL_SURFACES`, `CONTROLS` | R21, R23 | Which role a fill takes, and what counts as a surface. |
 | `STILL_ON_PAGE` | R19, R21 | How strong labels and tab tracks are on Light's page. |
 | `CONTROL_REST` | 0.08–0.14 | How far a Dark control's resting fill lifts off its surface. |
+| `DIVIDER` | 0.5–1 | How quiet hairlines inside cards and tables are beside a separator. |
 | A base's `hue` | any | Its character. The only per-base knob. |
 | An accent's degree | 0–359, ≥ 12° from every other accent | Identity. The only per-accent knob. |
 | `ACCENT_STEP` | 300–500 | The whole set at once: lower is lighter and softer, higher deeper. |
-| `ACCENT_HOVER_STEP` | 40–100 | How far an accent's hover moves along the curve. |
+| `ACCENT_HOVER_STEP` | 40–100 | How far an accent's hover moves along the curve in Light. |
+| `ACCENT_DARK_LIFT` | 0.02–0.05 | How much lighter an accent's hover is in Dark. More is paler. |
 | `PAIRING_ANGLES` | recommended 45–60°; avoid inside 90–135° | Which accents the switcher recommends or warns about for a base. Note: several built-in base×accent pairs sit within 1–2° of the `55°`/`95°`/`130°` thresholds, so verify ratings when adjusting hues. |
 | `CHART_INK`, `HEAT_INK` | R10 | How strong each chart grey and heat step is. |
-| `STATUS_HUES`, `STATUS_STEP`, `STATUS_LINE_STEP`, `STATUS_TEXT`, `STATUS_TEXT_STEP`, `STATUS_LABEL`, `STATUS_WASH`, `DANGER_BUTTON_EDGE`, `DANGER_HOVER`, `STATUS_BOX_STEPS` | per mode | Curve-derived status solids, chart lines, washes, texts, labels/icons, destructive button edges, danger hover, and status-box control steps. |
+| `STATUS_HUES`, `STATUS_STEP`, `STATUS_WASH_STEP`, `STATUS_FILL`, `STATUS_TEXT`, `STATUS_TEXT_STEP`, `STATUS_LABEL`, `STATUS_WASH`, `DANGER_BUTTON_EDGE`, `DANGER_HOVER`, `STATUS_BOX_STEPS` | per mode | Curve-derived status solids; the fills of charts and dots (`STATUS_FILL`); washes, texts, labels/icons, destructive button edges, danger hover, and status-box control steps. |
 
 **What you do not choose by hand:** accent fills (the curve at the degree), rings,
 edges, knobs and highlight strengths (solved against the rules), or anything for one hue. If one base looks
@@ -648,7 +676,7 @@ That is how R12 tests it, and how to try a new base in `/studio` before adding i
 - **Contrast has a ceiling as well as a floor.** Readability rises up to about 12–15:1. Beyond that,
   dark mode gets glare and halation. Hence R2 and the balanced default.
 - **Darkness is not crispness.** Sharpness comes from bright text, bright secondary text and clear surface steps. A darker background adds only glare (§1).
-- **Dark pages stay above black** (Crisp, the deepest, is `#050505`). Pure black makes every lighter
+- **Dark pages stay above black** (Crisp, the deepest, is `#070707`). Pure black makes every lighter
   element glow and smears on OLED when scrolling.
 - **Desaturate as the area grows.** A colour's saturation should shrink with its area: big surfaces
   ≤ 0.045 chroma, buttons ~0.15–0.2, small marks can go higher. Large saturated areas fatigue the

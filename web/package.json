@@ -23,6 +23,7 @@
     "kit:check": "node scripts/kit-map.mjs --check",
     "studio:check": "node scripts/studio.mjs check",
     "studio:reset": "node scripts/studio.mjs reset",
+    "polish": "node scripts/polish.mjs",
     "palette": "node scripts/palette.mjs write",
     "palette:check": "node scripts/palette.mjs check",
     "palette:report": "node scripts/palette.mjs report",
