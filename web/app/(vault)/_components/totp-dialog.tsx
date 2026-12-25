@@ -51,6 +51,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
+import { ApiError } from "@/lib/api"
 import {
   type TotpAlgorithm,
   type TotpDigits,
@@ -65,8 +66,10 @@ import { applyTagSuggestion, suggestTags } from "@/lib/tag-suggestions"
 import { useSecretCopy } from "@/lib/use-clipboard-clear"
 import { useSingleTotpPreview } from "@/lib/use-totp-codes"
 import { cn } from "@/lib/utils"
-import { describeVaultError } from "@/lib/vault-store"
+import { saveRefusal } from "@/lib/vault-store"
+import { useLatestRecord } from "@/lib/use-latest-record"
 
+import { ChangedElsewhere } from "./changed-elsewhere"
 import { PasswordInput } from "./password-input"
 
 type TotpDraft = {
@@ -173,6 +176,7 @@ export function TotpEditorDialog({
   open,
   session,
   entry,
+  entries,
   existingTags = [],
   onOpenChange,
   onExited,
@@ -182,6 +186,8 @@ export function TotpEditorDialog({
   open: boolean
   session: number
   entry: TotpEntry | null
+  /** The vault's entries as they are now, to notice a change made elsewhere. */
+  entries?: readonly TotpEntry[]
   existingTags?: readonly string[]
   onOpenChange: (open: boolean) => void
   onExited?: () => void
@@ -203,6 +209,22 @@ export function TotpEditorDialog({
   const [copiedSecret, setCopiedSecret] = React.useState(false)
   const [showExportUri, setShowExportUri] = React.useState(false)
   const [saving, setSaving] = React.useState(false)
+  // One id for one new entry, however often its save has to be tried.
+  const [newId, setNewId] = React.useState(() => crypto.randomUUID())
+  const [sent, setSent] = React.useState<{
+    typed: TotpDraft
+    stored: TotpDraft
+  } | null>(null)
+  const current = entries?.find((e) => e.id === (entry?.id ?? newId))
+  const deleted = Boolean(open && entry && entries && !current)
+  const latest = useLatestRecord({
+    form,
+    source: entries,
+    record: current,
+    toDraft: draftFromTotp,
+    hold: saving || !open,
+    sent,
+  })
   const [confirmDeleteOpen, setConfirmDeleteOpen] = React.useState(false)
 
   const copyTimerRef = React.useRef<number | null>(null)
@@ -224,6 +246,9 @@ export function TotpEditorDialog({
   const [lastSession, setLastSession] = React.useState(session)
   if (lastSession !== session) {
     setLastSession(session)
+    setNewId(crypto.randomUUID())
+    setSent(null)
+    latest.restart()
     form.saveAs(draftFromTotp(entry))
     setUriInput("")
     setUriError(null)
@@ -357,21 +382,21 @@ export function TotpEditorDialog({
     setShowSecret(false)
     setShowExportUri(false)
     setSaving(true)
+    const draft = form.draft
+    const data = {
+      id: entry?.id ?? newId,
+      issuer: draft.issuer.trim(),
+      account: draft.account.trim(),
+      secret: normalizeBase32Secret(draft.secret),
+      algorithm: draft.algorithm,
+      digits: draft.digits,
+      period: draft.period,
+      tags: parseTags(draft.tags),
+      notes: draft.notes.trim(),
+      favorite: entry?.favorite ?? false,
+    }
     try {
-      const draft = form.draft
-      const tags = parseTags(draft.tags)
-      await onSave({
-        id: entry?.id,
-        issuer: draft.issuer.trim(),
-        account: draft.account.trim(),
-        secret: normalizeBase32Secret(draft.secret),
-        algorithm: draft.algorithm,
-        digits: draft.digits,
-        period: draft.period,
-        tags,
-        notes: draft.notes.trim(),
-        favorite: entry?.favorite ?? false,
-      })
+      await onSave(data)
       form.saveAs(draft)
       toast.add({
         title: entry ? "TOTP key updated" : "TOTP key saved",
@@ -380,7 +405,13 @@ export function TotpEditorDialog({
       })
       onOpenChange(false)
     } catch (caught) {
-      form.refuse({}, [describeVaultError(caught)])
+      if (caught instanceof ApiError && caught.outcomeUnknown) {
+        setSent({
+          typed: draft,
+          stored: { ...data, tags: data.tags.join(", ") },
+        })
+      }
+      form.refuse({}, saveRefusal(caught))
     } finally {
       setSaving(false)
     }
@@ -505,6 +536,10 @@ export function TotpEditorDialog({
           <DialogBody>
             <FieldGroup>
               <DialogError errors={form.otherErrors} />
+              <ChangedElsewhere
+                fields={latest.changedOnBothSides}
+                deleted={deleted}
+              />
 
               {entry ? (
                 <Disclosure
@@ -866,7 +901,7 @@ export function TotpEditorDialog({
           </DialogBody>
 
           <DialogFooter>
-            {entry && onDelete ? (
+            {entry && onDelete && !deleted ? (
               <Button
                 type="button"
                 variant="destructive"
@@ -889,7 +924,7 @@ export function TotpEditorDialog({
             <ActionButton
               type="submit"
               busy={saving}
-              disabled={Boolean(entry && !form.dirty)}
+              disabled={Boolean(entry && !form.dirty && !deleted)}
             >
               {entry ? "Save changes" : "Save TOTP key"}
             </ActionButton>

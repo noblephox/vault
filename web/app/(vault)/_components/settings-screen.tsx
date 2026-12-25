@@ -73,7 +73,7 @@ import {
 } from "@/components/ui/item"
 import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/ui/toast"
-import { ApiError } from "@/lib/api"
+import { ApiError, isSessionEnded } from "@/lib/api"
 import {
   DEFAULT_KDF_PRESET,
   KDF_PRESETS,
@@ -84,19 +84,29 @@ import {
   matchKdfPreset,
 } from "@/lib/crypto/kdf"
 import { DASH, bytes, plural } from "@/lib/format"
+import type { VaultPreferences } from "@/lib/crypto/vault-schema"
+import { useLatestRecord } from "@/lib/use-latest-record"
 import type { RevisionSummary } from "@/lib/vault-api"
-import { describeVaultError, useVault } from "@/lib/vault-store"
+import { RekeyError } from "@/lib/vault-answers"
+import { describeVaultError, saveRefusal, useVault } from "@/lib/vault-store"
 
+import { ChangedElsewhere } from "./changed-elsewhere"
 import { PasswordInput } from "./password-input"
 import {
   PassphraseMatchIndicator,
   PasswordStrength,
 } from "./password-strength"
+import { useVaultNotices } from "./use-vault-notices"
 
 type PrefsDraft = {
   auto_lock_minutes: number
   clipboard_clear_seconds: number
 }
+
+const toPrefsDraft = (prefs: VaultPreferences): PrefsDraft => ({
+  auto_lock_minutes: prefs.auto_lock_minutes,
+  clipboard_clear_seconds: prefs.clipboard_clear_seconds,
+})
 
 const PREFS_SPEC: FormSpec<PrefsDraft> = {
   auto_lock_minutes: {
@@ -163,42 +173,16 @@ export function SettingsScreen() {
     payload,
     meta,
     lockVault,
-    reloadVault,
+    isUnlocked,
     updatePreferences,
     rekeyVault,
     resetVault,
     restoreRevision,
-    buildEncryptedBackupJson,
+    exportBackup,
     importEncryptedBackup,
   } = useVault()
 
-  const notifyVaultConflict = React.useCallback(
-    (caught: unknown) => {
-      let reloading = false
-      const toastId = toast.add({
-        title: "Vault updated elsewhere",
-        description: describeVaultError(caught),
-        type: "error",
-        timeout: 10_000,
-        actionProps: {
-          children: "Reload latest",
-          onClick: () => {
-            if (reloading) return
-            reloading = true
-            toast.close(toastId)
-            void reloadVault().catch((err: unknown) => {
-              toast.add({
-                title: "Couldn’t reload vault",
-                description: describeVaultError(err),
-                type: "error",
-              })
-            })
-          },
-        },
-      })
-    },
-    [reloadVault]
-  )
+  const { tellConflict } = useVaultNotices()
 
   const initialPrefs: PrefsDraft = {
     auto_lock_minutes: payload?.settings.auto_lock_minutes ?? 15,
@@ -210,17 +194,15 @@ export function SettingsScreen() {
   )
   const [prefsSaving, setPrefsSaving] = React.useState(false)
 
-  // Sync preferences draft when a revision restore or backup import changes settings,
-  // without resetting unsaved edits when unrelated vault writes bump meta.version.
-  const syncedPrefsKey = payload
-    ? `${payload.settings.auto_lock_minutes}:${payload.settings.clipboard_clear_seconds}`
-    : ""
-  const [lastSyncedPrefsKey, setLastSyncedPrefsKey] =
-    React.useState(syncedPrefsKey)
-  if (syncedPrefsKey && syncedPrefsKey !== lastSyncedPrefsKey) {
-    setLastSyncedPrefsKey(syncedPrefsKey)
-    prefsForm.saveAs(initialPrefs)
-  }
+  // A reload, a restored snapshot or an import may change them underneath;
+  // what was typed here stays.
+  const latestPrefs = useLatestRecord({
+    form: prefsForm,
+    source: payload,
+    record: payload?.settings,
+    toDraft: toPrefsDraft,
+    hold: prefsSaving,
+  })
 
   const [currentPass, setCurrentPass] = React.useState("")
   const [newPass, setNewPass] = React.useState("")
@@ -232,7 +214,10 @@ export function SettingsScreen() {
     return matched === "custom" ? DEFAULT_KDF_PRESET : matched
   }, [meta])
   const [presetId, setPresetId] = React.useState<KdfPresetId>(activePresetId)
-  const [rekeyError, setRekeyError] = React.useState<string | null>(null)
+  const [rekeyError, setRekeyError] = React.useState<{
+    title: string
+    text: string
+  } | null>(null)
   const [rekeyFieldErrors, setRekeyFieldErrors] = React.useState<{
     current?: string
     next?: string
@@ -251,6 +236,16 @@ export function SettingsScreen() {
   if (syncedKdfKey && syncedKdfKey !== lastSyncedKdfKey) {
     setLastSyncedKdfKey(syncedKdfKey)
     setPresetId(activePresetId)
+  }
+
+  // Changed, also by a try whose answer came late: what was typed is done with.
+  const [lastSeed, setLastSeed] = React.useState(meta?.gate_seed)
+  if (meta && meta.gate_seed !== lastSeed) {
+    setLastSeed(meta.gate_seed)
+    setCurrentPass("")
+    setNewPass("")
+    setConfirmNewPass("")
+    setRekeyError(null)
   }
 
   const rekeyDirty = Boolean(
@@ -353,10 +348,8 @@ export function SettingsScreen() {
         type: "success",
       })
     } catch (caught) {
-      if (caught instanceof ApiError && caught.status === 409) {
-        notifyVaultConflict(caught)
-      }
-      prefsForm.refuse({}, [describeVaultError(caught)])
+      tellConflict(caught)
+      prefsForm.refuse({}, saveRefusal(caught))
     } finally {
       setPrefsSaving(false)
     }
@@ -396,43 +389,68 @@ export function SettingsScreen() {
         newPass,
         selectedPreset.params
       )
-      setCurrentPass("")
-      setNewPass("")
-      setConfirmNewPass("")
       toast.add({
         title: "Master passphrase rotated",
         description: `Re-encrypted vault in ${(durationMs / 1000).toFixed(2)}s with a fresh server gate seed.`,
         type: "success",
       })
     } catch (caught) {
-      if (caught instanceof ApiError && caught.status === 401) {
+      const error = {
+        title:
+          caught instanceof RekeyError
+            ? caught.title
+            : "Passphrase rotation failed",
+        text: describeVaultError(caught),
+      }
+      if (!isUnlocked()) {
+        // This page is gone; which passphrase opens the vault still counts.
+        if (caught instanceof RekeyError) {
+          toast.add({
+            title: error.title,
+            description: error.text,
+            type: "error",
+            timeout: 0,
+          })
+        }
+      } else if (
+        caught instanceof ApiError &&
+        caught.status === 401 &&
+        !isSessionEnded(caught)
+      ) {
         setRekeyFieldErrors({
           current: "Current master passphrase is incorrect.",
         })
         requestAnimationFrame(() => curPassRef.current?.focus())
       } else {
-        if (caught instanceof ApiError && caught.status === 409) {
-          notifyVaultConflict(caught)
-        }
-        setRekeyError(describeVaultError(caught))
+        tellConflict(caught)
+        setRekeyError(error)
       }
     } finally {
       setRekeyBusy(false)
     }
   }
 
-  function handleDownloadBackup() {
-    const raw = buildEncryptedBackupJson()
-    if (!raw) return
-    const blob = new Blob([raw], { type: "application/json" })
+  async function handleDownloadBackup() {
+    const backup = await exportBackup()
+    if (!backup) return
+    const blob = new Blob([backup.json], { type: "application/json" })
     const url = URL.createObjectURL(blob)
     const link = document.createElement("a")
     link.href = url
-    link.download = `vault-backup-v${meta?.version ?? 1}.encrypted.json`
+    link.download = `vault-backup-v${backup.version}.encrypted.json`
     document.body.appendChild(link)
     link.click()
     link.remove()
     URL.revokeObjectURL(url)
+    if (!backup.latest) {
+      toast.add({
+        title: "Backup downloaded, but it may be old",
+        description: `The server did not answer. The file holds v${backup.version}, the last version this page has seen. Export again when you are connected.`,
+        type: "warning",
+        timeout: 15_000,
+      })
+      return
+    }
     toast.add({
       title: "Encrypted backup downloaded",
       description: "Contains only AES-256-GCM ciphertext and KDF metadata.",
@@ -465,9 +483,7 @@ export function SettingsScreen() {
       setImportPass("")
       setImportOpen(false)
     } catch (caught) {
-      if (caught instanceof ApiError && caught.status === 409) {
-        notifyVaultConflict(caught)
-      }
+      tellConflict(caught)
       setImportError(describeVaultError(caught))
     } finally {
       setImportBusy(false)
@@ -503,7 +519,11 @@ export function SettingsScreen() {
         type: "info",
       })
     } catch (caught) {
-      if (caught instanceof ApiError && caught.status === 401) {
+      if (
+        caught instanceof ApiError &&
+        caught.status === 401 &&
+        !isSessionEnded(caught)
+      ) {
         setResetPassError("Current master passphrase is incorrect.")
         requestAnimationFrame(() => resetPassRef.current?.focus())
       } else {
@@ -553,6 +573,7 @@ export function SettingsScreen() {
                 <CardContent>
                   <div className="grid gap-4">
                     <DialogError errors={prefsForm.otherErrors} />
+                    <ChangedElsewhere fields={latestPrefs.changedOnBothSides} />
                     <FieldRow>
                       <FormField
                         form={prefsForm}
@@ -640,10 +661,13 @@ export function SettingsScreen() {
               <CardContent>
                 <div className="grid gap-4">
                   <div className="flex flex-wrap items-center gap-2">
-                    <Button variant="secondary" onClick={handleDownloadBackup}>
-                      <DownloadIcon data-icon="inline-start" aria-hidden />
+                    <ActionButton
+                      variant="secondary"
+                      icon={<DownloadIcon />}
+                      onAction={handleDownloadBackup}
+                    >
                       Export encrypted backup
-                    </Button>
+                    </ActionButton>
                     <Button
                       variant="outline"
                       onClick={() => {
@@ -749,8 +773,8 @@ export function SettingsScreen() {
                 {rekeyError ? (
                   <Alert variant="destructive">
                     <AlertCircleIcon aria-hidden />
-                    <AlertTitle>Passphrase rotation failed</AlertTitle>
-                    <AlertDescription>{rekeyError}</AlertDescription>
+                    <AlertTitle>{rekeyError.title}</AlertTitle>
+                    <AlertDescription>{rekeyError.text}</AlertDescription>
                   </Alert>
                 ) : null}
 
@@ -952,9 +976,7 @@ export function SettingsScreen() {
           try {
             await restoreRevision(restoreTarget.id)
           } catch (caught) {
-            if (caught instanceof ApiError && caught.status === 409) {
-              notifyVaultConflict(caught)
-            }
+            tellConflict(caught)
             throw caught
           }
           toast.add({

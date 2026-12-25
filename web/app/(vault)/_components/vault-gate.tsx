@@ -4,7 +4,6 @@ import * as React from "react"
 import {
   AlertCircleIcon,
   AlertTriangleIcon,
-  InfoIcon,
   KeyRoundIcon,
   LockIcon,
   RefreshCwIcon,
@@ -55,6 +54,7 @@ import {
   useVault,
 } from "@/lib/vault-store"
 
+import { LockNotice } from "./lock-notice"
 import { PasswordInput } from "./password-input"
 import {
   PassphraseMatchIndicator,
@@ -88,7 +88,6 @@ export function VaultGate() {
     statusError,
     refreshStatus,
     lockedReason,
-    lastAutoLockMinutes,
     clearLockedReason,
     initializeVault,
     unlockVault,
@@ -126,7 +125,6 @@ export function VaultGate() {
           blobBytes={status.blob_bytes}
           kdfSummary={formatKdfSummary(status.kdf_params)}
           lockedReason={lockedReason}
-          lastAutoLockMinutes={lastAutoLockMinutes}
           onDismissLockedReason={clearLockedReason}
           statusLoading={statusLoading}
           statusError={statusError}
@@ -228,6 +226,7 @@ function InitVaultForm({
       </CardHeader>
       <CardContent>
         <form method="dialog" onSubmit={handleSubmit} noValidate className="grid gap-4">
+          <LockNotice />
           {error ? (
             <Alert variant="destructive">
               <AlertCircleIcon aria-hidden />
@@ -330,7 +329,6 @@ function UnlockVaultForm({
   blobBytes,
   kdfSummary,
   lockedReason,
-  lastAutoLockMinutes,
   onDismissLockedReason,
   statusLoading,
   statusError,
@@ -341,7 +339,6 @@ function UnlockVaultForm({
   blobBytes: number
   kdfSummary: string
   lockedReason: LockedReason
-  lastAutoLockMinutes: number
   onDismissLockedReason: () => void
   statusLoading: boolean
   statusError: string | null
@@ -464,16 +461,7 @@ function UnlockVaultForm({
       </CardHeader>
       <CardContent>
         <form method="dialog" onSubmit={handleSubmit} noValidate className="grid gap-4">
-          {lockedReason === "idle" && !error && cooldownSec === 0 ? (
-            <Alert variant="info">
-              <InfoIcon aria-hidden />
-              <AlertTitle>Locked after inactivity</AlertTitle>
-              <AlertDescription>
-                Your vault locked automatically after {lastAutoLockMinutes}{" "}
-                {lastAutoLockMinutes === 1 ? "minute" : "minutes"} idle.
-              </AlertDescription>
-            </Alert>
-          ) : null}
+          <LockNotice />
 
           {cooldownSec > 0 ? (
             <Alert variant="warn">

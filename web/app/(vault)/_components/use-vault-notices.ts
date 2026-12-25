@@ -1,0 +1,99 @@
+"use client"
+
+import * as React from "react"
+
+import { toastUndo } from "@/components/kit/undo-toast"
+import { toast } from "@/components/ui/toast"
+import { ApiError } from "@/lib/api"
+import { withMinDuration } from "@/lib/min-duration"
+import { describeVaultError, useVault } from "@/lib/vault-store"
+
+const isConflict = (caught: unknown) =>
+  caught instanceof ApiError && caught.status === 409
+
+/**
+ * How a page tells what became of a change. Nothing is told once the vault is
+ * locked: the lock screen names no entry and offers nothing to do in there.
+ */
+export function useVaultNotices() {
+  const { isUnlocked, reloadVault } = useVault()
+
+  /** "Vault updated elsewhere" with its way out; nothing for another error. */
+  const tellConflict = React.useCallback(
+    (caught: unknown) => {
+      if (!isConflict(caught) || !isUnlocked()) return
+      let reloading = false
+      const id = toast.add({
+        title: "Vault updated elsewhere",
+        description: describeVaultError(caught),
+        type: "error",
+        timeout: 10_000,
+        actionProps: {
+          children: "Reload latest",
+          onClick: () => {
+            if (reloading) return
+            reloading = true
+            toast.close(id)
+            void reloadVault().catch((err: unknown) => {
+              if (!isUnlocked()) return
+              toast.add({
+                title: "Couldn’t reload vault",
+                description: describeVaultError(err),
+                type: "error",
+              })
+            })
+          },
+        },
+      })
+    },
+    [isUnlocked, reloadVault]
+  )
+
+  const tellFailure = React.useCallback(
+    (title: string, caught: unknown) => {
+      if (!isUnlocked()) return
+      if (isConflict(caught)) return tellConflict(caught)
+      const unknown = caught instanceof ApiError && caught.outcomeUnknown
+      toast.add({
+        title: unknown ? "No answer from the server" : title,
+        description: describeVaultError(caught),
+        type: "error",
+      })
+    },
+    [isUnlocked, tellConflict]
+  )
+
+  /** "Deleted ..." with Undo, which `restore` does. */
+  const tellDeleted = React.useCallback(
+    (name: string, restore: () => Promise<void>) => {
+      if (!isUnlocked()) return
+      let behind = false
+      toastUndo({
+        title: `Deleted "${name}"`,
+        onUndo: async () => {
+          try {
+            // The toast waits this long before it says how it went; a lock in
+            // that time must be seen here.
+            await withMinDuration(async () => {
+              if (behind) await reloadVault()
+              behind = false
+              await restore()
+            })
+          } catch (caught) {
+            if (!isUnlocked()) return
+            behind = isConflict(caught)
+            if (behind) {
+              throw new Error(
+                "The vault was changed somewhere else. Try again to restore it in the latest version."
+              )
+            }
+            throw caught
+          }
+        },
+      })
+    },
+    [isUnlocked, reloadVault]
+  )
+
+  return { tellConflict, tellFailure, tellDeleted }
+}

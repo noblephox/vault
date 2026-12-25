@@ -5,7 +5,12 @@ import * as React from "react"
 import { clearScrollMemory } from "@/components/kit/nav-trail"
 import { toast } from "@/components/ui/toast"
 import { preserveUserHistoryState } from "@/hooks/use-search-state"
-import { ApiError, describeError } from "@/lib/api"
+import {
+  ApiError,
+  SESSION_ENDED_SAVE,
+  describeError,
+  isSessionEnded,
+} from "@/lib/api"
 import {
   computeGateProof,
   decryptVaultPayload,
@@ -27,9 +32,25 @@ import {
   createEmptyVaultPayload,
 } from "@/lib/crypto/vault-schema"
 import { clearTrail } from "@/lib/nav-trail"
+import {
+  RekeyError,
+  VaultClientError,
+  VaultConflictError,
+  VaultLockedError,
+  leavesOpen,
+  maybeStored,
+  notStored,
+  rekeyDoneBefore,
+  rekeyNotDone,
+  rekeyUnknown,
+  saysVaultGone,
+  sessionReplaced,
+  signedOut,
+} from "@/lib/vault-answers"
 import { clearManagedClipboard } from "@/lib/use-clipboard-clear"
 import { clearTotpCache } from "@/lib/use-totp-codes"
 import { clearVaultFilters } from "@/lib/vault-filters"
+import { hasUnsaved } from "@/lib/unsaved"
 import { ashyStorageKey } from "@/lib/utils"
 import {
   type RevisionSummary,
@@ -37,20 +58,11 @@ import {
   vaultApi,
 } from "@/lib/vault-api"
 
-/**
- * User-actionable client-side error (decryption failure, invalid backup JSON,
- * Argon2/WebCrypto failure) whose message should be shown directly instead of
- * being collapsed by `describeError`.
- */
-export class VaultClientError extends Error {
-  constructor(message: string) {
-    super(message)
-    this.name = "VaultClientError"
-  }
-}
+export { VaultClientError }
 
 export function describeVaultError(error: unknown): string {
   if (error instanceof VaultClientError) return error.message
+  if (error instanceof ApiError && error.outcomeUnknown) return error.message
   if (error instanceof ApiError) return describeError(error)
   if (
     error instanceof DOMException &&
@@ -69,6 +81,13 @@ export function describeVaultError(error: unknown): string {
   return describeError(error)
 }
 
+/** Why a form was not saved, for its error box: the form keeps its text. */
+export function saveRefusal(error: unknown): string[] {
+  return isSessionEnded(error)
+    ? ["Not saved. What you typed is still here.", SESSION_ENDED_SAVE]
+    : [describeVaultError(error)]
+}
+
 export type VaultSessionMeta = {
   version: number
   kdf_salt: string
@@ -81,7 +100,14 @@ export type VaultSessionMeta = {
   lastKdfDurationMs: number | null
 }
 
-export type LockedReason = "manual" | "idle" | null
+/** "replaced": the passphrase was changed or the vault reset somewhere else. */
+export type LockedReason = "manual" | "idle" | "replaced" | null
+
+/**
+ * What the lock took with it: text that was typed and not saved, a change that
+ * was refused, or one whose outcome is not known.
+ */
+export type LostWork = "typed" | "refused" | "unsure" | null
 
 type UnlockedSession = {
   encKey: CryptoKey
@@ -91,12 +117,43 @@ type UnlockedSession = {
   encryptedBlob: string
 }
 
+/** A change the server never answered: it may be in force or not. */
+type Unanswered = {
+  encryptedBlob: string
+  /** A passphrase change: how to open the vault if it was done. */
+  rekey?: Omit<UnlockedSession, "payload" | "encryptedBlob">
+}
+
+/** What the server says is in force, next to what this page has. */
+type Look =
+  | { kind: "same" }
+  /** Somebody else saved. */
+  | { kind: "newer"; version: number }
+  /** An unanswered change of this page was stored; `session` holds it. */
+  | { kind: "ours"; session: UnlockedSession; rekeyed: boolean }
+  /** Another passphrase or another vault, or none. */
+  | { kind: "replaced"; status: VaultStatusResponse }
+  | { kind: "signed-out" }
+  | { kind: "no-answer" }
+
+const LOOK_TIMEOUT_MS = 8000
+
+export type VaultBackup = {
+  json: string
+  version: number
+  /** False: the server could not be asked for its latest version. */
+  latest: boolean
+}
+
 export type VaultContextValue = {
   status: VaultStatusResponse | null
   statusLoading: boolean
   statusError: string | null
   refreshStatus: () => Promise<void>
   unlocked: boolean
+  /** The same, asked now: for an answer that may come after a lock. */
+  isUnlocked: () => boolean
+  lostWork: LostWork
   lockedReason: LockedReason
   lastAutoLockMinutes: number
   clearLockedReason: () => void
@@ -117,7 +174,10 @@ export type VaultContextValue = {
       updated_at?: string
     }
   ) => Promise<CredentialEntry>
-  deleteCredentials: (ids: readonly string[]) => Promise<void>
+  /** Returns what it took away, as it last stood. */
+  deleteCredentials: (ids: readonly string[]) => Promise<CredentialEntry[]>
+  /** Puts a deleted entry back; one that is there again stays as it is. */
+  restoreCredential: (entry: CredentialEntry) => Promise<void>
   upsertTotp: (
     entry: Omit<TotpEntry, "id" | "created_at" | "updated_at"> & {
       id?: string
@@ -125,7 +185,8 @@ export type VaultContextValue = {
       updated_at?: string
     }
   ) => Promise<TotpEntry>
-  deleteTotps: (ids: readonly string[]) => Promise<void>
+  deleteTotps: (ids: readonly string[]) => Promise<TotpEntry[]>
+  restoreTotp: (entry: TotpEntry) => Promise<void>
   updatePreferences: (prefs: VaultPreferences) => Promise<void>
   rekeyVault: (
     currentPassphrase: string,
@@ -134,7 +195,7 @@ export type VaultContextValue = {
   ) => Promise<{ durationMs: number }>
   resetVault: (passphrase: string) => Promise<void>
   restoreRevision: (revisionId: number) => Promise<void>
-  buildEncryptedBackupJson: () => string | null
+  exportBackup: () => Promise<VaultBackup | null>
   importEncryptedBackup: (
     backupJson: string,
     backupPassphrase: string
@@ -276,15 +337,23 @@ export function VaultProvider({
   // Promise queue to serialize encrypted blob writes and avoid version races.
   const writeQueueRef = React.useRef<Promise<unknown>>(Promise.resolve())
   const pendingWritesRef = React.useRef(0)
+  const unansweredRef = React.useRef<Unanswered[]>([])
+  const [lostWork, setLostWork] = React.useState<LostWork>(null)
 
   const updateSession = React.useCallback((next: UnlockedSession | null) => {
     sessionRef.current = next
     setSession(next)
   }, [])
 
+  const isUnlocked = React.useCallback(() => sessionRef.current !== null, [])
+
+  // Another try to unlock ends the word about an idle lock. What was lost, and
+  // that the passphrase is another one now, stays until the vault is open.
   const clearLockedReason = React.useCallback(() => {
-    setLockedReason(null)
-  }, [])
+    setLockedReason((reason) =>
+      reason === "replaced" || lostWork ? reason : null
+    )
+  }, [lostWork])
 
   const refreshStatus = React.useCallback(async () => {
     setStatusLoading(true)
@@ -330,7 +399,14 @@ export function VaultProvider({
   }, [initialStatus])
 
   const closeSession = React.useCallback(
-    (reason: LockedReason) => {
+    (reason: LockedReason, lost?: LostWork) => {
+      // A save still running tells by itself what became of it.
+      const running = pendingWritesRef.current > 0
+      const typed = !running && hasUnsaved() ? "typed" : null
+      setLostWork(
+        lost ?? (unansweredRef.current.length ? "unsure" : typed)
+      )
+      unansweredRef.current = []
       const mins = sessionRef.current?.payload.settings.auto_lock_minutes
       if (typeof mins === "number" && mins > 0) {
         setLastAutoLockMinutes(mins)
@@ -372,18 +448,23 @@ export function VaultProvider({
     [closeSession]
   )
 
+  const unlocked = session !== null
+
   // Idle auto-lock timer driven by decrypted vault preferences.
   // Tracks wall-clock lastActivity so laptop sleep or backgrounded tabs lock
   // immediately on wake/visibility instead of resetting the countdown.
   const autoLockMinutes = session?.payload.settings.auto_lock_minutes ?? 0
+  const lastActivityRef = React.useRef(0)
   React.useEffect(() => {
-    if (!session || autoLockMinutes <= 0) return
+    if (unlocked) lastActivityRef.current = Date.now()
+  }, [unlocked])
+  React.useEffect(() => {
+    if (!unlocked || autoLockMinutes <= 0) return
     const timeoutMs = autoLockMinutes * 60_000
-    let lastActivity = Date.now()
-    let timer = window.setTimeout(() => lockVault("idle"), timeoutMs)
+    let timer = 0
 
     const checkOrReschedule = () => {
-      const elapsed = Date.now() - lastActivity
+      const elapsed = Date.now() - lastActivityRef.current
       if (elapsed >= timeoutMs) {
         lockVault("idle")
         return
@@ -393,12 +474,12 @@ export function VaultProvider({
     }
 
     const bump = () => {
-      const elapsed = Date.now() - lastActivity
+      const elapsed = Date.now() - lastActivityRef.current
       if (elapsed >= timeoutMs) {
         lockVault("idle")
         return
       }
-      lastActivity = Date.now()
+      lastActivityRef.current = Date.now()
       window.clearTimeout(timer)
       timer = window.setTimeout(() => lockVault("idle"), timeoutMs)
     }
@@ -409,6 +490,7 @@ export function VaultProvider({
       }
     }
 
+    checkOrReschedule()
     window.addEventListener("pointerdown", bump, { passive: true })
     window.addEventListener("keydown", bump, { passive: true })
     // Capture scroll on any nested scroll container (such as AppShell <main>).
@@ -424,7 +506,7 @@ export function VaultProvider({
       window.removeEventListener("focus", checkOrReschedule)
       document.removeEventListener("visibilitychange", onVisibility)
     }
-  }, [session, autoLockMinutes, lockVault])
+  }, [unlocked, autoLockMinutes, lockVault])
 
   const initializeVault = React.useCallback(
     async (passphrase: string, kdfParams: KdfParams) => {
@@ -490,6 +572,7 @@ export function VaultProvider({
         },
       }
       setLockedReason(null)
+      setLostWork(null)
       setStatus(nextStatus)
       updateSession(nextSession)
       return { durationMs }
@@ -520,6 +603,12 @@ export function VaultProvider({
         validKdfParams
       )
       const gateProof = await computeGateProof(gateKey, validGateSeed)
+      // A save that was still running at the lock comes first, so that the
+      // vault opens with it.
+      await Promise.race([
+        writeQueueRef.current,
+        new Promise((resolve) => window.setTimeout(resolve, LOOK_TIMEOUT_MS)),
+      ])
       const unlockedRes = await vaultApi.unlock(gateProof)
       if (
         unlockedRes.kdf_salt !== latestStatus.kdf_salt ||
@@ -562,95 +651,270 @@ export function VaultProvider({
         },
       }
       setLockedReason(null)
+      setLostWork(null)
       updateSession(nextSession)
       return { durationMs }
     },
     [updateSession]
   )
 
-  const reloadVault = React.useCallback(async () => {
-    const cur = sessionRef.current
-    if (!cur) throw new VaultClientError("Vault is locked.")
-    let unlockedRes
-    try {
-      unlockedRes = await vaultApi.unlock(cur.gateProof)
-    } catch (err) {
-      if (err instanceof ApiError && (err.status === 401 || err.status === 404)) {
-        if (sessionRef.current === cur) lockVault("manual")
+  /** The vault as the server has it now, opened with the keys of `keys`. */
+  const fetchLatest = React.useCallback(
+    async (
+      keys: Omit<UnlockedSession, "payload" | "encryptedBlob">
+    ): Promise<UnlockedSession> => {
+      const latest = await vaultApi.unlock(keys.gateProof)
+      if (
+        latest.kdf_salt !== keys.meta.kdf_salt ||
+        latest.gate_seed !== keys.meta.gate_seed ||
+        !kdfParamsEqual(latest.kdf_params, keys.meta.kdf_params)
+      ) {
         throw new VaultClientError(
-          "Vault session is no longer valid (rekeyed or reset elsewhere). Please unlock again."
+          "The latest version could not be read. Lock the vault and unlock it again."
         )
       }
-      throw err
-    }
-    if (sessionRef.current !== cur) return
-    if (
-      unlockedRes.kdf_salt !== cur.meta.kdf_salt ||
-      unlockedRes.gate_seed !== cur.meta.gate_seed ||
-      !kdfParamsEqual(unlockedRes.kdf_params, cur.meta.kdf_params)
-    ) {
-      if (sessionRef.current === cur) lockVault("manual")
-      throw new VaultClientError(
-        "Vault cryptographic parameters changed elsewhere. Please unlock again."
+      let payload: VaultPayload
+      try {
+        payload = await decryptVaultPayload(
+          keys.encKey,
+          latest.kdf_salt,
+          latest.encrypted_blob,
+          keys.meta.kdf_params
+        )
+      } catch {
+        throw new VaultClientError(
+          "The latest version could not be read. Lock the vault and unlock it again."
+        )
+      }
+      return {
+        encKey: keys.encKey,
+        gateProof: keys.gateProof,
+        payload,
+        encryptedBlob: latest.encrypted_blob,
+        meta: {
+          ...keys.meta,
+          version: latest.version,
+          blob_bytes: latest.blob_bytes,
+          created_at: latest.created_at,
+          updated_at: latest.updated_at,
+          revisions: latest.revisions,
+        },
+      }
+    },
+    []
+  )
+
+  /** Goes on with what the server has. */
+  const adopt = React.useCallback(
+    (next: UnlockedSession) => {
+      unansweredRef.current = []
+      updateSession(next)
+      setStatus({
+        initialized: true,
+        version: next.meta.version,
+        kdf_salt: next.meta.kdf_salt,
+        kdf_params: next.meta.kdf_params,
+        gate_seed: next.meta.gate_seed,
+        blob_bytes: next.meta.blob_bytes,
+        revisions_count: next.meta.revisions.length,
+        created_at: next.meta.created_at,
+        updated_at: next.meta.updated_at,
+      })
+    },
+    [updateSession]
+  )
+
+  /**
+   * Asks the server what is in force. The one way to find out what became of a
+   * change without an answer, why one was refused, and whether this page is
+   * behind. The status needs no proof, so asking is never a try to unlock.
+   */
+  const lookAtServer = React.useCallback(
+    async (cur: UnlockedSession): Promise<Look> => {
+      let now: VaultStatusResponse
+      try {
+        now = await vaultApi.status({
+          timeoutMs: LOOK_TIMEOUT_MS,
+          skipUnauthorizedRedirect: true,
+        })
+      } catch (err) {
+        const signIn = err instanceof ApiError && err.status === 401
+        return { kind: signIn ? "signed-out" : "no-answer" }
+      }
+      if (!now.initialized) return { kind: "replaced", status: now }
+      const { gate_seed, kdf_salt } = now
+      const inForce = (keys: Pick<UnlockedSession, "meta"> | undefined) =>
+        keys?.meta.gate_seed === gate_seed && keys.meta.kdf_salt === kdf_salt
+      const unanswered = unansweredRef.current
+      const rekey = unanswered.find((sent) => inForce(sent.rekey))?.rekey
+      if (!rekey) {
+        if (!inForce(cur)) return { kind: "replaced", status: now }
+        if (now.version === cur.meta.version) return { kind: "same" }
+        if (!unanswered.length) return { kind: "newer", version: now.version }
+      }
+      let latest: UnlockedSession
+      try {
+        latest = await fetchLatest(rekey ?? cur)
+      } catch {
+        return { kind: "no-answer" }
+      }
+      const stored = unanswered.some(
+        (sent) => sent.encryptedBlob === latest.encryptedBlob
       )
-    }
-    let decrypted: VaultPayload
+      return rekey || stored
+        ? { kind: "ours", session: latest, rekeyed: Boolean(rekey) }
+        : { kind: "newer", version: latest.meta.version }
+    },
+    [fetchLatest]
+  )
+
+  /** Locks because the server has another passphrase or another vault now. */
+  const lockReplaced = React.useCallback(
+    (lost: LostWork, now?: VaultStatusResponse) => {
+      closeSession("replaced", lost ?? undefined)
+      if (now) setStatus(now)
+      else void refreshStatus()
+      return sessionReplaced()
+    },
+    [closeSession, refreshStatus]
+  )
+
+  /**
+   * A 401 or 404: throws what it means. The sign-in in front has ended (the
+   * vault stays open), or the server no longer takes this session (it locks).
+   */
+  const settleRefusal = React.useCallback(
+    async (
+      cur: UnlockedSession,
+      err: unknown,
+      lost: LostWork
+    ): Promise<never> => {
+      if (
+        !(err instanceof ApiError) ||
+        (err.status !== 401 && err.status !== 404)
+      ) {
+        throw err
+      }
+      const look = await lookAtServer(cur)
+      if (sessionRef.current !== cur) throw new VaultLockedError()
+      if (look.kind === "replaced") throw lockReplaced(lost, look.status)
+      if (look.kind === "signed-out") throw signedOut()
+      if (saysVaultGone(err)) throw lockReplaced(lost)
+      throw isSessionEnded(err) ? signedOut() : err
+    },
+    [lockReplaced, lookAtServer]
+  )
+
+  const reloadVault = React.useCallback(async () => {
+    const cur = sessionRef.current
+    if (!cur) throw new VaultLockedError()
+    let latest: UnlockedSession
     try {
-      decrypted = await decryptVaultPayload(
-        cur.encKey,
-        unlockedRes.kdf_salt,
-        unlockedRes.encrypted_blob,
-        cur.meta.kdf_params
-      )
-    } catch {
-      if (sessionRef.current === cur) lockVault("manual")
-      throw new VaultClientError(
-        "Could not decrypt the latest vault payload. Please unlock again."
-      )
+      latest = await fetchLatest(cur)
+    } catch (err) {
+      return await settleRefusal(cur, err, null)
     }
-    if (sessionRef.current !== cur) return
+    if (sessionRef.current === cur) adopt(latest)
+  }, [adopt, fetchLatest, settleRefusal])
 
-    const nextMeta: VaultSessionMeta = {
-      ...cur.meta,
-      version: unlockedRes.version,
-      blob_bytes: unlockedRes.blob_bytes,
-      created_at: unlockedRes.created_at,
-      updated_at: unlockedRes.updated_at,
-      revisions: unlockedRes.revisions,
-    }
-    const nextSession: UnlockedSession = {
-      ...cur,
-      payload: decrypted,
-      encryptedBlob: unlockedRes.encrypted_blob,
-      meta: nextMeta,
-    }
-    updateSession(nextSession)
-    setStatus({
-      initialized: true,
-      version: unlockedRes.version,
-      kdf_salt: unlockedRes.kdf_salt,
-      kdf_params: cur.meta.kdf_params,
-      gate_seed: unlockedRes.gate_seed,
-      blob_bytes: unlockedRes.blob_bytes,
-      revisions_count: unlockedRes.revisions.length,
-      created_at: unlockedRes.created_at,
-      updated_at: unlockedRes.updated_at,
-    })
-  }, [lockVault, updateSession])
+  /** The outcome of a change that got no answer is still open: ask again soon. */
+  const [asking, setAsking] = React.useState(false)
+  const stillOpen = React.useCallback(() => {
+    setAsking(true)
+    return maybeStored()
+  }, [])
 
-  const commitPayload = React.useCallback(
-    async (mutator: (prev: VaultPayload, nowIso: string) => VaultPayload) => {
-      const run = async (): Promise<VaultPayload> => {
-        const cur = sessionRef.current
-        if (!cur) throw new VaultClientError("Vault is locked.")
+  /**
+   * Before the next change: what became of the one without an answer? Returns
+   * the session to go on with, and whether a passphrase change was found done.
+   */
+  const settleUnanswered = React.useCallback(
+    async (cur: UnlockedSession) => {
+      if (!unansweredRef.current.length) return { cur, rekeyed: false }
+      const look = await lookAtServer(cur)
+      if (sessionRef.current !== cur) throw new VaultLockedError()
+      switch (look.kind) {
+        case "same":
+          return { cur, rekeyed: false }
+        case "ours":
+          adopt(look.session)
+          return { cur: look.session, rekeyed: look.rekeyed }
+        case "newer":
+          throw new VaultConflictError()
+        case "replaced":
+          throw lockReplaced("refused", look.status)
+        default:
+          throw stillOpen()
+      }
+    },
+    [adopt, lockReplaced, lookAtServer, stillOpen]
+  )
+
+  /**
+   * A save failed: what is in force now? True when it was stored after all,
+   * false when an earlier one without an answer was, so this one goes on top
+   * of it. Throws what to tell otherwise.
+   */
+  const settleSave = React.useCallback(
+    async (cur: UnlockedSession, encryptedBlob: string, err: unknown) => {
+      const open = leavesOpen(err)
+      const conflict = err instanceof ApiError && err.status === 409
+      if (sessionRef.current !== cur) throw err
+      if (!open && !conflict) return await settleRefusal(cur, err, "refused")
+      if (open) unansweredRef.current.push({ encryptedBlob })
+      else if (!unansweredRef.current.length) throw new VaultConflictError()
+
+      const look = await lookAtServer(cur)
+      if (sessionRef.current !== cur) throw err
+      if (look.kind === "ours") {
+        adopt(look.session)
+        return look.session.encryptedBlob === encryptedBlob
+      }
+      if (look.kind === "replaced") throw lockReplaced("refused", look.status)
+      if (conflict || look.kind === "newer") throw new VaultConflictError()
+      if (look.kind !== "same") throw stillOpen()
+      // The server answered that it failed: its own words.
+      throw err.outcomeUnknown || err.status < 500 ? notStored() : err
+    },
+    [adopt, lockReplaced, lookAtServer, settleRefusal, stillOpen]
+  )
+
+  /** Runs one write at a time. One that fails after a lock is told there. */
+  const enqueue = React.useCallback(
+    <T,>(write: () => Promise<T>): Promise<T> => {
+      const run = async () => {
         pendingWritesRef.current += 1
         setSaving(true)
         try {
+          return await write()
+        } catch (err) {
+          if (!sessionRef.current && !(err instanceof RekeyError))
+            setLostWork(leavesOpen(err) ? "unsure" : "refused")
+          throw err
+        } finally {
+          pendingWritesRef.current -= 1
+          if (pendingWritesRef.current === 0) setSaving(false)
+        }
+      }
+      const queued = writeQueueRef.current.then(run, run)
+      writeQueueRef.current = queued.catch(() => undefined)
+      return queued
+    },
+    []
+  )
+
+  /** `mutator` returning what it was given: nothing to change, nothing saved. */
+  const commitPayload = React.useCallback(
+    (mutator: (prev: VaultPayload, nowIso: string) => VaultPayload) =>
+      enqueue(async (): Promise<void> => {
+        for (;;) {
+          const open = sessionRef.current
+          if (!open) throw new VaultLockedError()
+          const { cur } = await settleUnanswered(open)
           const nowIso = new Date().toISOString()
-          const nextPayload: VaultPayload = {
-            ...mutator(cur.payload, nowIso),
-            updated_at: nowIso,
-          }
+          const changed = mutator(cur.payload, nowIso)
+          if (changed === cur.payload) return
+          const nextPayload = { ...changed, updated_at: nowIso }
           const encryptedBlob = await encryptVaultPayload(
             cur.encKey,
             cur.meta.kdf_salt,
@@ -659,9 +923,7 @@ export function VaultProvider({
           )
 
           // Guard against lock/reset while encryption was running.
-          if (sessionRef.current !== cur) {
-            throw new VaultClientError("Vault is locked.")
-          }
+          if (sessionRef.current !== cur) throw new VaultLockedError()
 
           let updated
           try {
@@ -671,63 +933,112 @@ export function VaultProvider({
               encrypted_blob: encryptedBlob,
             })
           } catch (err) {
-            if (
-              err instanceof ApiError &&
-              (err.status === 401 || err.status === 404)
-            ) {
-              if (sessionRef.current === cur) lockVault("manual")
-              throw new VaultClientError(
-                "Vault session is no longer valid (rekeyed or reset elsewhere). Please unlock again."
-              )
-            }
-            throw err
+            if (await settleSave(cur, encryptedBlob, err)) return
+            continue
           }
 
           // Guard against lock/reset while the PUT was in flight.
-          if (sessionRef.current !== cur) {
-            return nextPayload
-          }
-
-          const nextMeta: VaultSessionMeta = {
-            ...cur.meta,
-            version: updated.version,
-            updated_at: updated.updated_at,
-            blob_bytes: updated.blob_bytes,
-            revisions: updated.revisions,
-          }
-          const nextSession: UnlockedSession = {
+          if (sessionRef.current !== cur) return
+          adopt({
             ...cur,
             payload: nextPayload,
             encryptedBlob,
-            meta: nextMeta,
-          }
-          updateSession(nextSession)
-          setStatus((prev) =>
-            prev && prev.initialized
-              ? {
-                  ...prev,
-                  version: updated.version,
-                  updated_at: updated.updated_at,
-                  blob_bytes: updated.blob_bytes,
-                  revisions_count: updated.revisions.length,
-                }
-              : prev
-          )
-          return nextPayload
-        } finally {
-          pendingWritesRef.current = Math.max(0, pendingWritesRef.current - 1)
-          if (pendingWritesRef.current === 0) {
-            setSaving(false)
-          }
+            meta: {
+              ...cur.meta,
+              version: updated.version,
+              updated_at: updated.updated_at,
+              blob_bytes: updated.blob_bytes,
+              revisions: updated.revisions,
+            },
+          })
+          return
         }
-      }
-
-      const queued = writeQueueRef.current.then(run, run)
-      writeQueueRef.current = queued.catch(() => undefined)
-      return queued
-    },
-    [lockVault, updateSession]
+      }),
+    [adopt, enqueue, settleSave, settleUnanswered]
   )
+
+  /**
+   * Coming back to this page: another browser may have saved meanwhile, or the
+   * outcome of a change is still open. Never a sign of activity, and the data
+   * under unsaved text is only replaced when the person asks for it.
+   */
+  const checkingRef = React.useRef(false)
+  const toldVersionRef = React.useRef(0)
+  const checkServer = React.useCallback(async () => {
+    const cur = sessionRef.current
+    if (!cur || checkingRef.current || pendingWritesRef.current > 0) return
+    checkingRef.current = true
+    try {
+      const open = unansweredRef.current.at(-1)
+      const look = await lookAtServer(cur)
+      if (sessionRef.current !== cur || pendingWritesRef.current > 0) return
+      if (look.kind === "signed-out" || look.kind === "no-answer") return
+      setAsking(false)
+      if (look.kind === "ours") {
+        adopt(look.session)
+        toast.add({
+          title: look.rekeyed
+            ? "Your new passphrase is in force"
+            : "Your last change was saved",
+          type: "success",
+        })
+      } else if (look.kind === "same" && open && asking) {
+        toast.add({
+          title: open.rekey
+            ? "Your passphrase was not changed"
+            : "Your last change was not saved",
+          description: open.rekey
+            ? "The old one still works. Try again."
+            : "Try again.",
+          type: "error",
+        })
+      } else if (look.kind === "replaced" && !hasUnsaved()) {
+        lockReplaced(null, look.status)
+      } else if (look.kind === "newer" && !hasUnsaved()) {
+        await reloadVault()
+      } else if (
+        look.kind === "newer" &&
+        toldVersionRef.current !== look.version
+      ) {
+        toldVersionRef.current = look.version
+        const id = toast.add({
+          title: "Vault changed somewhere else",
+          description:
+            "Reload the latest version when you are ready. What you typed stays.",
+          type: "info",
+          timeout: 10_000,
+          actionProps: {
+            children: "Reload latest",
+            onClick: () => {
+              toast.close(id)
+              void reloadVault().catch(() => undefined)
+            },
+          },
+        })
+      }
+    } catch {
+      // Only a look: the next save says what is wrong.
+    } finally {
+      checkingRef.current = false
+    }
+  }, [adopt, asking, lockReplaced, lookAtServer, reloadVault])
+
+  React.useEffect(() => {
+    if (!unlocked) return
+    const check = () => {
+      if (document.visibilityState === "visible") void checkServer()
+    }
+    window.addEventListener("focus", check)
+    window.addEventListener("online", check)
+    document.addEventListener("visibilitychange", check)
+    const timer = asking ? window.setInterval(check, 5000) : undefined
+    return () => {
+      window.removeEventListener("focus", check)
+      window.removeEventListener("online", check)
+      document.removeEventListener("visibilitychange", check)
+      window.clearInterval(timer)
+    }
+  }, [unlocked, asking, checkServer])
 
   const upsertCredential = React.useCallback(
     async (
@@ -770,11 +1081,29 @@ export function VaultProvider({
   const deleteCredentials = React.useCallback(
     async (ids: readonly string[]) => {
       const idSet = new Set(ids)
-      await commitPayload((prev) => ({
-        ...prev,
-        credentials: prev.credentials.filter((c) => !idSet.has(c.id)),
-      }))
+      let taken: CredentialEntry[] = []
+      await commitPayload((prev) => {
+        const here = prev.credentials.filter((c) => idSet.has(c.id))
+        // Gone already: an earlier try was stored, or somebody else did it.
+        if (!here.length) return prev
+        taken = here
+        return {
+          ...prev,
+          credentials: prev.credentials.filter((c) => !idSet.has(c.id)),
+        }
+      })
+      return taken
     },
+    [commitPayload]
+  )
+
+  const restoreCredential = React.useCallback(
+    (entry: CredentialEntry) =>
+      commitPayload((prev) =>
+        prev.credentials.some((c) => c.id === entry.id)
+          ? prev
+          : { ...prev, credentials: [entry, ...prev.credentials] }
+      ),
     [commitPayload]
   )
 
@@ -821,11 +1150,29 @@ export function VaultProvider({
   const deleteTotps = React.useCallback(
     async (ids: readonly string[]) => {
       const idSet = new Set(ids)
-      await commitPayload((prev) => ({
-        ...prev,
-        totps: prev.totps.filter((t) => !idSet.has(t.id)),
-      }))
+      let taken: TotpEntry[] = []
+      await commitPayload((prev) => {
+        const here = prev.totps.filter((t) => idSet.has(t.id))
+        // Gone already: an earlier try was stored, or somebody else did it.
+        if (!here.length) return prev
+        taken = here
+        return {
+          ...prev,
+          totps: prev.totps.filter((t) => !idSet.has(t.id)),
+        }
+      })
+      return taken
     },
+    [commitPayload]
+  )
+
+  const restoreTotp = React.useCallback(
+    (entry: TotpEntry) =>
+      commitPayload((prev) =>
+        prev.totps.some((t) => t.id === entry.id)
+          ? prev
+          : { ...prev, totps: [entry, ...prev.totps] }
+      ),
     [commitPayload]
   )
 
@@ -857,219 +1204,235 @@ export function VaultProvider({
         )
       }
 
-      const run = async (): Promise<{ durationMs: number }> => {
-        const cur = sessionRef.current
-        if (!cur) throw new VaultClientError("Vault is locked.")
+      return enqueue(async (): Promise<{ durationMs: number }> => {
+        const open = sessionRef.current
+        if (!open) throw new VaultLockedError()
 
-        pendingWritesRef.current += 1
-        setSaving(true)
-        try {
-          const currentGateSeed = validateGateSeed(cur.meta.gate_seed)
-          // Independently re-derive current gate proof from the entered passphrase.
-          const currentKeys = await deriveVaultKeys(
-            currentPassphrase,
+        // An earlier try without an answer may have changed it already.
+        const { cur, rekeyed } = await settleUnanswered(open).catch(
+          (err: unknown) => {
+            const tried = unansweredRef.current.some((sent) => sent.rekey)
+            throw tried && leavesOpen(err) ? rekeyUnknown() : err
+          }
+        )
+        if (rekeyed) {
+          const typed = await deriveVaultKeys(
+            newPassphrase,
             cur.meta.kdf_salt,
             cur.meta.kdf_params
           )
-          const currentGateProof = await computeGateProof(
-            currentKeys.gateKey,
-            currentGateSeed
+          const proof = await computeGateProof(
+            typed.gateKey,
+            cur.meta.gate_seed
           )
-          if (currentGateProof !== cur.gateProof) {
-            throw new ApiError(401, "Current master passphrase is incorrect.")
-          }
-          if (sessionRef.current !== cur) {
-            throw new VaultClientError("Vault is locked.")
-          }
+          if (proof !== cur.gateProof) throw rekeyDoneBefore()
+          return { durationMs: typed.durationMs }
+        }
 
-          const { gate_seed: rawNewGateSeed } = await vaultApi.challenge()
-          const newGateSeed = validateGateSeed(rawNewGateSeed)
-          const newSalt = generateSaltB64()
-          const nextKeys = await deriveVaultKeys(
-            newPassphrase,
-            newSalt,
-            validNewKdfParams
-          )
-          const newGateProof = await computeGateProof(
-            nextKeys.gateKey,
-            newGateSeed
-          )
-          const nowIso = new Date().toISOString()
-          const nextPayload: VaultPayload = {
-            ...cur.payload,
-            updated_at: nowIso,
-          }
-          const newEncryptedBlob = await encryptVaultPayload(
-            nextKeys.encKey,
-            newSalt,
-            nextPayload,
-            validNewKdfParams
-          )
+        const currentGateSeed = validateGateSeed(cur.meta.gate_seed)
+        // Independently re-derive current gate proof from the entered passphrase.
+        const currentKeys = await deriveVaultKeys(
+          currentPassphrase,
+          cur.meta.kdf_salt,
+          cur.meta.kdf_params
+        )
+        const currentGateProof = await computeGateProof(
+          currentKeys.gateKey,
+          currentGateSeed
+        )
+        if (currentGateProof !== cur.gateProof) {
+          throw new ApiError(401, "Current master passphrase is incorrect.")
+        }
+        if (sessionRef.current !== cur) throw new VaultLockedError()
 
-          if (sessionRef.current !== cur) {
-            throw new VaultClientError("Vault is locked.")
-          }
+        const { gate_seed: rawNewGateSeed } = await vaultApi.challenge()
+        const newGateSeed = validateGateSeed(rawNewGateSeed)
+        const newSalt = generateSaltB64()
+        const nextKeys = await deriveVaultKeys(
+          newPassphrase,
+          newSalt,
+          validNewKdfParams
+        )
+        const newGateProof = await computeGateProof(
+          nextKeys.gateKey,
+          newGateSeed
+        )
+        const nextPayload: VaultPayload = {
+          ...cur.payload,
+          updated_at: new Date().toISOString(),
+        }
+        const newEncryptedBlob = await encryptVaultPayload(
+          nextKeys.encKey,
+          newSalt,
+          nextPayload,
+          validNewKdfParams
+        )
 
-          let res
-          try {
-            res = await vaultApi.rekey({
-              current_gate_proof: currentGateProof,
-              expected_version: cur.meta.version,
-              new_gate_seed: newGateSeed,
-              new_gate_proof: newGateProof,
-              new_kdf_salt: newSalt,
-              new_kdf_params: validNewKdfParams,
-              new_encrypted_blob: newEncryptedBlob,
-            })
-          } catch (err) {
-            if (
-              err instanceof ApiError &&
-              (err.status === 401 || err.status === 404)
-            ) {
-              if (sessionRef.current === cur) lockVault("manual")
-              throw new VaultClientError(
-                "Vault session is no longer valid (rekeyed or reset elsewhere). Please unlock again."
-              )
-            }
-            throw err
-          }
+        if (sessionRef.current !== cur) throw new VaultLockedError()
 
-          if (res.gate_seed !== newGateSeed) {
-            if (sessionRef.current === cur) lockVault("manual")
-            throw new VaultClientError(
-              "Vault gate seed mismatch after rekey. Please unlock again."
-            )
-          }
-
-          setStatus({
-            initialized: true,
-            version: res.version,
-            kdf_salt: newSalt,
-            kdf_params: validNewKdfParams,
-            gate_seed: res.gate_seed,
-            blob_bytes: res.blob_bytes,
-            revisions_count: res.revisions.length,
-            created_at: cur.meta.created_at,
-            updated_at: res.updated_at,
-          })
-
-          // If the vault was locked while rekey was in flight, keep it locked
-          // while still preserving the updated public status metadata above.
-          if (sessionRef.current !== cur) {
-            return { durationMs: nextKeys.durationMs }
-          }
-
-          const nextMeta: VaultSessionMeta = {
+        const rekey = {
+          encKey: nextKeys.encKey,
+          gateProof: newGateProof,
+          meta: {
             ...cur.meta,
-            version: res.version,
             kdf_salt: newSalt,
             kdf_params: validNewKdfParams,
+            gate_seed: newGateSeed,
+            lastKdfDurationMs: nextKeys.durationMs,
+          },
+        }
+        const done = { durationMs: nextKeys.durationMs }
+
+        let res
+        try {
+          res = await vaultApi.rekey({
+            current_gate_proof: currentGateProof,
+            expected_version: cur.meta.version,
+            new_gate_seed: newGateSeed,
+            new_gate_proof: newGateProof,
+            new_kdf_salt: newSalt,
+            new_kdf_params: validNewKdfParams,
+            new_encrypted_blob: newEncryptedBlob,
+          })
+        } catch (err) {
+          if (sessionRef.current !== cur) {
+            // Locked meanwhile: the lock screen still needs to know which
+            // passphrase opens the vault. The status alone tells.
+            if (!leavesOpen(err)) throw rekeyNotDone()
+            const now = await vaultApi
+              .status({ skipUnauthorizedRedirect: true })
+              .catch(() => null)
+            if (now?.initialized && now.gate_seed === newGateSeed) {
+              setStatus(now)
+              return done
+            }
+            throw now?.initialized && now.gate_seed === currentGateSeed
+              ? rekeyNotDone()
+              : rekeyUnknown()
+          }
+          if (err instanceof ApiError && err.status === 409) {
+            throw new VaultConflictError()
+          }
+          if (!leavesOpen(err)) return await settleRefusal(cur, err, "refused")
+
+          unansweredRef.current.push({
+            encryptedBlob: newEncryptedBlob,
+            rekey,
+          })
+          const look = await lookAtServer(cur)
+          if (sessionRef.current !== cur) throw rekeyUnknown()
+          switch (look.kind) {
+            case "ours":
+              adopt(look.session)
+              return done
+            case "newer":
+              throw new VaultConflictError()
+            case "replaced":
+              throw lockReplaced("refused", look.status)
+            case "same":
+              throw err.outcomeUnknown || err.status < 500
+                ? rekeyNotDone()
+                : err
+            default:
+              setAsking(true)
+              throw rekeyUnknown()
+          }
+        }
+
+        const next: UnlockedSession = {
+          ...rekey,
+          payload: nextPayload,
+          encryptedBlob: newEncryptedBlob,
+          meta: {
+            ...rekey.meta,
+            version: res.version,
             gate_seed: res.gate_seed,
             blob_bytes: res.blob_bytes,
             updated_at: res.updated_at,
             revisions: res.revisions,
-            lastKdfDurationMs: nextKeys.durationMs,
-          }
-          const nextSession: UnlockedSession = {
-            encKey: nextKeys.encKey,
-            gateProof: newGateProof,
-            payload: nextPayload,
-            encryptedBlob: newEncryptedBlob,
-            meta: nextMeta,
-          }
-          updateSession(nextSession)
-          return { durationMs: nextKeys.durationMs }
-        } finally {
-          pendingWritesRef.current = Math.max(0, pendingWritesRef.current - 1)
-          if (pendingWritesRef.current === 0) {
-            setSaving(false)
-          }
+          },
         }
-      }
-
-      const queued = writeQueueRef.current.then(run, run)
-      writeQueueRef.current = queued.catch(() => undefined)
-      return queued
+        // Locked meanwhile: it stays locked, and the lock screen reads the
+        // new status.
+        if (sessionRef.current !== cur) void refreshStatus()
+        else if (res.gate_seed !== newGateSeed) throw lockReplaced(null)
+        else adopt(next)
+        return done
+      })
     },
-    [lockVault, updateSession]
+    [
+      adopt,
+      enqueue,
+      lockReplaced,
+      lookAtServer,
+      refreshStatus,
+      settleRefusal,
+      settleUnanswered,
+    ]
   )
 
   const resetVault = React.useCallback(
     async (passphrase: string) => {
-      const run = async (): Promise<void> => {
+      return enqueue(async (): Promise<void> => {
         const cur = sessionRef.current
-        pendingWritesRef.current += 1
-        setSaving(true)
-        try {
-          const latestStatus = await vaultApi.status()
-          if (!latestStatus.initialized) {
-            updateSession(null)
-            setStatus(latestStatus)
-            setLockedReason(null)
-            clearSensitiveSessionSideEffects()
-            return
-          }
-          if (cur !== null && sessionRef.current !== cur) {
-            throw new VaultClientError("Vault is locked.")
-          }
-          const validKdfParams = validateVaultKdfAndSalt(
-            latestStatus.kdf_params,
-            latestStatus.kdf_salt
-          )
-          const validGateSeed = validateGateSeed(latestStatus.gate_seed)
-          const { gateKey } = await deriveVaultKeys(
-            passphrase,
-            latestStatus.kdf_salt,
-            validKdfParams
-          )
-          const gateProof = await computeGateProof(gateKey, validGateSeed)
-          // Abort if an idle/manual lock occurred while Argon2id was running.
-          if (cur !== null && sessionRef.current !== cur) {
-            throw new VaultClientError("Vault is locked.")
-          }
-          await vaultApi.reset(gateProof)
+        const done = () => {
           updateSession(null)
           setLockedReason(null)
+          setLostWork(null)
           setStatus({ initialized: false })
           clearSensitiveSessionSideEffects()
           tabsRef.current?.postMessage(LOCK_TABS)
-        } finally {
-          pendingWritesRef.current = Math.max(0, pendingWritesRef.current - 1)
-          if (pendingWritesRef.current === 0) {
-            setSaving(false)
-          }
         }
-      }
-
-      const queued = writeQueueRef.current.then(run, run)
-      writeQueueRef.current = queued.catch(() => undefined)
-      return queued
+        const latestStatus = await vaultApi.status()
+        if (!latestStatus.initialized) return done()
+        if (cur !== null && sessionRef.current !== cur) {
+          throw new VaultLockedError()
+        }
+        const validKdfParams = validateVaultKdfAndSalt(
+          latestStatus.kdf_params,
+          latestStatus.kdf_salt
+        )
+        const validGateSeed = validateGateSeed(latestStatus.gate_seed)
+        const { gateKey } = await deriveVaultKeys(
+          passphrase,
+          latestStatus.kdf_salt,
+          validKdfParams
+        )
+        const gateProof = await computeGateProof(gateKey, validGateSeed)
+        // Abort if an idle/manual lock occurred while Argon2id was running.
+        if (cur !== null && sessionRef.current !== cur) {
+          throw new VaultLockedError()
+        }
+        try {
+          await vaultApi.reset(gateProof)
+        } catch (err) {
+          // No answer: is there still a vault?
+          const now = leavesOpen(err)
+            ? await vaultApi
+                .status({ skipUnauthorizedRedirect: true })
+                .catch(() => null)
+            : null
+          if (!now || now.initialized) throw err
+        }
+        done()
+      })
     },
-    [updateSession]
+    [enqueue, updateSession]
   )
 
   const restoreRevision = React.useCallback(
     async (revisionId: number) => {
       const cur = sessionRef.current
-      if (!cur) throw new VaultClientError("Vault is locked.")
+      if (!cur) throw new VaultLockedError()
       let rev
       try {
         rev = await vaultApi.fetchRevision(revisionId, cur.gateProof)
       } catch (err) {
-        if (
-          err instanceof ApiError &&
-          (err.status === 401 ||
-            (err.status === 404 && !/revision/i.test(err.message)))
-        ) {
-          if (sessionRef.current === cur) lockVault("manual")
-          throw new VaultClientError(
-            "Vault session is no longer valid (rekeyed or reset elsewhere). Please unlock again."
-          )
-        }
-        throw err
+        if (err instanceof ApiError && /revision/i.test(err.message)) throw err
+        return await settleRefusal(cur, err, "refused")
       }
       if (sessionRef.current !== cur) {
-        throw new VaultClientError("Vault is locked.")
+        throw new VaultLockedError()
       }
       let restoredPayload: VaultPayload
       try {
@@ -1085,34 +1448,54 @@ export function VaultProvider({
         )
       }
       if (sessionRef.current !== cur) {
-        throw new VaultClientError("Vault is locked.")
+        throw new VaultLockedError()
       }
-      await commitPayload(() => restoredPayload)
+      await commitPayload(() => ({ ...restoredPayload }))
     },
-    [commitPayload, lockVault]
+    [commitPayload, settleRefusal]
   )
 
-  const buildEncryptedBackupJson = React.useCallback(() => {
+  /** The server's latest version as a file, or this page's when it is silent. */
+  const exportBackup = React.useCallback(async () => {
     const cur = sessionRef.current
     if (!cur) return null
-    return JSON.stringify(
+    let held = cur
+    const look = await lookAtServer(cur)
+    if (sessionRef.current !== cur) return null
+    if (look.kind === "replaced") {
+      lockReplaced(null, look.status)
+      return null
+    }
+    let latest = look.kind === "same"
+    if (look.kind === "newer" || look.kind === "ours") {
+      try {
+        held = look.kind === "ours" ? look.session : await fetchLatest(cur)
+        latest = true
+      } catch {
+        // Not to be had: the file holds what this page has.
+      }
+      if (sessionRef.current !== cur) return null
+      if (latest && (look.kind === "ours" || !hasUnsaved())) adopt(held)
+    }
+    const json = JSON.stringify(
       {
         format: "noblephox-vault-backup-v1",
         exported_at: new Date().toISOString(),
-        version: cur.meta.version,
-        kdf_salt: cur.meta.kdf_salt,
-        kdf_params: cur.meta.kdf_params,
-        encrypted_blob: cur.encryptedBlob,
+        version: held.meta.version,
+        kdf_salt: held.meta.kdf_salt,
+        kdf_params: held.meta.kdf_params,
+        encrypted_blob: held.encryptedBlob,
       },
       null,
       2
     )
-  }, [])
+    return { json, version: held.meta.version, latest }
+  }, [adopt, fetchLatest, lockReplaced, lookAtServer])
 
   const importEncryptedBackup = React.useCallback(
     async (backupJson: string, backupPassphrase: string) => {
       const cur = sessionRef.current
-      if (!cur) throw new VaultClientError("Vault is locked.")
+      if (!cur) throw new VaultLockedError()
       if (backupJson.length > MAX_BACKUP_CHARS) {
         throw new VaultClientError("Backup file exceeds the 16 MiB size limit.")
       }
@@ -1148,7 +1531,7 @@ export function VaultProvider({
         validKdfParams
       )
       if (sessionRef.current !== cur) {
-        throw new VaultClientError("Vault is locked.")
+        throw new VaultLockedError()
       }
       let importedPayload: VaultPayload
       try {
@@ -1164,9 +1547,9 @@ export function VaultProvider({
         )
       }
       if (sessionRef.current !== cur) {
-        throw new VaultClientError("Vault is locked.")
+        throw new VaultLockedError()
       }
-      await commitPayload(() => importedPayload)
+      await commitPayload(() => ({ ...importedPayload }))
       return {
         credentials: importedPayload.credentials.length,
         totps: importedPayload.totps.length,
@@ -1182,6 +1565,8 @@ export function VaultProvider({
       statusError,
       refreshStatus,
       unlocked: session !== null,
+      isUnlocked,
+      lostWork,
       lockedReason,
       lastAutoLockMinutes,
       clearLockedReason,
@@ -1194,13 +1579,15 @@ export function VaultProvider({
       lockVault,
       upsertCredential,
       deleteCredentials,
+      restoreCredential,
       upsertTotp,
       deleteTotps,
+      restoreTotp,
       updatePreferences,
       rekeyVault,
       resetVault,
       restoreRevision,
-      buildEncryptedBackupJson,
+      exportBackup,
       importEncryptedBackup,
     }),
     [
@@ -1209,6 +1596,8 @@ export function VaultProvider({
       statusError,
       refreshStatus,
       session,
+      isUnlocked,
+      lostWork,
       lockedReason,
       lastAutoLockMinutes,
       clearLockedReason,
@@ -1219,13 +1608,15 @@ export function VaultProvider({
       lockVault,
       upsertCredential,
       deleteCredentials,
+      restoreCredential,
       upsertTotp,
       deleteTotps,
+      restoreTotp,
       updatePreferences,
       rekeyVault,
       resetVault,
       restoreRevision,
-      buildEncryptedBackupJson,
+      exportBackup,
       importEncryptedBackup,
     ]
   )
