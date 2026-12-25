@@ -616,13 +616,13 @@ impl VaultDb {
                  FROM vault_state WHERE id = 1",
                 [],
             )?;
-            tx.execute(
-                "DELETE FROM vault_revisions WHERE id NOT IN (
-                    SELECT id FROM vault_revisions ORDER BY id DESC LIMIT ?1
-                )",
-                params![self.max_revisions as i64],
-            )?;
         }
+        tx.execute(
+            "DELETE FROM vault_revisions WHERE id NOT IN (
+                SELECT id FROM vault_revisions ORDER BY id DESC LIMIT ?1
+            )",
+            params![self.max_revisions as i64],
+        )?;
 
         let next_version = current_version + 1;
         let now_iso = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
@@ -1124,6 +1124,11 @@ pub(crate) mod tests {
         }
     }
 
+    fn versions(db: &VaultDb) -> Vec<i64> {
+        let vault = db.unlock(&proof(1)).unwrap();
+        vault.revisions.iter().map(|r| r.version).collect()
+    }
+
     #[test]
     fn wrong_proofs_count_even_when_they_cannot_be_written_down() {
         for (name, request) in GATED {
@@ -1167,6 +1172,24 @@ pub(crate) mod tests {
         assert!(matches!(refused, Err(ApiError::DiskFull(_))), "{refused:?}");
         let vault = db.unlock(&proof(1)).unwrap();
         assert_eq!((vault.version, vault.encrypted_blob), (1, blob(1)));
+    }
+
+    #[test]
+    fn only_the_latest_snapshots_are_kept_and_a_lower_limit_counts_from_the_next_save() {
+        let (db, path, _dir) = open(3);
+        create_vault(&db);
+        for v in 1..=5 {
+            db.update_blob(&proof(1), v, &blob(2)).unwrap();
+        }
+        assert_eq!(versions(&db), [5, 4, 3]);
+        drop(db);
+
+        // A mistyped limit costs nothing until something is saved.
+        let db = reopen(&path, 0);
+        assert_eq!(versions(&db), [5, 4, 3]);
+        let saved = db.update_blob(&proof(1), 6, &blob(2)).unwrap();
+        assert!(saved.revisions.is_empty());
+        assert!(versions(&db).is_empty());
     }
 
     /// How many pieces of `text` can be found in the database's files.
