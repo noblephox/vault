@@ -14,6 +14,12 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 /// Stands for standard output or standard input in place of a file name.
 const STDIO: &str = "-";
 
+/// How far a restore moves the version on. Pages that are open know the vault by its
+/// version, so a restored vault must not come back with one that a page has seen: the
+/// page would save over it. The gap is for the saves that nobody can count any more,
+/// because the database they were in is gone.
+const VERSION_GAP: i64 = 1000;
+
 /// What a backup holds, in words for the person who runs the command.
 type Summary = String;
 
@@ -66,6 +72,7 @@ pub fn restore(db_path: &Path, source: &Path) -> Result<Summary, String> {
         "this is not a backup of the Vault server (a file exported in Settings is imported there)"
     })?;
     let summary = check(&copy)?;
+    let version = move_version_on(&copy, &live).map_err(damaged)?;
     copy_over(&copy, &mut live).map_err(|e| {
         damaged(format!(
             "could not replace the vault in {}: {e}",
@@ -74,7 +81,9 @@ pub fn restore(db_path: &Path, source: &Path) -> Result<Summary, String> {
     })?;
     // The replaced vault should not stay in the WAL file. The restore is done either way.
     let _ = live.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
-    Ok(summary)
+    Ok(format!(
+        "{summary}. Its version is now {version}, so that open pages notice the restore"
+    ))
 }
 
 /// Opens a database that must be there already: a wrong path must not make an empty one.
@@ -134,6 +143,21 @@ fn check(conn: &Connection) -> Result<Summary, String> {
     Ok(format!(
         "vault version {version}, saved {saved}, snapshots: {snapshots}"
     ))
+}
+
+/// Gives the vault in `copy` a version above its own and above the one in `live`.
+fn move_version_on(copy: &Connection, live: &Connection) -> Result<i64, String> {
+    let read = "SELECT version FROM vault_state WHERE id = 1";
+    let replaced: Option<i64> = live
+        .query_row(read, [], |r| r.get(0))
+        .optional()
+        .map_err(|e| format!("could not read the present vault: {e}"))?;
+    copy.query_row(
+        "UPDATE vault_state SET version = MAX(version, ?1) + ?2 WHERE id = 1 RETURNING version",
+        params![replaced.unwrap_or(0), VERSION_GAP],
+        |r| r.get(0),
+    )
+    .map_err(|e| format!("could not prepare the backup: {e}"))
 }
 
 /// Replaces everything in `to` in one transaction. A running server sees the new vault at once.
@@ -218,6 +242,7 @@ mod tests {
     use super::*;
     use crate::db::VaultDb;
     use crate::db::tests::{blob, create_vault, open, proof};
+    use crate::error::ApiError;
 
     #[cfg(unix)]
     #[test]
@@ -242,8 +267,38 @@ mod tests {
         let after_restart = VaultDb::open(&path, 1024 * 1024, 3, 600, true).unwrap();
         for db in [&db, &after_restart] {
             let vault = db.unlock(&proof(1)).unwrap();
-            assert_eq!((vault.version, vault.encrypted_blob), (2, blob(2)));
+            assert_eq!(vault.encrypted_blob, blob(2));
             assert_eq!(vault.revisions.len(), 1);
+        }
+    }
+
+    #[test]
+    fn a_page_from_before_a_restore_cannot_save_over_the_restored_vault() {
+        let (db, path, dir) = open(3);
+        create_vault(&db);
+        let file = dir.path().join("backup.db");
+        backup(&path, &file).unwrap();
+        // The open page saves once more: it knows version 2.
+        db.update_blob(&proof(1), 1, &blob(2)).unwrap();
+
+        // Into the same database, and into a new one after the old one was lost.
+        let (new_db, new_path, _dir) = open(3);
+        for (db, path) in [(&db, &path), (&new_db, &new_path)] {
+            let summary = restore(path, &file).unwrap();
+            assert!(summary.starts_with("vault version 1, saved "), "{summary}");
+            let restored = db.unlock(&proof(1)).unwrap().version;
+            assert!(summary.contains(&format!("now {restored},")), "{summary}");
+            for saves in 0..3 {
+                assert!(matches!(
+                    db.update_blob(&proof(1), 2, &blob(9)),
+                    Err(ApiError::Conflict(_))
+                ));
+                db.update_blob(&proof(1), restored + saves, &blob(3))
+                    .unwrap();
+            }
+            // The same backup again: another version than the first time.
+            restore(path, &file).unwrap();
+            assert!(db.unlock(&proof(1)).unwrap().version > restored + 3);
         }
     }
 

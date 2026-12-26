@@ -122,6 +122,8 @@ sudo docker compose -f /opt/vault/docker-compose.yml up -d
 
 # --binary
 sudo systemctl stop vault-server
+After a restore the vault's version number is 1000 higher than before. So a page that was still open cannot save over the restored vault: it says that the vault was changed somewhere else.
+
 sudo rm -f /var/lib/vault/vault.db /var/lib/vault/vault.db-wal /var/lib/vault/vault.db-shm
 sudo systemctl start vault-server
 ```
