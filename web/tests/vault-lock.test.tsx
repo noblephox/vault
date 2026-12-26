@@ -121,6 +121,28 @@ describe("the idle lock and unsaved text (G6)", () => {
     expect(page()).not.toMatch(/Draftword|locks soon/)
   })
 
+  it("locks in time when the clock is set back, and at once when it jumps ahead", async () => {
+    const DAY = 24 * 60 * MINUTE
+    const { vault, unlock } = await unlocked(fakeServer(), <p>open</p>)
+    const jump = async (ms: number) => {
+      vi.setSystemTime(Date.now() + ms)
+      act(() => void window.dispatchEvent(new Event("focus")))
+      await pass(0)
+    }
+    await pass(5 * MINUTE)
+    await jump(-DAY)
+    await pass(9 * MINUTE)
+    expect(vault().unlocked).toBe(true)
+    await jump(-DAY)
+    await pass(1.1 * MINUTE)
+    expect(vault().unlocked).toBe(false)
+
+    await unlock()
+    await jump(-DAY)
+    await jump(16 * MINUTE)
+    expect(vault().unlocked).toBe(false)
+  })
+
   it("says nothing of the kind when nothing was typed", async () => {
     render(<Toaster />)
     const { vault } = await unlocked(fakeServer(), <p>open</p>, <VaultGate />)

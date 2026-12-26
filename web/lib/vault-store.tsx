@@ -464,12 +464,13 @@ export function VaultProvider({
   const unlocked = session !== null
 
   // Idle auto-lock timer driven by decrypted vault preferences.
-  // Tracks wall-clock lastActivity so laptop sleep or backgrounded tabs lock
-  // immediately on wake/visibility instead of resetting the countdown.
+  // Two clocks, and the one that moved more counts: the page's own may stand
+  // still while a laptop sleeps, and the wall clock may be set back.
   const autoLockMinutes = session?.payload.settings.auto_lock_minutes ?? 0
-  const lastActivityRef = React.useRef(0)
+  const idleRef = React.useRef({ ms: 0, wall: 0, page: 0 })
   React.useEffect(() => {
-    if (unlocked) lastActivityRef.current = Date.now()
+    if (unlocked)
+      idleRef.current = { ms: 0, wall: Date.now(), page: performance.now() }
   }, [unlocked])
   React.useEffect(() => {
     if (!unlocked || autoLockMinutes <= 0) return
@@ -493,7 +494,7 @@ export function VaultProvider({
     }
 
     const checkOrReschedule = () => {
-      const left = timeoutMs - (Date.now() - lastActivityRef.current)
+      const left = timeoutMs - idleMs()
       if (left <= 0) {
         lockVault("idle")
         return
@@ -505,8 +506,8 @@ export function VaultProvider({
     }
 
     const bump = () => {
-      if (Date.now() - lastActivityRef.current < timeoutMs) {
-        lastActivityRef.current = Date.now()
+      if (idleMs() < timeoutMs) {
+        idleRef.current.ms = 0
         if (warning) toast.close(warning)
         warning = null
       }
@@ -544,6 +545,16 @@ export function VaultProvider({
       const validKdfParams = validateKdfParams(kdfParams)
       const { gate_seed } = await vaultApi.challenge()
       const validGateSeed = validateGateSeed(gate_seed)
+    /** The idle time up to now, counted on from the last look at the clocks. */
+    const idleMs = () => {
+      const last = idleRef.current
+      const wall = Date.now()
+      const page = performance.now()
+      const ms = last.ms + Math.max(0, wall - last.wall, page - last.page)
+      idleRef.current = { ms, wall, page }
+      return ms
+    }
+
       const kdfSalt = generateSaltB64()
       const { encKey, gateKey, durationMs } = await deriveVaultKeys(
         passphrase,
