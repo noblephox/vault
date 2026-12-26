@@ -11,6 +11,8 @@ use std::time::Duration;
 use rusqlite::backup::{Backup, StepResult};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 
+use crate::db::{explain, keep_wal_files};
+
 /// Stands for standard output or standard input in place of a file name.
 const STDIO: &str = "-";
 
@@ -25,7 +27,7 @@ type Summary = String;
 
 /// Writes the vault in `db_path` to the new file `target`, or to standard output for `-`.
 pub fn backup(db_path: &Path, target: &Path) -> Result<Summary, String> {
-    let conn = open_existing(db_path)?;
+    let conn = open_live(db_path)?;
     if target != Path::new(STDIO) {
         let mut file = NewFile::create(target.to_path_buf())?;
         let summary = write_copy(&conn, &file)?;
@@ -52,7 +54,7 @@ pub fn restore(db_path: &Path, source: &Path) -> Result<Summary, String> {
     let damaged = |e: String| {
         format!("{e}. If the present database is damaged, see 'Backup and Restore' in the README")
     };
-    let mut live = open_existing(db_path).map_err(damaged)?;
+    let mut live = open_live(db_path).map_err(damaged)?;
 
     let mut input: Box<dyn Read> = if source == Path::new(STDIO) {
         if io::stdin().is_terminal() {
@@ -94,7 +96,23 @@ fn open_existing(path: &Path) -> Result<Connection, String> {
         conn.execute_batch("PRAGMA synchronous = FULL; PRAGMA secure_delete = ON;")?;
         Ok::<_, rusqlite::Error>(conn)
     };
-    open().map_err(|e| format!("could not open the database {}: {e}", path.display()))
+    open().map_err(|e| {
+        format!(
+            "could not open the database {}: {}",
+            path.display(),
+            explain(&e)
+        )
+    })
+}
+
+/// Opens the server's own database. When the server is stopped, this is the last to close it,
+/// so it leaves the WAL file there as the server does, and empties it as the server would.
+fn open_live(path: &Path) -> Result<Connection, String> {
+    let conn = open_existing(path)?;
+    keep_wal_files(&conn)
+        .and_then(|()| conn.execute_batch("PRAGMA journal_size_limit = 0;"))
+        .map_err(|e| format!("could not open the database {}: {e}", path.display()))?;
+    Ok(conn)
 }
 
 fn write_copy(conn: &Connection, file: &NewFile) -> Result<Summary, String> {
@@ -103,7 +121,7 @@ fn write_copy(conn: &Connection, file: &NewFile) -> Result<Summary, String> {
         .to_str()
         .ok_or("the file name must be valid UTF-8")?;
     conn.execute("VACUUM INTO ?1", params![name])
-        .map_err(|e| format!("could not write the backup: {e}"))?;
+        .map_err(|e| format!("could not write the backup: {}", explain(&e)))?;
     let summary = check(&open_existing(&file.path)?)?;
     file.handle
         .sync_all()
@@ -135,7 +153,7 @@ fn check(conn: &Connection) -> Result<Summary, String> {
         Ok::<_, rusqlite::Error>((state, snapshots, vault))
     };
     let (state, snapshots, vault) =
-        read().map_err(|e| format!("this is not a whole Vault database: {e}"))?;
+        read().map_err(|e| format!("this is not a whole Vault database: {}", explain(&e)))?;
     if state != "ok" {
         return Err(format!("the database is damaged: {state}"));
     }
@@ -151,19 +169,19 @@ fn move_version_on(copy: &Connection, live: &Connection) -> Result<i64, String> 
     let replaced: Option<i64> = live
         .query_row(read, [], |r| r.get(0))
         .optional()
-        .map_err(|e| format!("could not read the present vault: {e}"))?;
+        .map_err(|e| format!("could not read the present vault: {}", explain(&e)))?;
     copy.query_row(
         "UPDATE vault_state SET version = MAX(version, ?1) + ?2 WHERE id = 1 RETURNING version",
         params![replaced.unwrap_or(0), VERSION_GAP],
         |r| r.get(0),
     )
-    .map_err(|e| format!("could not prepare the backup: {e}"))
+    .map_err(|e| format!("could not prepare the backup: {}", explain(&e)))
 }
 
 /// Replaces everything in `to` in one transaction. A running server sees the new vault at once.
 fn copy_over(from: &Connection, to: &mut Connection) -> Result<(), String> {
-    let copy = Backup::new(from, to).map_err(|e| e.to_string())?;
-    match copy.step(-1).map_err(|e| e.to_string())? {
+    let copy = Backup::new(from, to).map_err(|e| explain(&e))?;
+    match copy.step(-1).map_err(|e| explain(&e))? {
         StepResult::Done => Ok(()),
         _ => Err("the database is busy; try again".to_string()),
     }
@@ -241,7 +259,7 @@ impl Drop for NewFile {
 mod tests {
     use super::*;
     use crate::db::VaultDb;
-    use crate::db::tests::{blob, create_vault, open, proof};
+    use crate::db::tests::{blob, create_vault, open, proof, wal_len};
     use crate::error::ApiError;
 
     #[cfg(unix)]
@@ -270,6 +288,16 @@ mod tests {
             assert_eq!(vault.encrypted_blob, blob(2));
             assert_eq!(vault.revisions.len(), 1);
         }
+    }
+
+    #[test]
+    fn a_backup_of_a_stopped_server_leaves_the_wal_files_and_empties_them() {
+        let (db, path, dir) = open(3);
+        create_vault(&db);
+        drop(db);
+        assert!(wal_len(&path) > 0);
+        backup(&path, &dir.path().join("backup.db")).unwrap();
+        assert_eq!(wal_len(&path), 0);
     }
 
     #[test]

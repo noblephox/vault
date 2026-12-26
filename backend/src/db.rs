@@ -3,7 +3,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use chrono::{SecondsFormat, Utc};
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{
+    Connection, ErrorCode, FileControl, MAIN_DB, OptionalExtension, Transaction,
+    TransactionBehavior, params,
+};
 use serde::Serialize;
 
 use crate::error::ApiError;
@@ -185,6 +188,7 @@ impl VaultDb {
 
         let conn = Connection::open(path)
             .map_err(|e| format!("failed to open sqlite db {}: {e}", path.display()))?;
+        keep_wal_files(&conn).map_err(|e| format!("failed to set up sqlite: {e}"))?;
 
         conn.execute_batch(
             r#"
@@ -231,7 +235,7 @@ impl VaultDb {
             VALUES (1, 0, 0);
             "#,
         )
-        .map_err(|e| format!("failed to initialize sqlite schema: {e}"))?;
+        .map_err(|e| format!("failed to initialize sqlite schema: {}", explain(&e)))?;
 
         #[cfg(unix)]
         {
@@ -990,6 +994,23 @@ fn write_gate(tx: &Transaction<'_>, state: GateState) -> rusqlite::Result<()> {
     Ok(())
 }
 
+/// Leaves the `-wal` and `-shm` files where they are when the database is closed. To make
+/// them anew takes room, so on a full disk the next start would fail.
+pub(crate) fn keep_wal_files(conn: &Connection) -> rusqlite::Result<()> {
+    conn.file_control(Some(MAIN_DB), FileControl::PersistWal(&mut 1))
+}
+
+/// An error in words that name a full disk. SQLite calls it an "I/O error" when the
+/// room is missing for the `-shm` file.
+pub(crate) fn explain(e: &rusqlite::Error) -> String {
+    let cure = "free some space on the server, then try again";
+    match e.sqlite_error_code() {
+        Some(ErrorCode::DiskFull) => format!("the disk is full: {cure}"),
+        Some(ErrorCode::SystemIoFailure) => format!("{e}. The disk may be full: {cure}"),
+        _ => e.to_string(),
+    }
+}
+
 fn truncate_wal(conn: &Connection) -> Result<(), String> {
     let busy: i64 = conn
         .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))
@@ -1268,8 +1289,23 @@ pub(crate) mod tests {
         assert!(versions(&db).is_empty());
     }
 
+    pub(crate) fn wal_len(path: &Path) -> u64 {
+        assert!(path.with_extension("db-shm").exists());
+        path.with_extension("db-wal").metadata().unwrap().len()
+    }
+
+    #[test]
+    fn a_stop_leaves_the_wal_files_for_a_start_on_a_full_disk_and_empties_them() {
+        let (db, path, _dir) = open(3);
+        create_vault(&db);
+        assert!(wal_len(&path) > 0);
+        db.checkpoint_truncate();
+        drop(db);
+        assert_eq!(wal_len(&path), 0);
+    }
+
     /// How many pieces of `text` can be found in the database's files.
-    fn pieces_on_disk(path: &Path, text: &str) -> usize {
+    pub(crate) fn pieces_on_disk(path: &Path, text: &str) -> usize {
         let files: Vec<Vec<u8>> = ["", "-wal", "-shm"]
             .iter()
             .filter_map(|suffix| {
