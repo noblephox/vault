@@ -207,7 +207,7 @@ function TotpCard({
                 label: "Copy otpauth URI",
                 icon: QrCodeIcon,
                 disabled: invalidSecret,
-                hint: invalidSecret ? "Invalid Base32 secret" : undefined,
+                hint: invalidSecret ? "Invalid secret key" : undefined,
                 onSelect: () => {
                   void onCopy(buildOtpAuthUri(entry), "otpauth URI")
                 },
@@ -245,7 +245,7 @@ function TotpCard({
               )}
             >
               {invalidSecret
-                ? "Invalid secret"
+                ? "Invalid secret key"
                 : renderSplitCode(effectiveLive?.formatted, "gap-2")}
             </span>
             {!invalidSecret ? (
@@ -275,7 +275,7 @@ function TotpCard({
               effectiveLive
                 ? `${remaining}s remaining of ${entry.period}s`
                 : invalidSecret
-                  ? "Invalid Base32 secret"
+                  ? "Invalid secret key"
                   : "Calculating code"
             }
             className="h-0.5 w-full overflow-hidden bg-track"
@@ -314,7 +314,7 @@ function TotpCard({
               )}
             >
               {invalidSecret
-                ? "Edit key to fix"
+                ? "Edit it to fix"
                 : renderSplitCode(effectiveLive?.nextFormatted, "gap-1")}
             </span>
             <span className="flex size-7 shrink-0 items-center justify-center text-muted-foreground transition-colors group-hover/next:text-foreground">
@@ -436,7 +436,7 @@ export function AuthenticatorScreen() {
     try {
       await remove(target)
     } catch (caught) {
-      tellFailure(`Couldn’t delete "${nameOf(target)}"`, caught)
+      tellFailure(`Could not delete "${nameOf(target)}"`, caught)
     }
   }
 
@@ -459,7 +459,7 @@ export function AuthenticatorScreen() {
         actions={
           <Button onClick={openCreate}>
             <PlusIcon data-icon="inline-start" aria-hidden />
-            Add TOTP key
+            New one-time code
           </Button>
         }
       />
@@ -467,12 +467,12 @@ export function AuthenticatorScreen() {
       {totps.length === 0 ? (
         <EmptyState
           icon={ClockIcon}
-          title="No TOTP keys yet"
-          description="Add a Base32 secret or import an otpauth:// URI to generate live 2FA codes."
+          title="No one-time codes yet"
+          description="Add the secret key or the otpauth:// URI that a service gives you."
           action={
             <Button onClick={openCreate}>
               <PlusIcon data-icon="inline-start" aria-hidden />
-              Add TOTP key
+              New one-time code
             </Button>
           }
         />

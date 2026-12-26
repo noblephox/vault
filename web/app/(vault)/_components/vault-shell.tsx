@@ -85,7 +85,7 @@ export function VaultPaletteEffects() {
       },
       {
         id: "vault-new-totp",
-        label: "Add TOTP key",
+        label: "New one-time code",
         group: "Vault actions",
         icon: <PlusIcon aria-hidden />,
         keywords: ["add", "create", "2fa", "mfa", "totp", "otp", "authenticator"],
@@ -122,7 +122,7 @@ export function VaultPaletteEffects() {
   const totpsSearch = React.useMemo(
     () => ({
       id: "totps",
-      name: "TOTP keys",
+      name: "One-time codes",
       icon: <ClockIcon aria-hidden />,
       listHref: (q: string) => hrefShowing("/authenticator", { q }),
       search: async (q: string) => {

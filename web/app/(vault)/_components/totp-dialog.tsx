@@ -103,31 +103,31 @@ function parseTags(raw: string): string[] {
 const SPEC: FormSpec<TotpDraft> = {
   issuer: {
     label: "Issuer",
-    check: (v) => (!v.trim() ? "Issuer or service name is required." : null),
+    check: (v) => (!v.trim() ? "Enter an issuer" : null),
   },
   account: { label: "Account" },
   secret: {
-    label: "Base32 secret key",
+    label: "Secret key",
     check: (v) => {
-      if (!v.trim()) return "Base32 secret key is required."
+      if (!v.trim()) return "Enter the secret key"
+      if (/[^A-Z2-7]/.test(normalizeBase32Secret(v)))
+        return "Only the letters A to Z and the digits 2 to 7 are allowed"
       try {
         const bytes = decodeBase32(v)
         try {
           if (bytes.byteLength < 10) {
-            return "Secret must decode to at least 10 bytes (16 Base32 characters)."
+            return "The secret key is too short: it needs at least 16 characters"
           }
           return null
         } finally {
           bytes.fill(0)
         }
-      } catch (caught) {
-        return caught instanceof Error
-          ? caught.message
-          : "Enter a valid Base32 secret (A-Z, 2-7)."
+      } catch {
+        return "The secret key is not complete: a character is missing or too many"
       }
     },
     show: (_v, role) =>
-      role === "from" ? "current secret" : "updated secret",
+      role === "from" ? "current secret key" : "updated secret key",
   },
   algorithm: {
     label: "Algorithm",
@@ -140,7 +140,7 @@ const SPEC: FormSpec<TotpDraft> = {
   period: {
     label: "Period",
     check: (v) =>
-      v < 15 || v > 120 ? "Period must be between 15 and 120 seconds." : null,
+      v < 15 || v > 120 ? "Period must be between 15 and 120 seconds" : null,
     show: (v) => `${v}s`,
   },
   tags: { label: "Tags" },
@@ -347,7 +347,10 @@ export function TotpEditorDialog({
       })
     } catch (caught) {
       setUriError(
-        caught instanceof Error ? caught.message : "Could not parse URI."
+        // A line under a field ends without a full stop.
+        caught instanceof Error
+          ? caught.message.replace(/\.$/, "")
+          : "Could not read the URI"
       )
     }
   }
@@ -356,7 +359,7 @@ export function TotpEditorDialog({
     if (!form.draft.secret) return
     const ok = await copySecret(
       normalizeBase32Secret(form.draft.secret),
-      "Base32 secret"
+      "secret key"
     )
     if (!ok) return
     setCopiedSecret(true)
@@ -399,8 +402,7 @@ export function TotpEditorDialog({
       await onSave(data)
       form.saveAs(draft)
       toast.add({
-        title: entry ? "TOTP key updated" : "TOTP key saved",
-        description: "Encrypted and stored in vault.",
+        title: "Saved one-time code",
         type: "success",
       })
       onOpenChange(false)
@@ -479,7 +481,7 @@ export function TotpEditorDialog({
         <FieldError>{uriError}</FieldError>
       ) : (
         <FieldDescription>
-          Paste an otpauth://totp/... URI to auto-fill all fields immediately.
+          Paste it to fill in all the fields
         </FieldDescription>
       )}
     </Field>
@@ -529,13 +531,16 @@ export function TotpEditorDialog({
         >
           <DialogHeader>
             <DialogTitle>
-              {entry ? "Edit TOTP key" : "Add TOTP key"}
+              {entry ? "Edit one-time code" : "New one-time code"}
             </DialogTitle>
           </DialogHeader>
 
           <DialogBody>
             <FieldGroup>
-              <DialogError errors={form.otherErrors} />
+              <DialogError errors={form.otherErrors}>
+                {/* One reason in two sentences, not a list of two. */}
+                {form.otherErrors.join(" ") || undefined}
+              </DialogError>
               <ChangedElsewhere
                 fields={latest.changedOnBothSides}
                 deleted={deleted}
@@ -596,8 +601,8 @@ export function TotpEditorDialog({
                     invalid={invalid}
                     revealed={showSecret}
                     onRevealedChange={setShowSecret}
-                    showLabel="Show Base32 secret"
-                    hideLabel="Hide Base32 secret"
+                    showLabel="Show secret key"
+                    hideLabel="Hide secret key"
                     value={value}
                     onChange={onChange}
                     endAddon={
@@ -609,7 +614,7 @@ export function TotpEditorDialog({
                               type="button"
                               size="icon-xs"
                               disabled={saving || !value.trim()}
-                              aria-label="Copy Base32 secret"
+                              aria-label="Copy secret key"
                               onClick={() => void handleCopyDraftSecret()}
                             >
                               <span
@@ -638,7 +643,7 @@ export function TotpEditorDialog({
                           }
                         />
                         <TooltipContent>
-                          {copiedSecret ? "Copied" : "Copy Base32 secret"}
+                          {copiedSecret ? "Copied" : "Copy secret key"}
                         </TooltipContent>
                       </Tooltip>
                     }
@@ -706,7 +711,7 @@ export function TotpEditorDialog({
                       </span>
                       <CopyButton
                         value={activePreview.code}
-                        label="preview TOTP code"
+                        label="preview code"
                         size="icon-xs"
                         onCopy={(val) => copySecret(val, "preview code")}
                       />
@@ -714,7 +719,7 @@ export function TotpEditorDialog({
                   </>
                 ) : (
                   <span className="text-xs text-muted-foreground">
-                    Enter a valid Base32 secret above to preview the live code.
+                    The code shows here once the secret key is right
                   </span>
                 )}
               </div>
@@ -796,7 +801,7 @@ export function TotpEditorDialog({
                       onChange={(e) => onChange(e.target.value)}
                     />
                     <span className="text-xs text-muted-foreground">
-                      Comma-separated labels
+                      Separate tags with commas
                     </span>
                     {suggestedTags.length > 0 ? (
                       <div className="flex flex-wrap items-center gap-1.5 pt-0.5 pointer-coarse:gap-x-2 pointer-coarse:gap-y-4">
@@ -926,7 +931,7 @@ export function TotpEditorDialog({
               busy={saving}
               disabled={Boolean(entry && !form.dirty && !deleted)}
             >
-              {entry ? "Save changes" : "Save TOTP key"}
+              {entry ? "Save changes" : "Save one-time code"}
             </ActionButton>
           </DialogFooter>
         </form>
@@ -934,7 +939,7 @@ export function TotpEditorDialog({
           guard={closeGuard}
           description={
             saving
-              ? "Your changes are currently being encrypted and saved."
+              ? "Your changes are being saved."
               : undefined
           }
           changes={leaveChanges}
@@ -944,8 +949,8 @@ export function TotpEditorDialog({
             open={confirmDeleteOpen}
             onOpenChange={setConfirmDeleteOpen}
             title={`Delete "${labelWithAccount}"?`}
-            description="Removed TOTP keys can still be recovered from an encrypted server revision snapshot."
-            action="Delete TOTP key"
+            description="Older snapshots still hold it. You can restore one in Settings."
+            action="Delete one-time code"
             destructive
             onConfirm={async () => {
               await onDelete(entry)

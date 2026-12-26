@@ -18,13 +18,13 @@ const isConflict = (caught: unknown) =>
 export function useVaultNotices() {
   const { isUnlocked, reloadVault } = useVault()
 
-  /** "Vault updated elsewhere" with its way out; nothing for another error. */
+  /** "Vault changed somewhere else" with its way out; nothing for another error. */
   const tellConflict = React.useCallback(
     (caught: unknown) => {
       if (!isConflict(caught) || !isUnlocked()) return
       let reloading = false
       const id = toast.add({
-        title: "Vault updated elsewhere",
+        title: "Vault changed somewhere else",
         description: "Nothing was saved. Reload, then try again.",
         type: "error",
         timeout: 10_000,
@@ -37,7 +37,7 @@ export function useVaultNotices() {
             void reloadVault().catch((err: unknown) => {
               if (!isUnlocked()) return
               toast.add({
-                title: "Couldn’t reload vault",
+                title: "Could not reload the vault",
                 description: describeVaultError(err),
                 type: "error",
               })

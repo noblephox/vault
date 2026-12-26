@@ -87,12 +87,12 @@ function parseTags(raw: string): string[] {
 const SPEC: FormSpec<CredentialDraft> = {
   title: {
     label: "Title",
-    check: (v) => (!v.trim() ? "Title is required." : null),
+    check: (v) => (!v.trim() ? "Enter a title" : null),
   },
   username: { label: "Username or email" },
   password: {
     label: "Password",
-    check: (v) => (!v ? "Password is required." : null),
+    check: (v) => (!v ? "Enter a password" : null),
     show: (_v, role) =>
       role === "from" ? "current password" : "updated password",
   },
@@ -102,21 +102,21 @@ const SPEC: FormSpec<CredentialDraft> = {
       const trimmed = v.trim()
       if (!trimmed) return null
       if (/[\u0000-\u001f\u007f]/.test(trimmed)) {
-        return "URL must not contain control characters."
+        return "The URL holds characters that no address has"
       }
       try {
         const parsed = new URL(trimmed)
         if (!["http:", "https:"].includes(parsed.protocol)) {
-          return "URL must start with http:// or https://."
+          return "The URL must start with http:// or https://"
         }
         if (parsed.username || parsed.password) {
-          return "Do not embed credentials in the URL; use the Username and Password fields."
+          return "Leave the username and password out of the URL"
         }
       } catch {
-        return "Enter a valid URL starting with https://."
+        return "Enter a whole URL, starting with https://"
       }
       if (!safeExternalUrl(trimmed)) {
-        return "Enter a valid URL starting with https://."
+        return "Enter a whole URL, starting with https://"
       }
       return null
     },
@@ -335,8 +335,7 @@ export function CredentialEditorDialog({
       await onSave(data)
       form.saveAs(draft)
       toast.add({
-        title: entry ? "Credential updated" : "Credential saved",
-        description: "Encrypted and stored in vault.",
+        title: "Saved credential",
         type: "success",
       })
       onOpenChange(false)
@@ -395,7 +394,10 @@ export function CredentialEditorDialog({
 
           <DialogBody>
             <FieldGroup>
-              <DialogError errors={form.otherErrors} />
+              <DialogError errors={form.otherErrors}>
+                {/* One reason in two sentences, not a list of two. */}
+                {form.otherErrors.join(" ") || undefined}
+              </DialogError>
               <ChangedElsewhere
                 fields={latest.changedOnBothSides}
                 deleted={deleted}
@@ -436,11 +438,12 @@ export function CredentialEditorDialog({
 
               <FormField form={form} name="password" id={`${id}-password`}>
                 {({ id: fieldId, value, onChange, invalid }) => (
-                  <div className="grid gap-1.5">
-                    <div className="flex flex-wrap items-center gap-1.5 sm:flex-nowrap">
+                  <div className="@container/password grid gap-1.5">
+                    {/* On a phone the buttons go under the field, so a new
+                        password shows whole. */}
+                    <div className="grid grid-cols-1 gap-1.5 @[26rem]/password:grid-cols-[minmax(0,1fr)_auto]">
                       <PasswordInput
                         id={fieldId}
-                        className="min-w-44 flex-1"
                         autoComplete="new-password"
                         mono
                         busy={saving}
@@ -614,22 +617,25 @@ export function CredentialEditorDialog({
                         </Popover>
                       </div>
                     </div>
-                    {/* Reserved fixed height prevents a 26px layout jump on first keystroke */}
-                    <div className="flex min-h-5 items-center justify-between gap-2">
-                      {hasPassword ? (
-                        <>
-                          <StatusBadge look={strengthLook} size="compact" />
-                          <span className="text-xs text-muted-foreground tabular-nums">
-                            {value.length} chars · ~{passwordStrength.entropyBits}{" "}
-                            bits
+                    {/* As high with the hint as with the strength, so the first
+                        letter moves nothing. An error takes its place. */}
+                    {hasPassword || !invalid ? (
+                      <div className="flex min-h-5 items-center justify-between gap-2">
+                        {hasPassword ? (
+                          <>
+                            <StatusBadge look={strengthLook} size="compact" />
+                            <span className="text-xs text-muted-foreground tabular-nums">
+                              {value.length} chars · ~
+                              {passwordStrength.entropyBits} bits
+                            </span>
+                          </>
+                        ) : (
+                          <span className="text-xs text-muted-foreground">
+                            Use Generate or enter a password
                           </span>
-                        </>
-                      ) : (
-                        <span className="text-xs text-muted-foreground">
-                          Use Generate or enter a password
-                        </span>
-                      )}
-                    </div>
+                        )}
+                      </div>
+                    ) : null}
                   </div>
                 )}
               </FormField>
@@ -669,7 +675,7 @@ export function CredentialEditorDialog({
                       onChange={(e) => onChange(e.target.value)}
                     />
                     <span className="text-xs text-muted-foreground">
-                      Comma-separated labels
+                      Separate tags with commas
                     </span>
                     {suggestedTags.length > 0 ? (
                       <div className="flex flex-wrap items-center gap-1.5 pt-0.5 pointer-coarse:gap-x-2 pointer-coarse:gap-y-4">
@@ -745,7 +751,7 @@ export function CredentialEditorDialog({
           guard={closeGuard}
           description={
             saving
-              ? "Your changes are currently being encrypted and saved."
+              ? "Your changes are being saved."
               : undefined
           }
           changes={form.changes.map((c) => c.label)}
@@ -755,7 +761,7 @@ export function CredentialEditorDialog({
             open={confirmDeleteOpen}
             onOpenChange={setConfirmDeleteOpen}
             title={`Delete "${entry.title}"?`}
-            description="Removed credentials can still be recovered from an encrypted server revision snapshot."
+            description="Older snapshots still hold it. You can restore one in Settings."
             action="Delete credential"
             destructive
             onConfirm={async () => {

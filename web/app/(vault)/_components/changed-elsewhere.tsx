@@ -23,7 +23,8 @@ export function ChangedElsewhere({
 
   if (!what) return null
   return (
-    <Alert variant="warn" ref={ref}>
+    // Shaped like the DialogError it can stand under.
+    <Alert variant="warn" ref={ref} className="gap-x-2 rounded-lg px-3 py-2">
       <AlertTriangleIcon aria-hidden />
       <AlertTitle>
         {deleted

@@ -232,7 +232,7 @@ export function useSecretCopy() {
         await navigator.clipboard.writeText(value)
       } catch {
         toast.add({
-          title: `Couldn’t copy ${label}`,
+          title: `Could not copy ${label}`,
           description: "Clipboard permission was denied or unavailable.",
           type: "error",
         })

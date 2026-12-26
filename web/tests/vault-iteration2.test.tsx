@@ -655,10 +655,10 @@ describe("Iteration 2: dialogs, SettingsScreen, AuthenticatorScreen & OverviewSc
     fireEvent.change(screen.getByLabelText(/^Issuer/i), {
       target: { value: "GitHub" },
     })
-    fireEvent.change(screen.getByLabelText(/^Base32 secret key/i), {
+    fireEvent.change(screen.getByLabelText(/^Secret key/i), {
       target: { value: "JBSWY3DPEHPK3PXP" },
     })
-    fireEvent.click(screen.getByRole("button", { name: /Save TOTP key/i }))
+    fireEvent.click(screen.getByRole("button", { name: /Save one-time code/i }))
 
     await waitFor(() => {
       expect(onSave).toHaveBeenCalledTimes(1)
@@ -749,7 +749,7 @@ describe("Iteration 2: dialogs, SettingsScreen, AuthenticatorScreen & OverviewSc
       await vaultCtx.unlockVault("master-pass-123")
     })
 
-    // 1. Preferences 409 -> "Vault updated elsewhere" toast with "Reload latest"
+    // 1. Preferences 409 -> "Vault changed somewhere else" toast with "Reload latest"
     vi.spyOn(vaultApi, "update").mockRejectedValueOnce(
       new ApiError(409, "Version conflict")
     )
@@ -760,7 +760,7 @@ describe("Iteration 2: dialogs, SettingsScreen, AuthenticatorScreen & OverviewSc
     await waitFor(() => {
       expect(toastAddSpy).toHaveBeenCalledWith(
         expect.objectContaining({
-          title: "Vault updated elsewhere",
+          title: "Vault changed somewhere else",
           actionProps: expect.objectContaining({ children: "Reload latest" }),
         })
       )
@@ -790,7 +790,7 @@ describe("Iteration 2: dialogs, SettingsScreen, AuthenticatorScreen & OverviewSc
     })
     expect(document.activeElement).toBe(curPassInput)
 
-    // 3. Rekey 409 -> "Vault updated elsewhere" toast
+    // 3. Rekey 409 -> "Vault changed somewhere else" toast
     const rotateBtn = screen.getByRole("button", { name: /Rotate passphrase/i })
     await waitFor(() => {
       expect(rotateBtn).not.toHaveAttribute("aria-busy")
@@ -802,11 +802,11 @@ describe("Iteration 2: dialogs, SettingsScreen, AuthenticatorScreen & OverviewSc
     fireEvent.click(rotateBtn)
     await waitFor(() => {
       expect(toastAddSpy).toHaveBeenCalledWith(
-        expect.objectContaining({ title: "Vault updated elsewhere" })
+        expect.objectContaining({ title: "Vault changed somewhere else" })
       )
     })
 
-    // 4. Revision restore 409 -> "Vault updated elsewhere" toast
+    // 4. Revision restore 409 -> "Vault changed somewhere else" toast
     toastAddSpy.mockClear()
     vi.spyOn(vaultApi, "fetchRevision").mockResolvedValueOnce({
       id: 7,
@@ -822,7 +822,7 @@ describe("Iteration 2: dialogs, SettingsScreen, AuthenticatorScreen & OverviewSc
     fireEvent.click(screen.getByRole("button", { name: /Restore snapshot/i }))
     await waitFor(() => {
       expect(toastAddSpy).toHaveBeenCalledWith(
-        expect.objectContaining({ title: "Vault updated elsewhere" })
+        expect.objectContaining({ title: "Vault changed somewhere else" })
       )
     })
     const cancelRestoreBtn = screen.getByRole("button", { name: /^Cancel$/i })
@@ -939,7 +939,7 @@ describe("Iteration 2: dialogs, SettingsScreen, AuthenticatorScreen & OverviewSc
     })
     await waitFor(() => {
       expect(toastAddSpy).toHaveBeenCalledWith(
-        expect.objectContaining({ title: "Vault updated elsewhere" })
+        expect.objectContaining({ title: "Vault changed somewhere else" })
       )
     })
 
@@ -1068,7 +1068,7 @@ describe("Iteration 2: dialogs, SettingsScreen, AuthenticatorScreen & OverviewSc
     expect(screen.getByText("Each has a password")).toBeInTheDocument()
 
     // AuthenticatorScreen invalid secret card: copy buttons disabled & meter at 0
-    expect(screen.getByText("Invalid secret")).toBeInTheDocument()
+    expect(screen.getByText("Invalid secret key")).toBeInTheDocument()
     expect(
       screen.getByRole("button", { name: /Copy BrokenApp \(ops\) code/i })
     ).toBeDisabled()

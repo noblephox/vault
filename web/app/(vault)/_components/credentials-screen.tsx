@@ -493,7 +493,7 @@ export function CredentialsScreen() {
     try {
       await remove(target)
     } catch (caught) {
-      tellFailure(`Couldn’t delete "${nameOf(target)}"`, caught)
+      tellFailure(`Could not delete "${nameOf(target)}"`, caught)
     }
   }
 
@@ -525,7 +525,7 @@ export function CredentialsScreen() {
         <EmptyState
           icon={KeyRoundIcon}
           title="No credentials yet"
-          description="Add your first encrypted login or secret to the vault."
+          description="Add your first login."
           action={
             <Button onClick={openCreate}>
               <PlusIcon data-icon="inline-start" aria-hidden />

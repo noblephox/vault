@@ -58,7 +58,7 @@ describe("a save without an answer (T5)", () => {
     type("Password", "pw-1234567")
     server.faults.push("answer-lost")
     await press("Save credential")
-    await reads("Credential saved")
+    await reads("Saved credential")
     expect(server.payload.credentials).toHaveLength(1)
     expect(page()).not.toMatch(/elsewhere|not known/)
   })
@@ -87,11 +87,11 @@ describe("a save without an answer (T5)", () => {
     type(/^Notes/, "typed later")
     server.down = false
     await press("Save credential")
-    await reads("Credential saved")
+    await reads("Saved credential")
     expect(server.payload.credentials).toMatchObject([
       { title: "Lost1", notes: "typed later" },
     ])
-    expect(page()).not.toMatch(/updated elsewhere/i)
+    expect(page()).not.toMatch(/vault changed/i)
   })
 
   it("says so when the server never got it, and keeps the text", async () => {
@@ -120,7 +120,7 @@ describe("a save without an answer (T5)", () => {
     // The server has said it all: nothing is asked.
     expect(server.calls.at(-1)).toBe("update")
     await press("Save changes")
-    await reads("Credential updated")
+    await reads("Saved credential")
     expect(server.payload.credentials[0].notes).toBe("long typed text")
   })
 
@@ -154,7 +154,7 @@ describe("a 401 while saving (T3, S8)", () => {
     expect(screen.getByLabelText(/^Notes/)).toHaveValue("long typed text")
     server.signedOut = false
     await press("Save changes")
-    await reads("Credential updated")
+    await reads("Saved credential")
     expect(server.payload.credentials[0].notes).toBe("long typed text")
   })
 
@@ -169,7 +169,7 @@ describe("a 401 while saving (T3, S8)", () => {
     expect(page()).not.toMatch(/The passphrase was changed/)
     expect(screen.getByLabelText(/^Notes/)).toHaveValue("long typed text")
     await press("Save changes")
-    await reads("Credential updated")
+    await reads("Saved credential")
   })
 
   it("locks with the reason when the passphrase was changed elsewhere", async () => {
@@ -282,14 +282,14 @@ describe("two browsers (T2)", () => {
       credentials: [{ ...now.credentials[0], password: "changed-by-A" }],
     }))
     await press("Save changes")
-    await reads("Vault updated elsewhere")
+    await reads("Vault changed somewhere else")
     await press("Reload latest")
     await waitFor(() =>
       expect(screen.getByLabelText("Password")).toHaveValue("changed-by-A")
     )
     expect(screen.queryByText(/changed somewhere else/)).toBeNull()
     await press("Save changes")
-    await reads("Credential updated")
+    await reads("Saved credential")
     expect(server.payload.credentials[0]).toMatchObject({
       password: "changed-by-A",
       notes: "from B",
@@ -305,12 +305,12 @@ describe("two browsers (T2)", () => {
       totps: [{ ...now.totps[0], notes: "theirs", period: 60 }],
     }))
     await press("Save changes")
-    await reads("Vault updated elsewhere")
+    await reads("Vault changed somewhere else")
     await press("Reload latest")
     await reads("Also changed somewhere else: Notes")
     expect(screen.getByLabelText(/^Notes/)).toHaveValue("mine")
     await press("Save changes")
-    await reads("TOTP key updated")
+    await reads("Saved one-time code")
     expect(server.payload.totps[0]).toMatchObject({ notes: "mine", period: 60 })
   })
 
@@ -321,11 +321,11 @@ describe("two browsers (T2)", () => {
     type(/^Notes/, "mine")
     server.elsewhere(() => ({ credentials: [] }))
     await press("Save changes")
-    await reads("Vault updated elsewhere")
+    await reads("Vault changed somewhere else")
     await press("Reload latest")
     await reads("Deleted somewhere else")
     await press("Save changes")
-    await reads("Credential updated")
+    await reads("Saved credential")
     expect(server.payload.credentials).toMatchObject([
       { id: "Airline", notes: "mine", password: "old-password-1" },
     ])
@@ -360,7 +360,7 @@ describe("Undo and late answers (E2, G5)", () => {
     await press("Undo")
     await reads('Could not restore "Airline"')
     await reads(/Try again to restore it in the latest version/)
-    expect(page()).not.toMatch(/Restored|updated elsewhere/)
+    expect(page()).not.toMatch(/Restored|Vault changed/)
     await press("Try again")
     await reads('Restored "Airline"')
     expect(server.payload.credentials.map((c) => c.id).sort()).toEqual([

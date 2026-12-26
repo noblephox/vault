@@ -193,3 +193,70 @@ describe("cards", () => {
     expect(hit.detail).toBe("8 digits \u00b7 60s")
   })
 })
+
+describe("dialogs", () => {
+  beforeEach(() => {
+    Element.prototype.scrollIntoView = vi.fn()
+  })
+
+  it("say what is wrong once, without a full stop", async () => {
+    await openPage(CredentialsScreen, {
+      credentials: [credential("GitHub")],
+    })
+    fireEvent.click(screen.getByRole("button", { name: "New credential" }))
+    const hint = "Use Generate or enter a password"
+    expect(screen.getByText(hint)).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: "Save credential" }))
+    await screen.findByText("Enter a title")
+    screen.getByText("Enter a password")
+    // The error stands in place of the hint.
+    expect(screen.queryByText(hint)).toBeNull()
+    const url = screen.getByLabelText(/^URL/)
+    for (const wrong of [
+      "nonsense",
+      "ftp://a.example",
+      "https://a:b@c.example",
+    ]) {
+      fireEvent.change(url, { target: { value: wrong } })
+      fireEvent.click(screen.getByRole("button", { name: "Save credential" }))
+      await waitFor(() => expect(url).toHaveAttribute("aria-invalid", "true"))
+      for (const error of document.querySelectorAll("[data-slot=field-error]"))
+        expect(error.textContent).not.toMatch(/\.$/)
+    }
+  })
+
+  it("word a wrong secret key plainly", async () => {
+    await openPage(AuthenticatorScreen, { totps: [totp("GitHub")] })
+    fireEvent.click(screen.getByRole("button", { name: "New one-time code" }))
+    const secret = await screen.findByLabelText(/^Secret key/)
+    for (const [typed, reason] of [
+      ["", "Enter the secret key"],
+      [
+        "JBSWY3DPEHPK3PX1",
+        "Only the letters A to Z and the digits 2 to 7 are allowed",
+      ],
+      [
+        "JBSWY3DP",
+        "The secret key is too short: it needs at least 16 characters",
+      ],
+      [
+        "JBSWY3DPEHPK3PXPA",
+        "The secret key is not complete: a character is missing or too many",
+      ],
+    ]) {
+      fireEvent.change(secret, { target: { value: typed } })
+      fireEvent.click(
+        screen.getByRole("button", { name: "Save one-time code" })
+      )
+      expect(await screen.findByText(reason)).toBeTruthy()
+    }
+    fireEvent.change(screen.getByLabelText(/^Import otpauth/), {
+      target: { value: "https://a.example" },
+    })
+    fireEvent.click(screen.getByRole("button", { name: "Parse" }))
+    const error = document.querySelector(
+      "[data-slot=field]:has([id$=-uri]) [data-slot=field-error]"
+    )
+    expect(error?.textContent).toMatch(/[^.]$/)
+  })
+})
