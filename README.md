@@ -16,7 +16,7 @@ Zero-knowledge encrypted credentials and TOTP vault with a Rust (`axum` + `rusql
 - **Strictly separate stores:**
   - **Credentials (`/credentials`):** Store logins, passwords (with built-in CSPRNG password generator), URLs, tags, and notes.
   - **Authenticator (`/authenticator`):** Store Base32 TOTP secrets (with `otpauth://totp/...` URI import and export) and generate live RFC 6238 verification codes (`SHA-1` / `SHA-256` / `SHA-512`, `6` or `8` digits, configurable period) with countdown progress bars.
-- **Encrypted backups & revisions:** Every save archives the previous encrypted blob as a server revision snapshot (restorable in Settings), plus manual `.encrypted.json` export and import.
+- **Encrypted backups and snapshots:** Every save keeps the version before it as an encrypted snapshot on the server (restorable in Settings; the latest 20 stay, `VAULT_MAX_REVISIONS`). A new passphrase deletes them. Plus manual `.encrypted.json` export and import.
 
 ## Architecture
 

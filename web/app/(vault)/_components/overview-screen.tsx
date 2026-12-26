@@ -163,7 +163,7 @@ export function OverviewScreen() {
         />
       </KpiCardGrid>
 
-      <Section title="Security posture" note="Computed locally in memory">
+      <Section title="Passwords and tags">
         {/* 2:3 ratio ensures right BarList clears its 28rem @md horizontal layout at 1440px */}
         <SplitRow ratio="2:3">
           <ChartCard
@@ -221,14 +221,14 @@ export function OverviewScreen() {
         <Facts
           items={[
             {
-              label: "Locks by itself",
+              label: "Lock",
               value:
                 auto_lock_minutes > 0
                   ? `After ${plural(auto_lock_minutes, "minute")}`
                   : "Never",
             },
             {
-              label: "Clipboard cleared",
+              label: "Clear clipboard",
               value:
                 clipboard_clear_seconds > 0
                   ? `After ${plural(clipboard_clear_seconds, "second")}`

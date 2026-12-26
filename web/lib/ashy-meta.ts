@@ -106,7 +106,7 @@ export type AshyMeta = {
 
 export const ashyMeta: AshyMeta = {
   productName: "Vault",
-  description: "Zero-knowledge encrypted credentials and TOTP vault.",
+  description: "Encrypted credentials and one-time codes.",
   numbers: { locale: "en-US", groupSeparator: null },
   operatorHeader: CANONICAL_OPERATOR_HEADER,
   auth: { mode: "public" },
