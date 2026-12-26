@@ -14,16 +14,12 @@ import {
 } from "lucide-react"
 
 import { ActionButton } from "@/components/kit/action-button"
-import { CappedList } from "@/components/kit/capped-list"
+import { FadeScroll } from "@/components/kit/capped-list"
 import { ConfirmDialog } from "@/components/kit/confirm-dialog"
 import { Definition, DefinitionList } from "@/components/kit/definition"
 import { Disclosure } from "@/components/kit/disclosure"
 import { DialogError } from "@/components/kit/form-errors"
-import {
-  FieldRow,
-  FormField,
-  FormGrid,
-} from "@/components/kit/form-layout"
+import { FieldRow, FormField, FormGrid } from "@/components/kit/form-layout"
 import { type FormSpec, useFormState } from "@/components/kit/form-state"
 import {
   LeaveGuardDialog,
@@ -63,16 +59,10 @@ import {
   FieldLabel,
 } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import {
-  Item,
-  ItemActions,
-  ItemContent,
-  ItemDescription,
-  ItemTitle,
-} from "@/components/ui/item"
 import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/ui/toast"
 import { ApiError, isSessionEnded } from "@/lib/api"
+import { cn } from "@/lib/utils"
 import {
   DEFAULT_KDF_PRESET,
   KDF_PRESETS,
@@ -87,19 +77,12 @@ import { useLatestRecord } from "@/lib/use-latest-record"
 import { samePassphrase } from "@/lib/crypto/passphrase-forms"
 import type { RevisionSummary } from "@/lib/vault-api"
 import { readBackup, refuseServerBackup } from "@/lib/vault-backup"
-import {
-  RekeyError,
-  VaultClientError,
-  rekeyNotDone,
-} from "@/lib/vault-answers"
+import { RekeyError, VaultClientError, rekeyNotDone } from "@/lib/vault-answers"
 import { describeVaultError, saveRefusal, useVault } from "@/lib/vault-store"
 
 import { ChangedElsewhere } from "./changed-elsewhere"
 import { PasswordInput } from "./password-input"
-import {
-  PassphraseMatchIndicator,
-  PasswordStrength,
-} from "./password-strength"
+import { PassphraseMatchIndicator, PasswordStrength } from "./password-strength"
 import { SaveRefused, isConflict } from "./save-refused"
 import { useVaultNotices } from "./use-vault-notices"
 
@@ -116,13 +99,11 @@ const toPrefsDraft = (prefs: VaultPreferences): PrefsDraft => ({
 const PREFS_SPEC: FormSpec<PrefsDraft> = {
   auto_lock_minutes: {
     label: "Lock after",
-    check: (v) =>
-      v < 0 || v > 240 ? "Use 0 to 240 minutes" : null,
+    check: (v) => (v < 0 || v > 240 ? "Use 0 to 240 minutes" : null),
   },
   clipboard_clear_seconds: {
     label: "Clear clipboard after",
-    check: (v) =>
-      v < 0 || v > 300 ? "Use 0 to 300 seconds" : null,
+    check: (v) => (v < 0 || v > 300 ? "Use 0 to 300 seconds" : null),
   },
 }
 
@@ -368,7 +349,9 @@ export function SettingsScreen() {
     // What the last try said stays until the next answer: nothing moves.
 
     if (!currentPass) {
-      setRekeyFieldErrors({ current: { text: "Enter your current passphrase" } })
+      setRekeyFieldErrors({
+        current: { text: "Enter your current passphrase" },
+      })
       curPassRef.current?.focus()
       return
     }
@@ -593,407 +576,424 @@ export function SettingsScreen() {
       />
 
       <CardStack>
-      <FormGrid
-        left={
-          <>
-            {/* Option A: Inline CardFooter Save/Discard eliminates idle 56px bottom FormBar */}
-            <form
-              method="dialog"
-              ref={prefsFormRef}
-              onSubmit={handleSavePreferences}
-              noValidate
-            >
+        <FormGrid
+          left={
+            <>
+              {/* Option A: Inline CardFooter Save/Discard eliminates idle 56px bottom FormBar */}
+              <form
+                method="dialog"
+                ref={prefsFormRef}
+                onSubmit={handleSavePreferences}
+                noValidate
+              >
+                <Card>
+                  <CardHeader>
+                    <CardTitle as="h2">Session and clipboard</CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <div className="grid gap-4">
+                      <SaveRefused
+                        reasons={prefsForm.otherErrors}
+                        conflict={prefsConflict}
+                      />
+                      <ChangedElsewhere
+                        fields={latestPrefs.changedOnBothSides}
+                      />
+                      <FieldRow>
+                        <FormField
+                          form={prefsForm}
+                          name="auto_lock_minutes"
+                          id={`${id}-autolock`}
+                          hint="0 never locks by itself"
+                        >
+                          {({ id: fieldId, value, onChange, invalid }) => (
+                            <NumberField
+                              id={fieldId}
+                              min={0}
+                              max={240}
+                              step={5}
+                              unit="min"
+                              disabled={prefsSaving}
+                              invalid={invalid}
+                              value={value}
+                              onValueChange={(val) => {
+                                if (typeof val === "number") onChange(val)
+                              }}
+                            />
+                          )}
+                        </FormField>
+
+                        <FormField
+                          form={prefsForm}
+                          name="clipboard_clear_seconds"
+                          id={`${id}-clip`}
+                          hint="0 never clears it"
+                        >
+                          {({ id: fieldId, value, onChange, invalid }) => (
+                            <NumberField
+                              id={fieldId}
+                              min={0}
+                              max={300}
+                              step={5}
+                              unit="s"
+                              disabled={prefsSaving}
+                              invalid={invalid}
+                              value={value}
+                              onValueChange={(val) => {
+                                if (typeof val === "number") onChange(val)
+                              }}
+                            />
+                          )}
+                        </FormField>
+                      </FieldRow>
+                    </div>
+                  </CardContent>
+                  <CardFooter className="justify-between gap-2">
+                    <span className="text-xs text-muted-foreground">
+                      {prefsForm.dirty ? "Unsaved changes" : "Saved in vault"}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      {prefsForm.dirty ? (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          disabled={prefsSaving}
+                          onClick={() => prefsForm.discard()}
+                        >
+                          Discard
+                        </Button>
+                      ) : null}
+                      <ActionButton
+                        type="submit"
+                        busy={prefsSaving}
+                        disabled={!prefsForm.dirty}
+                      >
+                        Save preferences
+                      </ActionButton>
+                    </div>
+                  </CardFooter>
+                </Card>
+              </form>
+
               <Card>
                 <CardHeader>
-                  <CardTitle as="h2">Session and clipboard</CardTitle>
+                  <CardTitle as="h2">Backups and snapshots</CardTitle>
+                  <CardDescription>
+                    A backup opens only with the passphrase you had when you
+                    made it.
+                  </CardDescription>
                 </CardHeader>
-                <CardContent>
-                  <div className="grid gap-4">
-                    <SaveRefused
-                      reasons={prefsForm.otherErrors}
-                      conflict={prefsConflict}
-                    />
-                    <ChangedElsewhere fields={latestPrefs.changedOnBothSides} />
-                    <FieldRow>
-                      <FormField
-                        form={prefsForm}
-                        name="auto_lock_minutes"
-                        id={`${id}-autolock`}
-                        hint="0 never locks by itself"
+                <CardContent className="flex flex-1 flex-col">
+                  <div className="flex flex-1 flex-col gap-4">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <ActionButton
+                        variant="secondary"
+                        icon={<DownloadIcon />}
+                        onAction={handleDownloadBackup}
                       >
-                        {({ id: fieldId, value, onChange, invalid }) => (
-                          <NumberField
-                            id={fieldId}
-                            min={0}
-                            max={240}
-                            step={5}
-                            unit="min"
-                            disabled={prefsSaving}
-                            invalid={invalid}
-                            value={value}
-                            onValueChange={(val) => {
-                              if (typeof val === "number") onChange(val)
-                            }}
-                          />
-                        )}
-                      </FormField>
-
-                      <FormField
-                        form={prefsForm}
-                        name="clipboard_clear_seconds"
-                        id={`${id}-clip`}
-                        hint="0 never clears it"
-                      >
-                        {({ id: fieldId, value, onChange, invalid }) => (
-                          <NumberField
-                            id={fieldId}
-                            min={0}
-                            max={300}
-                            step={5}
-                            unit="s"
-                            disabled={prefsSaving}
-                            invalid={invalid}
-                            value={value}
-                            onValueChange={(val) => {
-                              if (typeof val === "number") onChange(val)
-                            }}
-                          />
-                        )}
-                      </FormField>
-                    </FieldRow>
-                  </div>
-                </CardContent>
-                <CardFooter className="justify-between gap-2">
-                  <span className="text-xs text-muted-foreground">
-                    {prefsForm.dirty ? "Unsaved changes" : "Saved in vault"}
-                  </span>
-                  <div className="flex items-center gap-2">
-                    {prefsForm.dirty ? (
+                        Export encrypted backup
+                      </ActionButton>
                       <Button
-                        type="button"
                         variant="outline"
-                        disabled={prefsSaving}
-                        onClick={() => prefsForm.discard()}
+                        onClick={() => {
+                          setImportRawOpen(true)
+                          setImportOpen(true)
+                        }}
                       >
-                        Discard
+                        <UploadIcon data-icon="inline-start" aria-hidden />
+                        Import backup
                       </Button>
-                    ) : null}
-                    <ActionButton
-                      type="submit"
-                      busy={prefsSaving}
-                      disabled={!prefsForm.dirty}
-                    >
-                      Save preferences
-                    </ActionButton>
-                  </div>
-                </CardFooter>
-              </Card>
-            </form>
-
-            <Card>
-              <CardHeader>
-                <CardTitle as="h2">Backups and snapshots</CardTitle>
-                <CardDescription>
-                  A backup opens only with the passphrase you had when you made
-                  it.
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                <div className="grid gap-4">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <ActionButton
-                      variant="secondary"
-                      icon={<DownloadIcon />}
-                      onAction={handleDownloadBackup}
-                    >
-                      Export encrypted backup
-                    </ActionButton>
-                    <Button
-                      variant="outline"
-                      onClick={() => {
-                        setImportRawOpen(true)
-                        setImportOpen(true)
-                      }}
-                    >
-                      <UploadIcon data-icon="inline-start" aria-hidden />
-                      Import backup
-                    </Button>
-                  </div>
-
-                  <div
-                    ref={backupsHeadingRef}
-                    tabIndex={-1}
-                    className="grid gap-2 border-t border-border pt-3 outline-none"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-medium text-muted-foreground">
-                        Snapshots
-                      </span>
-                      <span className="text-xs text-muted-foreground tabular-nums">
-                        {meta.revisions.length
-                          ? `${meta.revisions.length} · Only the latest are kept`
-                          : 0}
-                      </span>
                     </div>
 
-                    {meta.revisions.length === 0 ? (
-                      <EmptyState
-                        icon={HistoryIcon}
-                        titleAs="h3"
-                        title="No snapshots yet"
-                        description="Each save puts the version before it here, unless your server keeps none."
-                      />
-                    ) : (
-                      <div className={CARD_BLEED}>
-                        <CappedList
-                          items={meta.revisions}
-                          cap={5}
-                          noun="snapshots"
-                          variant="plain"
-                          className="divide-y divide-border"
-                          getKey={(rev) => rev.id}
-                          renderItem={(rev) => (
-                            <Item variant="row">
-                              <ItemContent>
-                                <ItemTitle className="tabular-nums">
-                                  {`v${rev.version}`}
-                                </ItemTitle>
-                                <ItemDescription>
-                                  <Time iso={rev.created_at} mode="ago" /> ·{" "}
-                                  <span className="tabular-nums">
-                                    {bytes(rev.blob_bytes)}
-                                  </span>
-                                </ItemDescription>
-                              </ItemContent>
-                              <ItemActions>
-                                <Button
-                                  type="button"
-                                  variant="outline"
-                                  onClick={() => {
-                                    setRestoreTarget(rev)
-                                    setRestoreOpen(true)
-                                  }}
-                                >
-                                  <RotateCcwIcon
-                                    data-icon="inline-start"
-                                    aria-hidden
-                                  />
-                                  Restore
-                                </Button>
-                              </ItemActions>
-                            </Item>
-                          )}
-                        />
+                    <div
+                      ref={backupsHeadingRef}
+                      tabIndex={-1}
+                      className="flex flex-1 flex-col gap-2 border-t border-border pt-3 outline-none"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-medium text-muted-foreground">
+                          Snapshots
+                        </span>
+                        <span className="text-xs text-muted-foreground tabular-nums">
+                          {meta.revisions.length
+                            ? `${meta.revisions.length} · Only the latest are kept`
+                            : 0}
+                        </span>
                       </div>
-                    )}
+
+                      {meta.revisions.length === 0 ? (
+                        <EmptyState
+                          icon={HistoryIcon}
+                          titleAs="h3"
+                          title="No snapshots yet"
+                          description="Each save puts the version before it here, unless your server keeps none."
+                        />
+                      ) : (
+                        // Room for four rows and a cut one, and all that is left of the column:
+                        // a longer list scrolls here and never outgrows the
+                        // Passphrase card beside it.
+                        <div
+                          className={cn(
+                            CARD_BLEED,
+                            "relative flex-1 @min-[52rem]/form:min-h-45"
+                          )}
+                        >
+                          <FadeScroll
+                            flush
+                            label="Snapshots"
+                            className="max-h-60 rounded-none @min-[52rem]/form:absolute @min-[52rem]/form:inset-0 @min-[52rem]/form:max-h-none"
+                          >
+                            <ul className="divide-y divide-border">
+                              {meta.revisions.map((rev) => (
+                                <li key={rev.id}>
+                                  <div className="flex items-center gap-2 px-(--card-spacing) py-1.5">
+                                    <span className="w-12 shrink-0 text-sm font-medium tabular-nums">
+                                      {`v${rev.version}`}
+                                    </span>
+                                    <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground tabular-nums">
+                                      <Time iso={rev.created_at} mode="ago" /> ·{" "}
+                                      {bytes(rev.blob_bytes)}
+                                    </span>
+                                    <Button
+                                      type="button"
+                                      variant="outline"
+                                      onClick={() => {
+                                        setRestoreTarget(rev)
+                                        setRestoreOpen(true)
+                                      }}
+                                    >
+                                      <RotateCcwIcon
+                                        data-icon="inline-start"
+                                        aria-hidden
+                                      />
+                                      Restore
+                                    </Button>
+                                  </div>
+                                </li>
+                              ))}
+                            </ul>
+                          </FadeScroll>
+                        </div>
+                      )}
+                    </div>
                   </div>
-                </div>
-              </CardContent>
-            </Card>
-          </>
-        }
-        right={
-          <>
-            <Card>
-              <CardHeader>
-                <CardTitle as="h2">Passphrase</CardTitle>
-                <CardDescription>
-                  To change only the protection, type the same passphrase again.
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                <FieldGroup className="gap-4">
-                  <DefinitionList columns={1}>
-                    <Definition label="Protection now">
-                      {protectionNow === "custom"
-                        ? "Custom"
-                        : getKdfPreset(protectionNow).label}{" "}
-                      <span
-                        className="font-mono text-xs text-muted-foreground"
-                        translate="no"
+                </CardContent>
+              </Card>
+            </>
+          }
+          right={
+            <>
+              <Card>
+                <CardHeader>
+                  <CardTitle as="h2">Passphrase</CardTitle>
+                  <CardDescription>
+                    To change only the protection, type the same passphrase
+                    again.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <FieldGroup className="gap-4">
+                    <DefinitionList columns={1}>
+                      <Definition label="Protection now">
+                        {protectionNow === "custom"
+                          ? "Custom"
+                          : getKdfPreset(protectionNow).label}{" "}
+                        <span
+                          className="font-mono text-xs text-muted-foreground"
+                          translate="no"
+                        >
+                          {formatKdfSummary(meta.kdf_params)}
+                        </span>
+                      </Definition>
+                    </DefinitionList>
+
+                    <form
+                      method="dialog"
+                      ref={rekeyFormRef}
+                      onSubmit={handleRekey}
+                      noValidate
+                      className="grid gap-4"
+                    >
+                      {rekeyError?.conflict ? (
+                        <SaveRefused
+                          reasons={rekeyError.conflict}
+                          conflict
+                          onReloaded={() => setRekeyError(null)}
+                        />
+                      ) : rekeyError ? (
+                        <Alert variant="destructive">
+                          <AlertCircleIcon aria-hidden />
+                          <AlertTitle>{rekeyError.title}</AlertTitle>
+                          <AlertDescription>{rekeyError.text}</AlertDescription>
+                        </Alert>
+                      ) : null}
+
+                      <Field data-invalid={wrongCurrent ? "true" : undefined}>
+                        <FieldLabel htmlFor={`${id}-cur-pass`}>
+                          Current passphrase
+                        </FieldLabel>
+                        <PasswordInput
+                          id={`${id}-cur-pass`}
+                          inputRef={curPassRef}
+                          autoComplete="current-password"
+                          busy={rekeyBusy}
+                          invalid={wrongCurrent}
+                          showLabel="Show current passphrase"
+                          hideLabel="Hide current passphrase"
+                          value={currentPass}
+                          onChange={(next) => {
+                            setCurrentPass(next)
+                            setRekeyFieldErrors((prev) => ({
+                              ...prev,
+                              current: aged(prev.current ?? null),
+                            }))
+                          }}
+                        />
+                        <RefusalLine
+                          refusal={rekeyFieldErrors.current ?? null}
+                        />
+                      </Field>
+
+                      <Field
+                        data-invalid={
+                          rekeyFieldErrors.next ? "true" : undefined
+                        }
                       >
-                        {formatKdfSummary(meta.kdf_params)}
-                      </span>
-                    </Definition>
-                  </DefinitionList>
+                        <FieldLabel htmlFor={`${id}-new-pass`}>
+                          New passphrase
+                        </FieldLabel>
+                        <PasswordInput
+                          id={`${id}-new-pass`}
+                          inputRef={newPassRef}
+                          autoComplete="new-password"
+                          busy={rekeyBusy}
+                          invalid={Boolean(rekeyFieldErrors.next)}
+                          revealed={showNewPass}
+                          onRevealedChange={setShowNewPass}
+                          showLabel="Show new passphrase"
+                          hideLabel="Hide new passphrase"
+                          value={newPass}
+                          onChange={(next) => {
+                            setNewPass(next)
+                            setRekeyFieldErrors((prev) => ({
+                              ...prev,
+                              next: undefined,
+                            }))
+                          }}
+                        />
+                        <PasswordStrength
+                          passphrase={newPass}
+                          error={rekeyFieldErrors.next}
+                        />
+                      </Field>
 
-                  <form method="dialog" ref={rekeyFormRef} onSubmit={handleRekey} noValidate className="grid gap-4">
-                {rekeyError?.conflict ? (
-                  <SaveRefused
-                    reasons={rekeyError.conflict}
-                    conflict
-                    onReloaded={() => setRekeyError(null)}
-                  />
-                ) : rekeyError ? (
-                  <Alert variant="destructive">
-                    <AlertCircleIcon aria-hidden />
-                    <AlertTitle>{rekeyError.title}</AlertTitle>
-                    <AlertDescription>{rekeyError.text}</AlertDescription>
-                  </Alert>
-                ) : null}
+                      <Field
+                        data-invalid={
+                          rekeyFieldErrors.confirm ? "true" : undefined
+                        }
+                      >
+                        <FieldLabel htmlFor={`${id}-confirm-new`}>
+                          Confirm new passphrase
+                        </FieldLabel>
+                        <PasswordInput
+                          id={`${id}-confirm-new`}
+                          inputRef={confirmNewPassRef}
+                          autoComplete="new-password"
+                          busy={rekeyBusy}
+                          invalid={Boolean(rekeyFieldErrors.confirm)}
+                          revealed={showNewPass}
+                          onRevealedChange={setShowNewPass}
+                          showLabel="Show confirmation passphrase"
+                          hideLabel="Hide confirmation passphrase"
+                          value={confirmNewPass}
+                          onChange={(next) => {
+                            setConfirmNewPass(next)
+                            setRekeyFieldErrors((prev) => ({
+                              ...prev,
+                              confirm: undefined,
+                            }))
+                          }}
+                        />
+                        <PassphraseMatchIndicator
+                          passphrase={newPass}
+                          confirm={confirmNewPass}
+                          error={rekeyFieldErrors.confirm}
+                        />
+                      </Field>
 
-                <Field
-                  data-invalid={wrongCurrent ? "true" : undefined}
-                >
-                  <FieldLabel htmlFor={`${id}-cur-pass`}>
-                    Current passphrase
-                  </FieldLabel>
-                  <PasswordInput
-                    id={`${id}-cur-pass`}
-                    inputRef={curPassRef}
-                    autoComplete="current-password"
-                    busy={rekeyBusy}
-                    invalid={wrongCurrent}
-                    showLabel="Show current passphrase"
-                    hideLabel="Hide current passphrase"
-                    value={currentPass}
-                    onChange={(next) => {
-                      setCurrentPass(next)
-                      setRekeyFieldErrors((prev) => ({
-                        ...prev,
-                        current: aged(prev.current ?? null),
-                      }))
-                    }}
-                  />
-                  <RefusalLine refusal={rekeyFieldErrors.current ?? null} />
-                </Field>
+                      <Field>
+                        <FieldLabel id={`${id}-rekey-kdf-label`}>
+                          Protection against guessing
+                        </FieldLabel>
+                        <SelectField
+                          id={`${id}-rekey-kdf`}
+                          labelledBy={`${id}-rekey-kdf-label`}
+                          value={presetId}
+                          disabled={rekeyBusy}
+                          options={KDF_PRESETS.map((p) => ({
+                            value: p.id,
+                            label: p.label,
+                          }))}
+                          onValueChange={(val) => {
+                            if (val) setPresetId(val as KdfPresetId)
+                          }}
+                        />
+                        <FieldDescription>
+                          {selectedPreset.summary}
+                        </FieldDescription>
+                      </Field>
 
-                <Field
-                  data-invalid={rekeyFieldErrors.next ? "true" : undefined}
-                >
-                  <FieldLabel htmlFor={`${id}-new-pass`}>
-                    New passphrase
-                  </FieldLabel>
-                  <PasswordInput
-                    id={`${id}-new-pass`}
-                    inputRef={newPassRef}
-                    autoComplete="new-password"
-                    busy={rekeyBusy}
-                    invalid={Boolean(rekeyFieldErrors.next)}
-                    revealed={showNewPass}
-                    onRevealedChange={setShowNewPass}
-                    showLabel="Show new passphrase"
-                    hideLabel="Hide new passphrase"
-                    value={newPass}
-                    onChange={(next) => {
-                      setNewPass(next)
-                      setRekeyFieldErrors((prev) => ({
-                        ...prev,
-                        next: undefined,
-                      }))
-                    }}
-                  />
-                  <PasswordStrength
-                    passphrase={newPass}
-                    error={rekeyFieldErrors.next}
-                  />
-                </Field>
+                      <div className="flex justify-end">
+                        <ActionButton
+                          type="submit"
+                          busy={rekeyBusy}
+                          icon={<KeyRoundIcon />}
+                          disabled={rekeyBusy}
+                        >
+                          Change passphrase
+                        </ActionButton>
+                      </div>
+                    </form>
+                  </FieldGroup>
+                </CardContent>
+              </Card>
+            </>
+          }
+        />
 
-                <Field
-                  data-invalid={rekeyFieldErrors.confirm ? "true" : undefined}
-                >
-                  <FieldLabel htmlFor={`${id}-confirm-new`}>
-                    Confirm new passphrase
-                  </FieldLabel>
-                  <PasswordInput
-                    id={`${id}-confirm-new`}
-                    inputRef={confirmNewPassRef}
-                    autoComplete="new-password"
-                    busy={rekeyBusy}
-                    invalid={Boolean(rekeyFieldErrors.confirm)}
-                    revealed={showNewPass}
-                    onRevealedChange={setShowNewPass}
-                    showLabel="Show confirmation passphrase"
-                    hideLabel="Hide confirmation passphrase"
-                    value={confirmNewPass}
-                    onChange={(next) => {
-                      setConfirmNewPass(next)
-                      setRekeyFieldErrors((prev) => ({
-                        ...prev,
-                        confirm: undefined,
-                      }))
-                    }}
-                  />
-                  <PassphraseMatchIndicator
-                    passphrase={newPass}
-                    confirm={confirmNewPass}
-                    error={rekeyFieldErrors.confirm}
-                  />
-                </Field>
-
-                <Field>
-                  <FieldLabel id={`${id}-rekey-kdf-label`}>
-                    Protection against guessing
-                  </FieldLabel>
-                  <SelectField
-                    id={`${id}-rekey-kdf`}
-                    labelledBy={`${id}-rekey-kdf-label`}
-                    value={presetId}
-                    disabled={rekeyBusy}
-                    options={KDF_PRESETS.map((p) => ({
-                      value: p.id,
-                      label: p.label,
-                    }))}
-                    onValueChange={(val) => {
-                      if (val) setPresetId(val as KdfPresetId)
-                    }}
-                  />
-                  <FieldDescription>{selectedPreset.summary}</FieldDescription>
-                </Field>
-
-                <div className="flex justify-end">
-                  <ActionButton
-                    type="submit"
-                    busy={rekeyBusy}
-                    icon={<KeyRoundIcon />}
-                    disabled={rekeyBusy}
-                  >
-                    Change passphrase
-                  </ActionButton>
-                </div>
-              </form>
-                </FieldGroup>
-              </CardContent>
-            </Card>
-          </>
-        }
-      />
-
-      {/* Last on the page and full width, so it never unbalances the columns */}
-      <Card className="bg-danger-bg ring-danger-edge">
-        <CardHeader>
-          <CardTitle as="h2" className="flex items-center gap-2">
-            <AlertTriangleIcon
-              className="size-4 shrink-0 text-danger-icon"
-              aria-hidden
-            />
-            <span>Danger zone</span>
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-xs text-danger-fg">
-              Deletes the vault and all its snapshots for good.
-            </span>
-            <Button
-              type="button"
-              variant="destructive"
-              onClick={() => setResetOpen(true)}
-            >
-              <Trash2Icon data-icon="inline-start" aria-hidden />
-              Reset vault
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
+        {/* Last on the page and full width, so it never unbalances the columns */}
+        <Card className="bg-danger-bg ring-danger-edge">
+          <CardHeader>
+            <CardTitle as="h2" className="flex items-center gap-2">
+              <AlertTriangleIcon
+                className="size-4 shrink-0 text-danger-icon"
+                aria-hidden
+              />
+              <span>Danger zone</span>
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-xs text-danger-fg">
+                Deletes the vault and all its snapshots for good.
+              </span>
+              <Button
+                type="button"
+                variant="destructive"
+                onClick={() => setResetOpen(true)}
+              >
+                <Trash2Icon data-icon="inline-start" aria-hidden />
+                Reset vault
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
       </CardStack>
 
       <LeaveGuardDialog
         guard={leaveGuard}
         description={
-          rekeyBusy
-            ? "The passphrase is being changed right now."
-            : undefined
+          rekeyBusy ? "The passphrase is being changed right now." : undefined
         }
         changes={leaveChanges}
       />
@@ -1072,13 +1072,17 @@ export function SettingsScreen() {
             <DialogBody>
               <FieldGroup>
                 <p className="text-sm text-pretty text-muted-foreground">
-                  This deletes the vault and all its snapshots for good. Export a
-                  backup first if you want a copy.
+                  This deletes the vault and all its snapshots for good. Export
+                  a backup first if you want a copy.
                 </p>
 
                 <DialogError message={resetServerError} />
 
-                <Field data-invalid={resetPassError && !resetPassError.old ? "true" : undefined}>
+                <Field
+                  data-invalid={
+                    resetPassError && !resetPassError.old ? "true" : undefined
+                  }
+                >
                   <FieldLabel htmlFor={`${id}-reset-pass`}>
                     Current passphrase
                   </FieldLabel>
@@ -1097,7 +1101,11 @@ export function SettingsScreen() {
                   <RefusalLine refusal={resetPassError} />
                 </Field>
 
-                <Field data-invalid={resetWordError && !resetWordError.old ? "true" : undefined}>
+                <Field
+                  data-invalid={
+                    resetWordError && !resetWordError.old ? "true" : undefined
+                  }
+                >
                   <FieldLabel htmlFor={`${id}-reset-word`}>
                     Type RESET to confirm
                   </FieldLabel>
@@ -1108,7 +1116,9 @@ export function SettingsScreen() {
                     autoComplete="off"
                     spellCheck={false}
                     translate="no"
-                    aria-invalid={(resetWordError && !resetWordError.old) || undefined}
+                    aria-invalid={
+                      (resetWordError && !resetWordError.old) || undefined
+                    }
                     value={resetWord}
                     onChange={(e) => {
                       setResetWord(e.target.value)

@@ -478,8 +478,8 @@ function UnlockVaultForm({
                 setRefusal((last) => last && { ...last, wrong: false })
               }}
             />
-            {/* Room for two lines: whatever is said here moves nothing. */}
-            <div className="min-h-9">
+            {/* One line, as almost everything said here is. */}
+            <div className="min-h-4.5">
               {refusal ? (
                 <FieldError key={refusal.key}>{refusal.text}</FieldError>
               ) : statusError ? (
