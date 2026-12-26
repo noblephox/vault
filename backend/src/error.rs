@@ -17,6 +17,7 @@ pub enum ApiError {
         retry_after_secs: i64,
     },
     DiskFull(String),
+    DatabaseMoved,
     Internal(String),
 }
 
@@ -137,6 +138,19 @@ impl IntoResponse for ApiError {
                     StatusCode::INSUFFICIENT_STORAGE,
                     axum::Json(ErrorBody {
                         detail: "The server's disk is full. The change was not saved. Free some space on the server, then try again.".to_string(),
+                        retry_after_seconds: None,
+                    }),
+                )
+                    .into_response()
+            }
+            Self::DatabaseMoved => {
+                tracing::error!(
+                    "the database file was moved, deleted or replaced; nothing is saved until it is back or the server is restarted"
+                );
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    axum::Json(ErrorBody {
+                        detail: "The database file on the server was moved, deleted or replaced. The change was not saved. Export an encrypted backup in Settings before the server is restarted.".to_string(),
                         retry_after_seconds: None,
                     }),
                 )

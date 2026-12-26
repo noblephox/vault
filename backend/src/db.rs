@@ -286,8 +286,8 @@ impl VaultDb {
     }
 
     pub fn health_check(&self) -> Result<(), ApiError> {
-        let conn = self.lock_conn()?;
-        let _: i64 = conn.query_row("SELECT 1", [], |row| row.get(0))?;
+        let conn = self.lock_conn_to_save()?;
+        let _: i64 = conn.query_row("SELECT COUNT(*) FROM vault_state", [], |row| row.get(0))?;
         Ok(())
     }
 
@@ -406,7 +406,7 @@ impl VaultDb {
         let kdf_params_json = serde_json::to_string(kdf_params)
             .map_err(|e| ApiError::Internal(format!("failed to serialize kdf_params: {e}")))?;
 
-        let mut conn = self.lock_conn()?;
+        let mut conn = self.lock_conn_to_save()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
         let exists: i64 =
@@ -565,7 +565,7 @@ impl VaultDb {
         let candidate_hash = hash_gate_proof(gate_proof)?;
         let new_blob_bytes = validate_encrypted_blob(new_encrypted_blob, self.max_blob_bytes)?;
 
-        let mut conn = self.lock_conn()?;
+        let mut conn = self.lock_conn_to_save()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
         if let Err(err) = self.check_rate_limit(&tx) {
@@ -676,7 +676,7 @@ impl VaultDb {
         let new_kdf_params_json = serde_json::to_string(new_kdf_params)
             .map_err(|e| ApiError::Internal(format!("failed to serialize kdf_params: {e}")))?;
 
-        let mut conn = self.lock_conn()?;
+        let mut conn = self.lock_conn_to_save()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
         if let Err(err) = self.check_rate_limit(&tx) {
@@ -781,7 +781,7 @@ impl VaultDb {
         }
         let candidate_hash = hash_gate_proof(gate_proof)?;
 
-        let mut conn = self.lock_conn()?;
+        let mut conn = self.lock_conn_to_save()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
         if let Err(err) = self.check_rate_limit(&tx) {
@@ -903,6 +903,22 @@ impl VaultDb {
             .map_err(|_| ApiError::Internal("sqlite mutex poisoned".to_string()))?;
         if self.wal_wipe_due.load(Ordering::Relaxed) {
             self.wipe_wal(&conn);
+        }
+        Ok(conn)
+    }
+
+    /// For what must not end up in a file that the next start will not find. Reading goes on
+    /// without this check: this server may be the last one to have the vault.
+    fn lock_conn_to_save(&self) -> Result<MutexGuard<'_, Connection>, ApiError> {
+        let conn = self.lock_conn()?;
+        // Only a file moved, deleted or replaced by hand counts: a restore writes into the same one.
+        #[cfg(unix)]
+        {
+            let mut moved = 0;
+            conn.file_control(Some(MAIN_DB), FileControl::HasMoved(&mut moved))?;
+            if moved != 0 {
+                return Err(ApiError::DatabaseMoved);
+            }
         }
         Ok(conn)
     }
@@ -1243,6 +1259,35 @@ pub(crate) mod tests {
         assert!(matches!(refused, Err(ApiError::DiskFull(_))), "{refused:?}");
         let vault = db.unlock(&proof(1)).unwrap();
         assert_eq!((vault.version, vault.encrypted_blob), (1, blob(1)));
+    }
+
+    #[test]
+    fn nothing_is_saved_into_a_database_file_that_was_moved_away() {
+        let (db, path, dir) = open(3);
+        create_vault(&db);
+        let seed = db.issue_challenge().unwrap().gate_seed;
+        let away = dir.path().join("away.db");
+        std::fs::rename(&path, &away).unwrap();
+        // Gone, and then another file in its place.
+        for _ in 0..2 {
+            for refused in [
+                db.health_check(),
+                db.update_blob(&proof(1), 1, &blob(2)).map(drop),
+                rekey(&db, 1, 1, &seed).map(drop),
+                db.reset_vault(&proof(1), "RESET_VAULT"),
+            ] {
+                assert!(
+                    matches!(refused, Err(ApiError::DatabaseMoved)),
+                    "{refused:?}"
+                );
+            }
+            std::fs::copy(&away, &path).unwrap();
+        }
+        assert_eq!(db.unlock(&proof(1)).unwrap().encrypted_blob, blob(1));
+
+        std::fs::rename(&away, &path).unwrap();
+        db.health_check().unwrap();
+        db.update_blob(&proof(1), 1, &blob(2)).unwrap();
     }
 
     #[test]
