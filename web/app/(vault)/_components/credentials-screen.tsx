@@ -3,7 +3,6 @@
 import * as React from "react"
 import { useSearchParams } from "next/navigation"
 import {
-  ArrowUpDownIcon,
   CopyIcon,
   ExternalLinkIcon,
   EyeIcon,
@@ -15,14 +14,14 @@ import {
   Trash2Icon,
 } from "lucide-react"
 
-import { CardList } from "@/components/kit/card-list"
+import { CardList, type CardSort } from "@/components/kit/card-list"
 import { CutText } from "@/components/kit/cut-text"
+import { FactLine } from "@/components/kit/fact-line"
 import { FilterBar, FilterField } from "@/components/kit/filter-bar"
 import { MultiSelect } from "@/components/kit/multi-select"
 import { PageHeader } from "@/components/kit/page-header"
 import { RowMenu } from "@/components/kit/row-menu"
 import { SearchInput } from "@/components/kit/search-input"
-import { SelectField } from "@/components/kit/select-field"
 import { EmptyState, NoMatches } from "@/components/kit/states"
 import { Time } from "@/components/kit/time"
 import { Button } from "@/components/ui/button"
@@ -38,7 +37,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
-import { clearSearchParam, useSearchState } from "@/hooks/use-search-state"
+import { clearSearchParam } from "@/hooks/use-search-state"
 import type { CredentialEntry } from "@/lib/crypto/vault-schema"
 import { safeExternalUrl } from "@/lib/safe-href"
 import { rankTags } from "@/lib/tag-suggestions"
@@ -54,14 +53,23 @@ import { CopyStateIcon } from "./copy-state-icon"
 import { CredentialEditorDialog } from "./credential-dialog"
 import { EntryIcon } from "./entry-icon"
 import { EntryFooter } from "./entry-footer"
+import { useHeldPlace } from "./use-held-place"
 import { useVaultNotices } from "./use-vault-notices"
 
 const PASSWORD_AUTO_MASK_MS = 15_000
 
-const SORT_OPTIONS = [
-  { value: "name", label: "Name A-Z" },
-  { value: "updated", label: "Recently updated" },
+/** The list opens by title; a choice says what comes first instead. */
+const SORTS: readonly CardSort<CredentialEntry>[] = [
+  { id: "title", label: "Title", value: (entry) => entry.title },
+  {
+    id: "updated",
+    label: "Updated",
+    value: (entry) => entry.updated_at,
+    first: "desc",
+  },
 ]
+const byWords = (a: string, b: string) =>
+  a.localeCompare(b, "en", { numeric: true })
 
 function hostOf(raw: string): string | null {
   if (!raw) return null
@@ -71,6 +79,18 @@ function hostOf(raw: string): string | null {
   } catch {
     return raw
   }
+}
+
+/** A row without a value: as high as one with it, and nothing to press. */
+function NotSet({ label }: { label: string }) {
+  return (
+    <div className="space-y-0.5 px-(--card-spacing) py-2">
+      <span className="block text-xs leading-4 text-muted-foreground">
+        {label}
+      </span>
+      <CutText className="block text-sm leading-5 text-muted-foreground" />
+    </div>
+  )
 }
 
 function CredentialCard({
@@ -84,6 +104,8 @@ function CredentialCard({
   onCopy: (value: string, label: string) => Promise<boolean>
   onDelete: (entry: CredentialEntry) => Promise<void>
 }) {
+  // A label takes the place of a button's text, so the value describes it.
+  const usernameId = React.useId()
   const [revealed, setRevealed] = React.useState(false)
   const [revealSecondsLeft, setRevealSecondsLeft] = React.useState(
     Math.round(PASSWORD_AUTO_MASK_MS / 1000)
@@ -148,7 +170,7 @@ function CredentialCard({
   }
 
   return (
-    <Card className="min-w-0">
+    <Card className="min-w-0" data-entry={entry.id}>
       <CardHeader>
         <div className="flex min-w-0 items-center gap-3">
           <EntryIcon name={entry.title} url={entry.url} />
@@ -156,21 +178,20 @@ function CredentialCard({
             <CardTitle as="h2" className="min-w-0">
               <CutText className="block">{entry.title}</CutText>
             </CardTitle>
-            <div className="flex min-w-0 items-center gap-1.5 text-xs leading-4 text-muted-foreground">
-              {host ? (
-                <>
-                  <CutText className="min-w-0" translate="no">
-                    {host}
-                  </CutText>
-                  <span aria-hidden>·</span>
-                </>
-              ) : null}
-              <Time
-                iso={entry.updated_at}
-                mode="ago"
-                className="shrink-0 text-xs text-muted-foreground"
-              />
-            </div>
+            {/* An address that leaves no room for the date has the whole line. */}
+            <FactLine
+              className="leading-4 text-muted-foreground *:align-top"
+              facts={[
+                ...(host
+                  ? [
+                      <CutText key="host" className="block" translate="no">
+                        {host}
+                      </CutText>,
+                    ]
+                  : []),
+                <Time key="updated" iso={entry.updated_at} mode="ago" />,
+              ]}
+            />
           </div>
         </div>
         <CardAction className="-mr-1.5">
@@ -242,16 +263,18 @@ function CredentialCard({
             <button
               type="button"
               aria-label={`Copy ${entry.title} username`}
+              aria-describedby={usernameId}
               onClick={() =>
                 void handleCopy("user", entry.username, "username")
               }
-              className="group/row flex w-full cursor-pointer items-center justify-between gap-1.5 py-2 px-(--card-spacing) text-left transition-colors hover:bg-table-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
+              className="group/row flex w-full cursor-pointer items-center justify-between gap-1.5 px-(--card-spacing) py-2 text-left transition-colors hover:bg-table-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
             >
               <span className="min-w-0 flex-1 space-y-0.5">
                 <span className="block text-xs leading-4 text-muted-foreground">
                   Username
                 </span>
                 <CutText
+                  id={usernameId}
                   className="block font-mono text-sm leading-5 font-medium text-foreground"
                   translate="no"
                 >
@@ -263,118 +286,121 @@ function CredentialCard({
               </span>
             </button>
           ) : (
-            <div className="space-y-0.5 py-2 px-(--card-spacing)">
-              <span className="block text-xs leading-4 text-muted-foreground">
-                Username
-              </span>
-              <CutText className="block text-sm leading-5 text-muted-foreground" />
-            </div>
+            <NotSet label="Username" />
           )}
 
           {/* Password row: full-row click-to-copy when masked; selectable/scrollable
               span with sibling Eye + Copy icon buttons when revealed (0px shift). */}
-          <div className="relative">
-            {revealed ? (
-              <div className="flex w-full items-center justify-between gap-1.5 py-2 px-(--card-spacing)">
-                <span className="min-w-0 flex-1 space-y-0.5">
-                  <span className="flex items-center gap-1.5 text-xs leading-4 text-muted-foreground">
-                    <span>Password</span>
-                    <span className="text-xs text-warn-label tabular-nums">
-                      · {revealSecondsLeft}s
+          {entry.password ? (
+            <div className="relative">
+              {revealed ? (
+                <div className="flex w-full items-center justify-between gap-1.5 px-(--card-spacing) py-2">
+                  <span className="min-w-0 flex-1 space-y-0.5">
+                    <span className="flex items-center gap-1.5 text-xs leading-4 text-muted-foreground">
+                      <span>Password</span>
+                      <span className="text-xs text-warn-label tabular-nums">
+                        · {revealSecondsLeft}s
+                      </span>
+                    </span>
+                    <span
+                      className="block overflow-x-auto font-mono text-sm leading-5 font-medium whitespace-nowrap text-foreground select-text"
+                      translate="no"
+                    >
+                      {entry.password}
                     </span>
                   </span>
-                  <span
-                    className="block overflow-x-auto font-mono text-sm leading-5 font-medium whitespace-nowrap text-foreground select-text"
-                    translate="no"
-                  >
-                    {entry.password}
+                  <span className="-mr-1.5 flex shrink-0 items-center gap-0.5 pointer-coarse:gap-2">
+                    <span aria-hidden className="size-8 shrink-0" />
+                    <Tooltip>
+                      <TooltipTrigger
+                        closeOnClick={false}
+                        render={
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="text-muted-foreground hover:text-foreground"
+                            aria-label={`Copy ${entry.title} password`}
+                            onClick={() =>
+                              void handleCopy(
+                                "pass",
+                                entry.password,
+                                "password"
+                              )
+                            }
+                          >
+                            <CopyStateIcon copied={copiedField === "pass"} />
+                          </Button>
+                        }
+                      />
+                      <TooltipContent>
+                        {copiedField === "pass" ? "Copied" : "Copy password"}
+                      </TooltipContent>
+                    </Tooltip>
                   </span>
-                </span>
-                <span className="-mr-1.5 flex shrink-0 items-center gap-0.5 pointer-coarse:gap-2">
-                  <span aria-hidden className="size-8 shrink-0" />
-                  <Tooltip>
-                    <TooltipTrigger
-                      closeOnClick={false}
-                      render={
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          className="text-muted-foreground hover:text-foreground"
-                          aria-label={`Copy ${entry.title} password`}
-                          onClick={() =>
-                            void handleCopy("pass", entry.password, "password")
-                          }
-                        >
-                          <CopyStateIcon copied={copiedField === "pass"} />
-                        </Button>
-                      }
-                    />
-                    <TooltipContent>
-                      {copiedField === "pass" ? "Copied" : "Copy password"}
-                    </TooltipContent>
-                  </Tooltip>
-                </span>
-              </div>
-            ) : (
-              <button
-                type="button"
-                aria-label={`Copy ${entry.title} password`}
-                onClick={() =>
-                  void handleCopy("pass", entry.password, "password")
-                }
-                className="group/row flex w-full cursor-pointer items-center justify-between gap-1.5 py-2 px-(--card-spacing) text-left transition-colors hover:bg-table-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
-              >
-                <span className="min-w-0 flex-1 space-y-0.5">
-                  <span className="flex items-center gap-1.5 text-xs leading-4 text-muted-foreground">
-                    <span>Password</span>
-                  </span>
-                  <span
-                    className="block font-mono text-sm leading-5 font-medium text-foreground"
-                    translate="no"
-                  >
-                    ••••••••••••
-                  </span>
-                </span>
-                <span className="-mr-1.5 flex shrink-0 items-center gap-0.5 pointer-coarse:gap-2">
-                  <span aria-hidden className="size-8 shrink-0" />
-                  <span className="flex size-8 shrink-0 items-center justify-center text-muted-foreground transition-colors group-hover/row:text-foreground">
-                    <CopyStateIcon copied={copiedField === "pass"} />
-                  </span>
-                </span>
-              </button>
-            )}
-            <div className="absolute top-1/2 right-(--card-spacing) mr-7 -translate-y-1/2 pointer-coarse:mr-8.5">
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className="text-muted-foreground hover:text-foreground"
-                      aria-label={
-                        revealed
-                          ? `Hide ${entry.title} password`
-                          : `Show ${entry.title} password`
-                      }
-                      aria-pressed={revealed}
-                      onClick={toggleReveal}
-                    >
-                      {revealed ? (
-                        <EyeOffIcon aria-hidden />
-                      ) : (
-                        <EyeIcon aria-hidden />
-                      )}
-                    </Button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  aria-label={`Copy ${entry.title} password`}
+                  onClick={() =>
+                    void handleCopy("pass", entry.password, "password")
                   }
-                />
-                <TooltipContent>
-                  {revealed ? "Hide password" : "Show password (15s)"}
-                </TooltipContent>
-              </Tooltip>
+                  className="group/row flex w-full cursor-pointer items-center justify-between gap-1.5 px-(--card-spacing) py-2 text-left transition-colors hover:bg-table-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
+                >
+                  <span className="min-w-0 flex-1 space-y-0.5">
+                    <span className="flex items-center gap-1.5 text-xs leading-4 text-muted-foreground">
+                      <span>Password</span>
+                    </span>
+                    <span
+                      className="block font-mono text-sm leading-5 font-medium text-foreground"
+                      translate="no"
+                    >
+                      ••••••••••••
+                    </span>
+                  </span>
+                  <span className="-mr-1.5 flex shrink-0 items-center gap-0.5 pointer-coarse:gap-2">
+                    <span aria-hidden className="size-8 shrink-0" />
+                    <span className="flex size-8 shrink-0 items-center justify-center text-muted-foreground transition-colors group-hover/row:text-foreground">
+                      <CopyStateIcon copied={copiedField === "pass"} />
+                    </span>
+                  </span>
+                </button>
+              )}
+              <div className="absolute top-1/2 right-(--card-spacing) mr-7 -translate-y-1/2 pointer-coarse:mr-8.5">
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="text-muted-foreground hover:text-foreground"
+                        aria-label={
+                          revealed
+                            ? `Hide ${entry.title} password`
+                            : `Show ${entry.title} password`
+                        }
+                        aria-pressed={revealed}
+                        onClick={toggleReveal}
+                      >
+                        {revealed ? (
+                          <EyeOffIcon aria-hidden />
+                        ) : (
+                          <EyeIcon aria-hidden />
+                        )}
+                      </Button>
+                    }
+                  />
+                  <TooltipContent>
+                    {revealed ? "Hide password" : "Show password (15s)"}
+                  </TooltipContent>
+                </Tooltip>
+              </div>
             </div>
-          </div>
+          ) : (
+            <NotSet label="Password" />
+          )}
 
           <EntryFooter
             className="mt-auto px-(--card-spacing)"
@@ -401,11 +427,11 @@ export function CredentialsScreen() {
     "/credentials",
     searchParams.get("show")
   )
-  const [params, setParams] = useSearchState({ sort: "name" })
   const { payload, upsertCredential, deleteCredentials, restoreCredential } =
     useVault()
-  const { tellConflict, tellFailure, tellDeleted } = useVaultNotices()
+  const { tellFailure, tellDeleted } = useVaultNotices()
   const copySecret = useSecretCopy()
+  const place = useHeldPlace()
 
   const credentials = React.useMemo(() => payload?.credentials ?? [], [payload])
 
@@ -457,35 +483,28 @@ export function CredentialsScreen() {
     if (wantNew) clearSearchParam("new")
   }, [wantNew])
 
-  const sortMode = params.sort === "updated" ? "updated" : "name"
-
   const filtered = React.useMemo(() => {
     const list = searchEntries(credentials, filters.q, credentialTexts).filter(
       (c) =>
         selectedTags.length === 0 ||
         selectedTags.some((t) => c.tags.includes(t))
     )
-    return list.sort((a, b) => {
+    return [...list].sort((a, b) => {
       if (a.id === filters.first) return -1
       if (b.id === filters.first) return 1
-      if (sortMode === "updated") {
-        const cmp = b.updated_at.localeCompare(a.updated_at)
-        if (cmp !== 0) return cmp
-      }
-      const byTitle = a.title.localeCompare(b.title)
-      if (byTitle !== 0) return byTitle
-      return a.username.localeCompare(b.username)
+      return byWords(a.title, b.title) || byWords(a.username, b.username)
     })
-  }, [credentials, filters.q, filters.first, selectedTags, sortMode])
+  }, [credentials, filters.q, filters.first, selectedTags])
 
   const activeFilters =
     (filters.q.trim() ? 1 : 0) + (selectedTags.length > 0 ? 1 : 0)
 
-  const nameOf = (entry: CredentialEntry) =>
-    entry.title
+  const nameOf = (entry: CredentialEntry) => entry.title
 
   async function remove(target: CredentialEntry) {
+    const toNeighbour = place.hold(target.id)
     const [taken = target] = await deleteCredentials([target.id])
+    toNeighbour()
     tellDeleted(nameOf(taken), () => restoreCredential(taken))
   }
 
@@ -535,16 +554,14 @@ export function CredentialsScreen() {
         />
       ) : (
         <CardList
+          // Opened afresh, or by a pick in the palette that stands first: at
+          // page 1 and in the opening order.
+          key={filters.opened}
           label="Credentials"
           rows={filtered}
           getRowId={(entry) => entry.id}
-          filterKey={JSON.stringify([
-            filters.q,
-            selectedTags,
-            sortMode,
-            filters.first,
-            filters.opened,
-          ])}
+          filterKey={JSON.stringify([filters.q, selectedTags, filters.first])}
+          sorts={SORTS}
           pageSizeKey="vault-credentials"
           noun="credential"
           cols={3}
@@ -593,25 +610,6 @@ export function CredentialsScreen() {
                   />
                 </FilterField>
               ) : null}
-
-              {/* The order the page opens with is nobody's choice. */}
-              <FilterField
-                id="cred-sort"
-                label="Sort"
-                active={sortMode !== "name"}
-                onClear={() => setParams({ sort: "name" })}
-              >
-                <SelectField
-                  id="cred-sort"
-                  labelledBy="cred-sort-label"
-                  icon={<ArrowUpDownIcon aria-hidden />}
-                  value={sortMode}
-                  options={SORT_OPTIONS}
-                  onValueChange={(val) =>
-                    setParams({ sort: val === "updated" ? "updated" : "name" })
-                  }
-                />
-              </FilterField>
             </FilterBar>
           }
         />
@@ -625,22 +623,9 @@ export function CredentialsScreen() {
         existingTags={rankedTags}
         onOpenChange={setEditorOpen}
         onExited={() => setEditingEntry(null)}
-        onSave={async (data) => {
-          try {
-            await upsertCredential(data)
-          } catch (caught) {
-            tellConflict(caught)
-            throw caught
-          }
-        }}
-        onDelete={async (target) => {
-          try {
-            await remove(target)
-          } catch (caught) {
-            tellConflict(caught)
-            throw caught
-          }
-        }}
+        onSave={upsertCredential}
+        onDelete={remove}
+        focusAfterDelete={place.neighbour}
       />
     </>
   )

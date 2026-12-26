@@ -1,11 +1,5 @@
 import * as React from "react"
-import {
-  act,
-  cleanup,
-  fireEvent,
-  screen,
-  waitFor,
-} from "@testing-library/react"
+import { act, fireEvent, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { AuthenticatorScreen } from "@/app/(vault)/_components/authenticator-screen"
@@ -142,23 +136,29 @@ describe("a long list", () => {
     expect(titles()[0]).toBe("Site 00")
   })
 
-  it("does not take the opening order for a choice", async () => {
+  it("is sorted in the kit's words, and by nothing when it opens", async () => {
     await openPage(CredentialsScreen, { credentials })
-    const pill = () =>
-      document
-        .getElementById("cred-sort")!
-        .closest("[data-slot=filter-field]") as HTMLElement
-    expect(pill().dataset.active).toBeUndefined()
-    expect(pill().textContent).toMatch(/^(Sort)+$/)
-    act(() =>
-      window.history.replaceState(null, "", "/credentials?sort=updated")
-    )
-    cleanup()
-    await openPage(CredentialsScreen, { credentials })
-    expect(pill().dataset.active).toBe("true")
-    expect(pill().textContent).toContain("Recently updated")
-    fireEvent.click(screen.getByRole("button", { name: /clear sort/i }))
+    const sort = () =>
+      document.querySelector<HTMLElement>(
+        "[data-slot=table-mobile-controls] [data-slot=filter-field]"
+      )!
+    expect(sort().dataset.active).toBeUndefined()
+    fireEvent.click(sort().querySelector("button")!)
+    const options = await screen.findAllByRole("option")
+    expect(options.map((o) => o.textContent)).toEqual([
+      "Default",
+      "Title (A\u2013Z)",
+      "Title (Z\u2013A)",
+      "Updated (newest)",
+      "Updated (oldest)",
+    ])
+    fireEvent.click(options[3])
+    await waitFor(() => expect(titles()[0]).toBe("Site 27"))
     expect(window.location.search).toBe("")
+    // Opened afresh it is in its own order again.
+    act(() => onRouterTransitionStart("/credentials", "push"))
+    expect(titles()[0]).toBe("Site 00")
+    expect(sort().dataset.active).toBeUndefined()
   })
 })
 
@@ -178,6 +178,64 @@ describe("cards", () => {
     expect(bare.textContent).toContain("Username\u2014")
     expect(screen.queryByLabelText("Copy Bare username")).toBeNull()
     expect(screen.getByLabelText("Copy Full username")).toBeTruthy()
+  })
+
+  it("show a dash for a password that is not there, with nothing to press", async () => {
+    await openPage(CredentialsScreen, {
+      credentials: [credential("Bare", { password: "" }), credential("Full")],
+    })
+    const [bare, full] = document.querySelectorAll("[data-slot=card]")
+    expect(bare.textContent).toContain("Password\u2014")
+    expect(full.textContent).toContain("Password\u2022")
+    expect(screen.queryByLabelText(/Bare password/)).toBeNull()
+    expect(screen.getAllByLabelText(/Full password/)).toHaveLength(2)
+  })
+
+  it("let a screen reader read the username and the codes, never the password", async () => {
+    const { unmount } = await openPage(CredentialsScreen, {
+      credentials: [credential("Mail", { username: "alice-36" })],
+    })
+    const copy = (name: string) => screen.getByRole("button", { name })
+    expect(copy("Copy Mail username")).toHaveAccessibleDescription("alice-36")
+    expect(copy("Copy Mail password")).not.toHaveAccessibleDescription()
+    unmount()
+    await openPage(AuthenticatorScreen, {
+      totps: [totp("Mail", { account: "" })],
+    })
+    await waitFor(() =>
+      expect(copy("Copy Mail code")).toHaveAccessibleDescription(
+        /^\d{3} ?\d{3}$/
+      )
+    )
+    expect(copy("Copy next Mail code")).toHaveAccessibleDescription(
+      /^\d{3} ?\d{3}$/
+    )
+  })
+
+  it("hand the focus on when one is deleted", async () => {
+    await openPage(CredentialsScreen, {
+      credentials: ["A", "B", "C"].map((id) => credential(id)),
+    })
+    const actions = (id: string) =>
+      screen.getByRole("button", { name: `Actions for ${id}` })
+    const drop = async (id: string) => {
+      actions(id).focus()
+      fireEvent.click(actions(id))
+      fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }))
+      await waitFor(() =>
+        expect(titles().filter((title) => title === id)).toEqual([])
+      )
+    }
+    await drop("B")
+    await waitFor(() => expect(actions("C")).toHaveFocus())
+    await drop("C")
+    await waitFor(() => expect(actions("A")).toHaveFocus())
+    await drop("A")
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole("button", { name: "New credential" })[0]
+      ).toHaveFocus()
+    )
   })
 
   it("write eight digits so that nobody reads days", async () => {
@@ -250,13 +308,50 @@ describe("dialogs", () => {
       )
       expect(await screen.findByText(reason)).toBeTruthy()
     }
-    fireEvent.change(screen.getByLabelText(/^Import otpauth/), {
-      target: { value: "https://a.example" },
-    })
-    fireEvent.click(screen.getByRole("button", { name: "Parse" }))
-    const error = document.querySelector(
-      "[data-slot=field]:has([id$=-uri]) [data-slot=field-error]"
+  })
+
+  it("call a setup link by one name and say what to do about a wrong one", async () => {
+    const expert = /\bURI|TOTP|HOTP|Base32|pars/i
+    await openPage(AuthenticatorScreen, { totps: [totp("GitHub")] })
+    fireEvent.click(screen.getByRole("button", { name: "New one-time code" }))
+    const link = await screen.findByLabelText(/^Setup link/)
+    const ok = "otpauth://totp/A:b?secret=JBSWY3DPEHPK3PXP"
+    for (const [typed, reason] of [
+      ["nonsense", /not a setup link/],
+      ["https://a.example", /starts with otpauth:/],
+      ["otpauth://hotp/x", /codes that change with time/],
+      ["otpauth://totp/x", /secret key .* missing/],
+      ["otpauth://totp/x?secret=1", /secret key .* not complete/],
+      ["otpauth://totp/x?secret=JBSWY3DP", /secret key .* not complete/],
+      [`${ok}#x`, /damaged/],
+      [`${ok}&algorithm=MD5`, /SHA-256/],
+      [`${ok}&digits=7`, /6 or 8 digits/],
+      [`${ok}&period=5`, /15 to 120 seconds/],
+    ] as const) {
+      fireEvent.change(link, { target: { value: typed } })
+      fireEvent.click(screen.getByRole("button", { name: "Fill in" }))
+      const error = link
+        .closest("[data-slot=field]")!
+        .querySelector("[data-slot=field-error]")!.textContent!
+      expect(error, typed).toMatch(reason)
+      expect(error).toMatch(/Copy|Ask/)
+      expect(error).not.toMatch(/\.$/)
+      expect(document.body.textContent).not.toMatch(expert)
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }))
+    await screen.findByText("1 change is lost: Setup link.")
+    fireEvent.click(screen.getByRole("button", { name: "Keep editing" }))
+    fireEvent.change(link, { target: { value: ok } })
+    fireEvent.click(screen.getByRole("button", { name: "Fill in" }))
+    expect(screen.getByLabelText("Issuer")).toHaveValue("A")
+    // A secret key put here is taken as one.
+    fireEvent.change(screen.getByLabelText("Issuer"), { target: { value: "" } })
+    fireEvent.change(link, { target: { value: "gezd gnbv gy3t qojq" } })
+    fireEvent.keyDown(link, { key: "Enter" })
+    expect(screen.getByLabelText("Secret key")).toHaveValue(
+      "gezd gnbv gy3t qojq"
     )
-    expect(error?.textContent).toMatch(/[^.]$/)
+    expect(link).toHaveValue("")
+    expect(screen.getByLabelText("Issuer")).toHaveFocus()
   })
 })
