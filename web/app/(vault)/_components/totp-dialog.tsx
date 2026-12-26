@@ -6,7 +6,6 @@ import {
   CopyIcon,
   EyeIcon,
   EyeOffIcon,
-  QrCodeIcon,
   Trash2Icon,
 } from "lucide-react"
 
@@ -14,7 +13,6 @@ import { ActionButton } from "@/components/kit/action-button"
 import { ConfirmDialog } from "@/components/kit/confirm-dialog"
 import { CopyButton } from "@/components/kit/copy-button"
 import { Disclosure } from "@/components/kit/disclosure"
-import { DialogError } from "@/components/kit/form-errors"
 import { FormField } from "@/components/kit/form-layout"
 import { type FormSpec, useFormState } from "@/components/kit/form-state"
 import { LeaveGuardDialog, useCloseGuard } from "@/components/kit/leave-guard"
@@ -71,6 +69,8 @@ import { useLatestRecord } from "@/lib/use-latest-record"
 
 import { ChangedElsewhere } from "./changed-elsewhere"
 import { PasswordInput } from "./password-input"
+import { SaveRefused, isConflict } from "./save-refused"
+import { TagSuggestions } from "./tag-suggestions"
 
 type TotpDraft = {
   issuer: string
@@ -182,6 +182,7 @@ export function TotpEditorDialog({
   onExited,
   onSave,
   onDelete,
+  focusAfterDelete,
 }: {
   open: boolean
   session: number
@@ -193,8 +194,10 @@ export function TotpEditorDialog({
   onExited?: () => void
   onSave: (
     data: Omit<TotpEntry, "id" | "created_at" | "updated_at"> & { id?: string }
-  ) => Promise<void>
+  ) => Promise<unknown>
   onDelete?: (entry: TotpEntry) => Promise<void>
+  /** Where the focus goes after a delete made here; null without one. */
+  focusAfterDelete?: () => HTMLElement | null
 }) {
   const id = React.useId()
   const copySecret = useSecretCopy()
@@ -216,13 +219,19 @@ export function TotpEditorDialog({
     stored: TotpDraft
   } | null>(null)
   const current = entries?.find((e) => e.id === (entry?.id ?? newId))
-  const deleted = Boolean(open && entry && entries && !current)
+  // Its own delete takes the entry away too. Once closed, the dialog keeps its
+  // last look until it is gone.
+  const [removing, setRemoving] = React.useState(false)
+  const [deleted, setDeleted] = React.useState(false)
+  const gone = Boolean(entry && entries && !current && !removing)
+  if (open && gone !== deleted) setDeleted(gone)
+  const [conflict, setConflict] = React.useState(false)
   const latest = useLatestRecord({
     form,
     source: entries,
     record: current,
     toDraft: draftFromTotp,
-    hold: saving || !open,
+    hold: saving || removing || !open,
     sent,
   })
   const [confirmDeleteOpen, setConfirmDeleteOpen] = React.useState(false)
@@ -248,6 +257,8 @@ export function TotpEditorDialog({
     setLastSession(session)
     setNewId(crypto.randomUUID())
     setSent(null)
+    setSaving(false)
+    setRemoving(false)
     latest.restart()
     form.saveAs(draftFromTotp(entry))
     setUriInput("")
@@ -330,6 +341,16 @@ export function TotpEditorDialog({
   function applyOtpAuthUri(raw: string) {
     setUriError(null)
     if (!raw.trim()) return
+    // The first field of the form: a secret key is put here as well.
+    if (isValidBase32Secret(raw)) {
+      form.set("secret", raw.trim())
+      setUriInput("")
+      setUriDisclosureOpen(false)
+      toast.add({ title: "Filled in the secret key", type: "success" })
+      if (!form.draft.issuer.trim())
+        document.getElementById(`${id}-issuer`)?.focus()
+      return
+    }
     try {
       const parsed = parseOtpAuthUri(raw)
       form.set("issuer", parsed.issuer)
@@ -341,16 +362,12 @@ export function TotpEditorDialog({
       setUriInput("")
       setUriDisclosureOpen(false)
       toast.add({
-        title: "Imported otpauth URI",
-        description: `Loaded ${parsed.issuer} (${formatAlg(parsed.algorithm)}, ${parsed.digits} digits, ${parsed.period}s).`,
+        title: "Filled in from the setup link",
         type: "success",
       })
     } catch (caught) {
       setUriError(
-        // A line under a field ends without a full stop.
-        caught instanceof Error
-          ? caught.message.replace(/\.$/, "")
-          : "Could not read the URI"
+        caught instanceof Error ? caught.message : "Could not read the link"
       )
     }
   }
@@ -400,7 +417,6 @@ export function TotpEditorDialog({
     }
     try {
       await onSave(data)
-      form.saveAs(draft)
       toast.add({
         title: "Saved one-time code",
         type: "success",
@@ -413,10 +429,27 @@ export function TotpEditorDialog({
           stored: { ...data, tags: data.tags.join(", ") },
         })
       }
+      setConflict(isConflict(caught))
       form.refuse({}, saveRefusal(caught))
-    } finally {
       setSaving(false)
     }
+  }
+
+  async function handleDelete(target: TotpEntry) {
+    setRemoving(true)
+    try {
+      await onDelete?.(target)
+    } catch (caught) {
+      setRemoving(false)
+      if (!isConflict(caught)) throw caught
+      // Told in the form, where the way out is.
+      setConflict(true)
+      form.refuse({}, [
+        "The vault was changed somewhere else, so this was not deleted. Reload the latest version, then try again.",
+      ])
+      return
+    }
+    onOpenChange(false)
   }
 
   const suggestedTags = suggestTags(existingTags, form.draft.tags, 8)
@@ -430,14 +463,14 @@ export function TotpEditorDialog({
     <Field data-invalid={uriError ? "true" : undefined}>
       {showFieldLabel ? (
         <FieldLabel htmlFor={`${id}-uri`} optional>
-          Import otpauth:// URI
+          Setup link
         </FieldLabel>
       ) : null}
       <div className="flex items-center gap-2">
         <Input
           id={`${id}-uri`}
           type="text"
-          aria-label={showFieldLabel ? undefined : "otpauth URI"}
+          aria-label={showFieldLabel ? undefined : "New setup link"}
           disabled={saving}
           autoComplete="off"
           spellCheck={false}
@@ -453,7 +486,10 @@ export function TotpEditorDialog({
           }}
           onPaste={(e) => {
             const pasted = e.clipboardData.getData("text")
-            if (pasted.trim().toLowerCase().startsWith("otpauth://")) {
+            if (
+              pasted.trim().toLowerCase().startsWith("otpauth://") ||
+              isValidBase32Secret(pasted)
+            ) {
               e.preventDefault()
               setUriInput(pasted)
               applyOtpAuthUri(pasted)
@@ -473,16 +509,13 @@ export function TotpEditorDialog({
           className="max-sm:h-10 pointer-coarse:h-10"
           onClick={() => applyOtpAuthUri(uriInput)}
         >
-          <QrCodeIcon data-icon="inline-start" aria-hidden />
-          Parse
+          Fill in
         </Button>
       </div>
       {uriError ? (
         <FieldError>{uriError}</FieldError>
       ) : (
-        <FieldDescription>
-          Paste it to fill in all the fields
-        </FieldDescription>
+        <FieldDescription>It starts with otpauth://</FieldDescription>
       )}
     </Field>
   )
@@ -497,7 +530,7 @@ export function TotpEditorDialog({
 
   const leaveChanges = [
     ...form.changes.map((c) => c.label),
-    ...(hasPendingUri ? ["Unparsed otpauth URI"] : []),
+    ...(hasPendingUri ? ["Setup link"] : []),
   ]
 
   return (
@@ -510,6 +543,8 @@ export function TotpEditorDialog({
       onOpenChangeComplete={(isOpen) => {
         if (!isOpen) {
           clearTimers()
+          setSaving(false)
+          setRemoving(false)
           form.saveAs(draftFromTotp(null))
           setUriInput("")
           setUriError(null)
@@ -522,7 +557,7 @@ export function TotpEditorDialog({
         }
       }}
     >
-      <DialogContent>
+      <DialogContent finalFocus={() => focusAfterDelete?.() ?? true}>
         <form
           ref={formRef}
           onSubmit={handleSubmit}
@@ -537,10 +572,7 @@ export function TotpEditorDialog({
 
           <DialogBody>
             <FieldGroup>
-              <DialogError errors={form.otherErrors}>
-                {/* One reason in two sentences, not a list of two. */}
-                {form.otherErrors.join(" ") || undefined}
-              </DialogError>
+              <SaveRefused reasons={form.otherErrors} conflict={conflict} />
               <ChangedElsewhere
                 fields={latest.changedOnBothSides}
                 deleted={deleted}
@@ -548,7 +580,7 @@ export function TotpEditorDialog({
 
               {entry ? (
                 <Disclosure
-                  summary="Replace from otpauth:// URI"
+                  summary="Fill in from a new setup link"
                   open={uriDisclosureOpen}
                   onOpenChange={setUriDisclosureOpen}
                 >
@@ -724,9 +756,9 @@ export function TotpEditorDialog({
                 )}
               </div>
 
-              {/* Container-aware 3-control TOTP parameters */}
+              {/* Side by side where the dialog has the room */}
               <div className="@container/totp-params">
-                <div className="grid grid-cols-1 gap-3 @[26rem]/totp-params:grid-cols-3">
+                <div className="grid grid-cols-1 gap-4 @[26rem]/totp-params:grid-cols-3">
                   <FormField form={form} name="algorithm" id={`${id}-alg`}>
                     {({ id: fieldId, labelId, value, onChange }) => (
                       <SelectField
@@ -792,7 +824,7 @@ export function TotpEditorDialog({
 
               <FormField form={form} name="tags" id={`${id}-tags`} optional>
                 {({ id: fieldId, value, onChange }) => (
-                  <div className="grid gap-1.5">
+                  <div className="grid grid-cols-1 gap-1.5">
                     <Input
                       ref={tagsInputRef}
                       id={fieldId}
@@ -803,21 +835,11 @@ export function TotpEditorDialog({
                     <span className="text-xs text-muted-foreground">
                       Separate tags with commas
                     </span>
-                    {suggestedTags.length > 0 ? (
-                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5 pointer-coarse:gap-x-2 pointer-coarse:gap-y-4">
-                        {suggestedTags.map((tag) => (
-                          <Button
-                            key={tag}
-                            type="button"
-                            variant="outline"
-                            disabled={saving}
-                            onClick={() => addQuickTag(tag)}
-                          >
-                            + {tag}
-                          </Button>
-                        ))}
-                      </div>
-                    ) : null}
+                    <TagSuggestions
+                      tags={suggestedTags}
+                      disabled={saving}
+                      onPick={addQuickTag}
+                    />
                   </div>
                 )}
               </FormField>
@@ -837,7 +859,7 @@ export function TotpEditorDialog({
               {exportUri ? (
                 <Field>
                   <FieldLabel htmlFor={`${id}-export-uri`}>
-                    Export otpauth:// URI
+                    Setup link
                   </FieldLabel>
                   <InputGroup>
                     <InputGroupInput
@@ -853,7 +875,7 @@ export function TotpEditorDialog({
                       value={
                         showExportUri
                           ? exportUri
-                          : "otpauth://totp/••••••••••••••••••••"
+                          : "otpauth://••••••••••••••••••••"
                       }
                       translate="no"
                       className="font-mono text-xs"
@@ -867,8 +889,8 @@ export function TotpEditorDialog({
                               size="icon-xs"
                               aria-label={
                                 showExportUri
-                                  ? "Hide otpauth URI"
-                                  : "Show otpauth URI"
+                                  ? "Hide setup link"
+                                  : "Show setup link"
                               }
                               aria-pressed={showExportUri}
                               onClick={() => setShowExportUri((v) => !v)}
@@ -882,14 +904,14 @@ export function TotpEditorDialog({
                           }
                         />
                         <TooltipContent>
-                          {showExportUri ? "Hide URI" : "Show URI"}
+                          {showExportUri ? "Hide setup link" : "Show setup link"}
                         </TooltipContent>
                       </Tooltip>
                       <CopyButton
                         value={exportUri}
-                        label="otpauth URI"
+                        label="setup link"
                         size="icon-xs"
-                        onCopy={(val) => copySecret(val, "otpauth URI")}
+                        onCopy={(val) => copySecret(val, "setup link")}
                       />
                     </InputGroupAddon>
                   </InputGroup>
@@ -931,7 +953,7 @@ export function TotpEditorDialog({
               busy={saving}
               disabled={Boolean(entry && !form.dirty && !deleted)}
             >
-              {entry ? "Save changes" : "Save one-time code"}
+              {entry ? "Save" : "Save one-time code"}
             </ActionButton>
           </DialogFooter>
         </form>
@@ -950,12 +972,10 @@ export function TotpEditorDialog({
             onOpenChange={setConfirmDeleteOpen}
             title={`Delete "${labelWithAccount}"?`}
             description="Older snapshots still hold it. You can restore one in Settings."
+            returnFocus={focusAfterDelete}
             action="Delete one-time code"
             destructive
-            onConfirm={async () => {
-              await onDelete(entry)
-              onOpenChange(false)
-            }}
+            onConfirm={() => handleDelete(entry)}
           />
         ) : null}
       </DialogContent>

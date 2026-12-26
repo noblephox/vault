@@ -12,7 +12,6 @@ import {
 import { ActionButton } from "@/components/kit/action-button"
 import { ConfirmDialog } from "@/components/kit/confirm-dialog"
 import { useFormPopoverLayout } from "@/components/kit/form-bar"
-import { DialogError } from "@/components/kit/form-errors"
 import { FormField } from "@/components/kit/form-layout"
 import { type FormSpec, useFormState } from "@/components/kit/form-state"
 import { LeaveGuardDialog, useCloseGuard } from "@/components/kit/leave-guard"
@@ -53,6 +52,7 @@ import {
   generatePassword,
 } from "@/lib/crypto/password"
 import type { CredentialEntry } from "@/lib/crypto/vault-schema"
+import { plural } from "@/lib/format"
 import { safeExternalUrl } from "@/lib/safe-href"
 import { applyTagSuggestion, suggestTags } from "@/lib/tag-suggestions"
 import { useSecretCopy } from "@/lib/use-clipboard-clear"
@@ -63,6 +63,8 @@ import { useLatestRecord } from "@/lib/use-latest-record"
 import { ChangedElsewhere } from "./changed-elsewhere"
 import { PasswordInput } from "./password-input"
 import { STRENGTH_STATUS, strengthKeyOf } from "./password-strength"
+import { SaveRefused, isConflict } from "./save-refused"
+import { TagSuggestions } from "./tag-suggestions"
 
 type CredentialDraft = {
   title: string
@@ -89,7 +91,7 @@ const SPEC: FormSpec<CredentialDraft> = {
     label: "Title",
     check: (v) => (!v.trim() ? "Enter a title" : null),
   },
-  username: { label: "Username or email" },
+  username: { label: "Username" },
   password: {
     label: "Password",
     check: (v) => (!v ? "Enter a password" : null),
@@ -156,6 +158,7 @@ export function CredentialEditorDialog({
   onExited,
   onSave,
   onDelete,
+  focusAfterDelete,
 }: {
   open: boolean
   session: number
@@ -169,8 +172,10 @@ export function CredentialEditorDialog({
     data: Omit<CredentialEntry, "id" | "created_at" | "updated_at"> & {
       id?: string
     }
-  ) => Promise<void>
+  ) => Promise<unknown>
   onDelete?: (entry: CredentialEntry) => Promise<void>
+  /** Where the focus goes after a delete made here; null without one. */
+  focusAfterDelete?: () => HTMLElement | null
 }) {
   const id = React.useId()
   const copySecret = useSecretCopy()
@@ -205,13 +210,19 @@ export function CredentialEditorDialog({
     stored: CredentialDraft
   } | null>(null)
   const current = entries?.find((e) => e.id === (entry?.id ?? newId))
-  const deleted = Boolean(open && entry && entries && !current)
+  // Its own delete takes the entry away too. Once closed, the dialog keeps its
+  // last look until it is gone.
+  const [removing, setRemoving] = React.useState(false)
+  const [deleted, setDeleted] = React.useState(false)
+  const gone = Boolean(entry && entries && !current && !removing)
+  if (open && gone !== deleted) setDeleted(gone)
+  const [conflict, setConflict] = React.useState(false)
   const latest = useLatestRecord({
     form,
     source: entries,
     record: current,
     toDraft: draftFromEntry,
-    hold: saving || !open,
+    hold: saving || removing || !open,
     sent,
   })
   const [confirmDeleteOpen, setConfirmDeleteOpen] = React.useState(false)
@@ -250,6 +261,8 @@ export function CredentialEditorDialog({
     setLastSession(session)
     setNewId(crypto.randomUUID())
     setSent(null)
+    setSaving(false)
+    setRemoving(false)
     latest.restart()
     form.saveAs(draftFromEntry(entry))
     setShowPassword(false)
@@ -333,7 +346,6 @@ export function CredentialEditorDialog({
     }
     try {
       await onSave(data)
-      form.saveAs(draft)
       toast.add({
         title: "Saved credential",
         type: "success",
@@ -346,10 +358,27 @@ export function CredentialEditorDialog({
           stored: { ...data, tags: data.tags.join(", ") },
         })
       }
+      setConflict(isConflict(caught))
       form.refuse({}, saveRefusal(caught))
-    } finally {
       setSaving(false)
     }
+  }
+
+  async function handleDelete(target: CredentialEntry) {
+    setRemoving(true)
+    try {
+      await onDelete?.(target)
+    } catch (caught) {
+      setRemoving(false)
+      if (!isConflict(caught)) throw caught
+      // Told in the form, where the way out is.
+      setConflict(true)
+      form.refuse({}, [
+        "The vault was changed somewhere else, so this was not deleted. Reload the latest version, then try again.",
+      ])
+      return
+    }
+    onOpenChange(false)
   }
 
   const suggestedTags = suggestTags(existingTags, form.draft.tags, 8)
@@ -370,6 +399,8 @@ export function CredentialEditorDialog({
       onOpenChangeComplete={(isOpen) => {
         if (!isOpen) {
           clearTimers()
+          setSaving(false)
+          setRemoving(false)
           form.saveAs(draftFromEntry(null))
           setShowPassword(false)
           setCopiedPassword(false)
@@ -379,7 +410,7 @@ export function CredentialEditorDialog({
         }
       }}
     >
-      <DialogContent>
+      <DialogContent finalFocus={() => focusAfterDelete?.() ?? true}>
         <form
           ref={formRef}
           onSubmit={handleSubmit}
@@ -394,10 +425,7 @@ export function CredentialEditorDialog({
 
           <DialogBody>
             <FieldGroup>
-              <DialogError errors={form.otherErrors}>
-                {/* One reason in two sentences, not a list of two. */}
-                {form.otherErrors.join(" ") || undefined}
-              </DialogError>
+              <SaveRefused reasons={form.otherErrors} conflict={conflict} />
               <ChangedElsewhere
                 fields={latest.changedOnBothSides}
                 deleted={deleted}
@@ -541,7 +569,7 @@ export function CredentialEditorDialog({
                             <PopoverHeader>
                               <PopoverTitle>Password generator</PopoverTitle>
                             </PopoverHeader>
-                            <Field>
+                            <Field className="[--field-w:100%]">
                               <FieldLabel htmlFor={`${id}-gen-len`}>
                                 Length
                               </FieldLabel>
@@ -611,22 +639,21 @@ export function CredentialEditorDialog({
                               onClick={handleGeneratePassword}
                             >
                               <DicesIcon data-icon="inline-start" aria-hidden />
-                              Generate now
+                              Generate
                             </Button>
                           </PopoverContent>
                         </Popover>
                       </div>
                     </div>
-                    {/* As high with the hint as with the strength, so the first
-                        letter moves nothing. An error takes its place. */}
+                    {/* As high with the hint as with the strength and with the
+                        error that takes its place, so nothing moves. */}
                     {hasPassword || !invalid ? (
-                      <div className="flex min-h-5.25 items-center justify-between gap-2">
+                      <div className="flex h-4.5 items-center justify-between gap-2">
                         {hasPassword ? (
                           <>
                             <StatusBadge look={strengthLook} size="compact" />
                             <span className="text-xs text-muted-foreground tabular-nums">
-                              {value.length} chars · ~
-                              {passwordStrength.entropyBits} bits
+                              {plural(value.length, "character")}
                             </span>
                           </>
                         ) : (
@@ -666,7 +693,7 @@ export function CredentialEditorDialog({
 
               <FormField form={form} name="tags" id={`${id}-tags`} optional>
                 {({ id: fieldId, value, onChange }) => (
-                  <div className="grid gap-1.5">
+                  <div className="grid grid-cols-1 gap-1.5">
                     <Input
                       ref={tagsInputRef}
                       id={fieldId}
@@ -677,21 +704,11 @@ export function CredentialEditorDialog({
                     <span className="text-xs text-muted-foreground">
                       Separate tags with commas
                     </span>
-                    {suggestedTags.length > 0 ? (
-                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5 pointer-coarse:gap-x-2 pointer-coarse:gap-y-4">
-                        {suggestedTags.map((tag) => (
-                          <Button
-                            key={tag}
-                            type="button"
-                            variant="outline"
-                            disabled={saving}
-                            onClick={() => addQuickTag(tag)}
-                          >
-                            + {tag}
-                          </Button>
-                        ))}
-                      </div>
-                    ) : null}
+                    <TagSuggestions
+                      tags={suggestedTags}
+                      disabled={saving}
+                      onPick={addQuickTag}
+                    />
                   </div>
                 )}
               </FormField>
@@ -743,7 +760,7 @@ export function CredentialEditorDialog({
               busy={saving}
               disabled={Boolean(entry && !form.dirty && !deleted)}
             >
-              {entry ? "Save changes" : "Save credential"}
+              {entry ? "Save" : "Save credential"}
             </ActionButton>
           </DialogFooter>
         </form>
@@ -762,12 +779,10 @@ export function CredentialEditorDialog({
             onOpenChange={setConfirmDeleteOpen}
             title={`Delete "${entry.title}"?`}
             description="Older snapshots still hold it. You can restore one in Settings."
+            returnFocus={focusAfterDelete}
             action="Delete credential"
             destructive
-            onConfirm={async () => {
-              await onDelete(entry)
-              onOpenChange(false)
-            }}
+            onConfirm={() => handleDelete(entry)}
           />
         ) : null}
       </DialogContent>
