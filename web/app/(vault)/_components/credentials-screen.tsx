@@ -15,9 +15,9 @@ import {
   Trash2Icon,
 } from "lucide-react"
 
+import { CardList } from "@/components/kit/card-list"
 import { CutText } from "@/components/kit/cut-text"
-import { FilterBar, FilterField, Filtered } from "@/components/kit/filter-bar"
-import { CardGrid } from "@/components/kit/layout"
+import { FilterBar, FilterField } from "@/components/kit/filter-bar"
 import { MultiSelect } from "@/components/kit/multi-select"
 import { PageHeader } from "@/components/kit/page-header"
 import { RowMenu } from "@/components/kit/row-menu"
@@ -40,7 +40,6 @@ import {
 } from "@/components/ui/tooltip"
 import { clearSearchParam, useSearchState } from "@/hooks/use-search-state"
 import type { CredentialEntry } from "@/lib/crypto/vault-schema"
-import { plural } from "@/lib/format"
 import { safeExternalUrl } from "@/lib/safe-href"
 import { rankTags } from "@/lib/tag-suggestions"
 import {
@@ -125,7 +124,6 @@ function CredentialCard({
 
   const host = hostOf(entry.url)
   const externalHref = safeExternalUrl(entry.url)
-  const hasNotes = entry.notes.trim().length > 0
 
   function toggleReveal() {
     setRevealSecondsLeft(Math.round(PASSWORD_AUTO_MASK_MS / 1000))
@@ -150,7 +148,7 @@ function CredentialCard({
   }
 
   return (
-    <Card>
+    <Card className="min-w-0">
       <CardHeader>
         <div className="flex min-w-0 items-center gap-3">
           <EntryIcon name={entry.title} url={entry.url} />
@@ -235,9 +233,11 @@ function CredentialCard({
       </CardHeader>
 
       <CardContent className="flex flex-1 flex-col">
-        {/* Full-bleed rows: labels start on the header's left edge and every
-            trailing icon shares the RowMenu's column (24px from the edge). */}
-        <div className="-mx-(--card-spacing) -mb-(--card-spacing) flex flex-1 flex-col divide-y divide-border border-t border-border">
+        {/* Full-bleed rows, lit like a table's. Labels start on the header's
+            left edge, and every trailing icon stands in a 32px box, hung out
+            like the header's buttons, in the RowMenu's column or the link's.
+            Every card has the same rows. */}
+        <div className="-mx-(--card-spacing) -mb-(--card-spacing) flex flex-1 flex-col divide-y divide-(--row-divider) border-t border-(--row-divider)">
           {entry.username ? (
             <button
               type="button"
@@ -245,7 +245,7 @@ function CredentialCard({
               onClick={() =>
                 void handleCopy("user", entry.username, "username")
               }
-              className="group/row flex w-full cursor-pointer items-center justify-between gap-1.5 py-2 pr-2.5 pl-4 text-left transition-colors hover:bg-control-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
+              className="group/row flex w-full cursor-pointer items-center justify-between gap-1.5 py-2 px-(--card-spacing) text-left transition-colors hover:bg-table-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
             >
               <span className="min-w-0 flex-1 space-y-0.5">
                 <span className="block text-xs leading-4 text-muted-foreground">
@@ -258,17 +258,24 @@ function CredentialCard({
                   {entry.username}
                 </CutText>
               </span>
-              <span className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors group-hover/row:text-foreground">
+              <span className="-mr-1.5 flex size-8 shrink-0 items-center justify-center text-muted-foreground transition-colors group-hover/row:text-foreground">
                 <CopyStateIcon copied={copiedField === "user"} />
               </span>
             </button>
-          ) : null}
+          ) : (
+            <div className="space-y-0.5 py-2 px-(--card-spacing)">
+              <span className="block text-xs leading-4 text-muted-foreground">
+                Username
+              </span>
+              <CutText className="block text-sm leading-5 text-muted-foreground" />
+            </div>
+          )}
 
           {/* Password row: full-row click-to-copy when masked; selectable/scrollable
               span with sibling Eye + Copy icon buttons when revealed (0px shift). */}
           <div className="relative">
             {revealed ? (
-              <div className="flex w-full items-center justify-between gap-1.5 py-2 pr-2.5 pl-4">
+              <div className="flex w-full items-center justify-between gap-1.5 py-2 px-(--card-spacing)">
                 <span className="min-w-0 flex-1 space-y-0.5">
                   <span className="flex items-center gap-1.5 text-xs leading-4 text-muted-foreground">
                     <span>Password</span>
@@ -283,8 +290,8 @@ function CredentialCard({
                     {entry.password}
                   </span>
                 </span>
-                <span className="flex shrink-0 items-center gap-0.5 pointer-coarse:gap-2.5">
-                  <span aria-hidden className="size-7 shrink-0" />
+                <span className="-mr-1.5 flex shrink-0 items-center gap-0.5 pointer-coarse:gap-2">
+                  <span aria-hidden className="size-8 shrink-0" />
                   <Tooltip>
                     <TooltipTrigger
                       closeOnClick={false}
@@ -316,7 +323,7 @@ function CredentialCard({
                 onClick={() =>
                   void handleCopy("pass", entry.password, "password")
                 }
-                className="group/row flex w-full cursor-pointer items-center justify-between gap-1.5 py-2 pr-2.5 pl-4 text-left transition-colors hover:bg-control-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
+                className="group/row flex w-full cursor-pointer items-center justify-between gap-1.5 py-2 px-(--card-spacing) text-left transition-colors hover:bg-table-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
               >
                 <span className="min-w-0 flex-1 space-y-0.5">
                   <span className="flex items-center gap-1.5 text-xs leading-4 text-muted-foreground">
@@ -329,15 +336,15 @@ function CredentialCard({
                     ••••••••••••
                   </span>
                 </span>
-                <span className="flex shrink-0 items-center gap-0.5 pointer-coarse:gap-2.5">
-                  <span aria-hidden className="size-7 shrink-0" />
-                  <span className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors group-hover/row:text-foreground">
+                <span className="-mr-1.5 flex shrink-0 items-center gap-0.5 pointer-coarse:gap-2">
+                  <span aria-hidden className="size-8 shrink-0" />
+                  <span className="flex size-8 shrink-0 items-center justify-center text-muted-foreground transition-colors group-hover/row:text-foreground">
                     <CopyStateIcon copied={copiedField === "pass"} />
                   </span>
                 </span>
               </button>
             )}
-            <div className="absolute top-1/2 right-10 -translate-y-1/2 pointer-coarse:right-12">
+            <div className="absolute top-1/2 right-(--card-spacing) mr-7 -translate-y-1/2 pointer-coarse:mr-8.5">
               <Tooltip>
                 <TooltipTrigger
                   render={
@@ -369,14 +376,12 @@ function CredentialCard({
             </div>
           </div>
 
-          {entry.tags.length > 0 || hasNotes ? (
-            <EntryFooter
-              className="mt-auto py-1.5 pr-2.5 pl-4"
-              name={entry.title}
-              tags={entry.tags}
-              notes={entry.notes}
-            />
-          ) : null}
+          <EntryFooter
+            className="mt-auto px-(--card-spacing)"
+            name={entry.title}
+            tags={entry.tags}
+            notes={entry.notes}
+          />
         </div>
         <span className="sr-only" aria-live="polite">
           {copiedField === "user"
@@ -504,24 +509,10 @@ export function CredentialsScreen() {
     setEditorOpen(true)
   }
 
-  const countLabel =
-    credentials.length === 0
-      ? null
-      : activeFilters > 0
-        ? `${filtered.length} of ${credentials.length}`
-        : plural(credentials.length, "secret")
-
   return (
     <>
       <PageHeader
         title="Credentials"
-        meta={
-          countLabel ? (
-            <span className="text-xs text-muted-foreground tabular-nums">
-              {countLabel}
-            </span>
-          ) : undefined
-        }
         actions={
           <Button onClick={openCreate}>
             <PlusIcon data-icon="inline-start" aria-hidden />
@@ -543,8 +534,31 @@ export function CredentialsScreen() {
           }
         />
       ) : (
-        <Filtered
-          by={
+        <CardList
+          label="Credentials"
+          rows={filtered}
+          getRowId={(entry) => entry.id}
+          filterKey={JSON.stringify([
+            filters.q,
+            selectedTags,
+            sortMode,
+            filters.first,
+            filters.opened,
+          ])}
+          pageSizeKey="vault-credentials"
+          noun="credential"
+          cols={3}
+          min="20rem"
+          empty={<NoMatches what="credentials" />}
+          renderCard={(entry) => (
+            <CredentialCard
+              entry={entry}
+              onEdit={openEdit}
+              onCopy={copySecret}
+              onDelete={handleDeleteCredential}
+            />
+          )}
+          filters={
             <FilterBar
               active={activeFilters}
               onClear={resetFilters}
@@ -580,7 +594,13 @@ export function CredentialsScreen() {
                 </FilterField>
               ) : null}
 
-              <FilterField id="cred-sort" label="Sort" active>
+              {/* The order the page opens with is nobody's choice. */}
+              <FilterField
+                id="cred-sort"
+                label="Sort"
+                active={sortMode !== "name"}
+                onClear={() => setParams({ sort: "name" })}
+              >
                 <SelectField
                   id="cred-sort"
                   labelledBy="cred-sort-label"
@@ -594,23 +614,7 @@ export function CredentialsScreen() {
               </FilterField>
             </FilterBar>
           }
-        >
-          {filtered.length === 0 ? (
-            <NoMatches what="credentials" />
-          ) : (
-            <CardGrid cols={3} min="20rem">
-              {filtered.map((entry) => (
-                <CredentialCard
-                  key={entry.id}
-                  entry={entry}
-                  onEdit={openEdit}
-                  onCopy={copySecret}
-                  onDelete={handleDeleteCredential}
-                />
-              ))}
-            </CardGrid>
-          )}
-        </Filtered>
+        />
       )}
 
       <CredentialEditorDialog

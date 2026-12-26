@@ -5,7 +5,11 @@ import { cn } from "@/lib/utils"
 
 import { EntryNotes } from "./entry-notes"
 
-/** The quiet last line of an entry card: tag pills, non-default parameters, notes. */
+/**
+ * The quiet last line of an entry card: tag pills, non-default parameters,
+ * notes. It is there and equally high in every card, so the cards of a page
+ * are alike; the notes button stands in the RowMenu's column.
+ */
 export function EntryFooter({
   name,
   tags,
@@ -21,8 +25,9 @@ export function EntryFooter({
 }) {
   return (
     <div
+      data-slot="entry-foot"
       className={cn(
-        "flex min-h-10 items-center gap-1.5 text-xs leading-4 text-muted-foreground",
+        "flex h-11 shrink-0 items-center gap-1.5 text-xs leading-4 text-muted-foreground",
         className
       )}
     >
@@ -36,12 +41,14 @@ export function EntryFooter({
         ) : null}
       </div>
       {params ? (
-        <CutText className="max-w-32 shrink-0 tabular-nums" translate="no">
+        <CutText className="max-w-40 shrink-0 tabular-nums" translate="no">
           {params}
         </CutText>
       ) : null}
       {notes.trim().length > 0 ? (
-        <EntryNotes name={name} notes={notes} />
+        <span className="-mr-1.5 flex shrink-0">
+          <EntryNotes name={name} notes={notes} />
+        </span>
       ) : null}
     </div>
   )

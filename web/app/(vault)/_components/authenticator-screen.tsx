@@ -12,9 +12,9 @@ import {
   Trash2Icon,
 } from "lucide-react"
 
+import { CardList } from "@/components/kit/card-list"
 import { CutText } from "@/components/kit/cut-text"
-import { FilterBar, FilterField, Filtered } from "@/components/kit/filter-bar"
-import { CardGrid } from "@/components/kit/layout"
+import { FilterBar, FilterField } from "@/components/kit/filter-bar"
 import { MultiSelect } from "@/components/kit/multi-select"
 import { PageHeader } from "@/components/kit/page-header"
 import { RowMenu } from "@/components/kit/row-menu"
@@ -36,7 +36,6 @@ import {
   isValidBase32Secret,
 } from "@/lib/crypto/totp"
 import type { TotpEntry } from "@/lib/crypto/vault-schema"
-import { plural } from "@/lib/format"
 import { rankTags } from "@/lib/tag-suggestions"
 import {
   searchEntries,
@@ -118,12 +117,11 @@ function TotpCard({
   const labelWithAccount = entry.account
     ? `${entry.issuer} (${entry.account})`
     : entry.issuer
-  const hasNotes = entry.notes.trim().length > 0
 
   // Non-default RFC 6238 parameters moved to footer so headers never crush.
   const paramsLabel = [
     entry.algorithm !== "SHA1" ? formatAlgorithm(entry.algorithm) : null,
-    entry.digits !== 6 ? `${entry.digits}d` : null,
+    entry.digits !== 6 ? `${entry.digits} digits` : null,
     entry.period !== 30 ? `${entry.period}s` : null,
   ]
     .filter(Boolean)
@@ -177,7 +175,7 @@ function TotpCard({
   }
 
   return (
-    <Card>
+    <Card className="min-w-0">
       <CardHeader>
         <div className="flex min-w-0 items-center gap-3">
           <EntryIcon name={entry.issuer} />
@@ -234,14 +232,16 @@ function TotpCard({
             disabled={!effectiveLive}
             aria-label={`Copy ${labelWithAccount} code`}
             onClick={() => void handleCopyCode("now")}
-            className="group/code flex w-full cursor-pointer items-center gap-1.5 py-2.5 pr-1.5 pl-3 text-left transition-colors hover:bg-control-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset disabled:cursor-default disabled:opacity-(--disabled-opacity)"
+            className="group/code flex w-full cursor-pointer items-center gap-1.5 py-2 pr-1.5 pl-3 text-left transition-colors hover:bg-control-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset disabled:cursor-default disabled:opacity-(--disabled-opacity)"
           >
             <span
               className={cn(
-                "min-w-0 flex-1 leading-8 font-medium",
+                "min-w-0 flex-1 font-medium",
                 invalidSecret
-                  ? "text-sm text-danger-fg"
-                  : "font-mono text-2xl text-foreground"
+                  ? "text-sm leading-8 text-danger-fg"
+                  : // Mono by its family, not `font-mono`: in a card the kit
+                    // sizes that class for identifiers (13px).
+                    "[font-family:var(--font-mono)] text-2xl text-foreground slashed-zero"
               )}
             >
               {invalidSecret
@@ -323,15 +323,13 @@ function TotpCard({
           </button>
         </div>
 
-        {entry.tags.length > 0 || hasNotes || paramsLabel ? (
-          <EntryFooter
-            className="mt-auto -mr-1.5 -mb-(--card-spacing) py-1.5"
-            name={labelWithAccount}
-            tags={entry.tags}
-            notes={entry.notes}
-            params={paramsLabel}
-          />
-        ) : null}
+        <EntryFooter
+          className="mt-auto -mb-(--card-spacing)"
+          name={labelWithAccount}
+          tags={entry.tags}
+          notes={entry.notes}
+          params={paramsLabel}
+        />
         <span className="sr-only" aria-live="polite">
           {copiedTarget === "now"
             ? `Copied ${labelWithAccount} code`
@@ -454,24 +452,10 @@ export function AuthenticatorScreen() {
     setEditorOpen(true)
   }
 
-  const countLabel =
-    totps.length === 0
-      ? null
-      : activeFilters > 0
-        ? `${filtered.length} of ${totps.length}`
-        : plural(totps.length, "TOTP key")
-
   return (
     <>
       <PageHeader
         title="Authenticator"
-        meta={
-          countLabel ? (
-            <span className="text-xs text-muted-foreground tabular-nums">
-              {countLabel}
-            </span>
-          ) : undefined
-        }
         actions={
           <Button onClick={openCreate}>
             <PlusIcon data-icon="inline-start" aria-hidden />
@@ -493,8 +477,32 @@ export function AuthenticatorScreen() {
           }
         />
       ) : (
-        <Filtered
-          by={
+        <CardList
+          label="One-time codes"
+          rows={filtered}
+          getRowId={(entry) => entry.id}
+          filterKey={JSON.stringify([
+            filters.q,
+            selectedTags,
+            sortMode,
+            filters.first,
+            filters.opened,
+          ])}
+          pageSizeKey="vault-authenticator"
+          noun="one-time code"
+          cols={3}
+          min="20rem"
+          empty={<NoMatches what="one-time codes" />}
+          renderCard={(entry) => (
+            <TotpCard
+              entry={entry}
+              live={liveCodes[entry.id]}
+              onEdit={openEdit}
+              onCopy={copySecret}
+              onDelete={handleDeleteTotp}
+            />
+          )}
+          filters={
             <FilterBar
               active={activeFilters}
               onClear={resetFilters}
@@ -530,7 +538,13 @@ export function AuthenticatorScreen() {
                 </FilterField>
               ) : null}
 
-              <FilterField id="totp-sort" label="Sort" active>
+              {/* The order the page opens with is nobody's choice. */}
+              <FilterField
+                id="totp-sort"
+                label="Sort"
+                active={sortMode !== "name"}
+                onClear={() => setParams({ sort: "name" })}
+              >
                 <SelectField
                   id="totp-sort"
                   labelledBy="totp-sort-label"
@@ -544,24 +558,7 @@ export function AuthenticatorScreen() {
               </FilterField>
             </FilterBar>
           }
-        >
-          {filtered.length === 0 ? (
-            <NoMatches what="TOTP keys" />
-          ) : (
-            <CardGrid cols={3} min="20rem">
-              {filtered.map((entry) => (
-                <TotpCard
-                  key={entry.id}
-                  entry={entry}
-                  live={liveCodes[entry.id]}
-                  onEdit={openEdit}
-                  onCopy={copySecret}
-                  onDelete={handleDeleteTotp}
-                />
-              ))}
-            </CardGrid>
-          )}
-        </Filtered>
+        />
       )}
 
       <TotpEditorDialog
