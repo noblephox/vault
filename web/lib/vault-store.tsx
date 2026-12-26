@@ -49,13 +49,16 @@ import {
   saysVaultGone,
   sessionReplaced,
   signedOut,
+  unreadable,
 } from "@/lib/vault-answers"
+import { readBackup } from "@/lib/vault-backup"
 import {
   clearManagedClipboard,
   resumeClipboardClear,
 } from "@/lib/use-clipboard-clear"
 import { clearTotpCache } from "@/lib/use-totp-codes"
 import { clearVaultFilters } from "@/lib/vault-filters"
+import { plural } from "@/lib/format"
 import { hasUnsaved } from "@/lib/unsaved"
 import { ashyStorageKey } from "@/lib/utils"
 import {
@@ -74,20 +77,26 @@ export function describeVaultError(error: unknown): string {
   ) {
     return error.message
   }
-  if (error instanceof ApiError) return describeError(error)
+  if (error instanceof ApiError) {
+    if (error.status === 429 && error.retryAfterSeconds)
+      return `Too many tries. Wait ${plural(error.retryAfterSeconds, "second")}, then try again.`
+    // The server's own words for the steps between browser and server.
+    if (error.status < 500 && /gate|proof|challenge/i.test(error.message))
+      return "The server did not accept this. Try again."
+    return describeError(error)
+  }
   if (
     error instanceof DOMException &&
     (error.name === "OperationError" || error.name === "DataError")
   ) {
-    return "Decryption failed. Check your passphrase or encrypted payload."
+    return "This could not be decrypted. It may be damaged."
   }
+  // The slow step from passphrase to key: phones run out of memory there.
   if (
     error instanceof Error &&
-    /argon2|webcrypto|subtle|worker|decrypt|cipher|backup|passphrase|locked/i.test(
-      error.message
-    )
+    /argon2|webcrypto|subtle|worker|memory/i.test(error.message)
   ) {
-    return error.message
+    return "This device could not open or make the key. Close other tabs or apps, then try again."
   }
   return describeError(error)
 }
@@ -230,8 +239,6 @@ export function useVault(): VaultContextValue {
 /** The one message between tabs. */
 const LOCK_TABS = "lock"
 
-const MAX_BACKUP_CHARS = 16 * 1024 * 1024
-
 function kdfParamsEqual(a: KdfParams, b: KdfParams): boolean {
   return (
     a.algorithm === b.algorithm &&
@@ -241,45 +248,31 @@ function kdfParamsEqual(a: KdfParams, b: KdfParams): boolean {
   )
 }
 
+const badServerData = () =>
+  new VaultClientError("The server sent data that Vault cannot use.")
+
 function validateVaultKdfAndSalt(
   kdfParams: unknown,
   kdfSalt: unknown
 ): KdfParams {
-  let validParams: KdfParams
   try {
-    validParams = validateKdfParams(kdfParams)
-  } catch (err) {
-    throw new VaultClientError(
-      err instanceof Error ? err.message : "Invalid vault KDF parameters."
-    )
+    validateSaltBytes(fromBase64Url(String(kdfSalt)))
+    return validateKdfParams(kdfParams)
+  } catch {
+    throw badServerData()
   }
-  if (typeof kdfSalt !== "string") {
-    throw new VaultClientError("Invalid vault KDF salt.")
-  }
-  try {
-    validateSaltBytes(fromBase64Url(kdfSalt))
-  } catch (err) {
-    throw new VaultClientError(
-      err instanceof Error ? err.message : "Invalid vault KDF salt."
-    )
-  }
-  return validParams
 }
 
 export function validateGateSeed(seed: unknown): string {
-  if (typeof seed !== "string") {
-    throw new VaultClientError("Invalid vault gate seed.")
-  }
+  if (typeof seed !== "string") throw badServerData()
   let bytes: Uint8Array<ArrayBuffer>
   try {
     bytes = fromBase64Url(seed)
   } catch {
-    throw new VaultClientError("Invalid vault gate seed.")
+    throw badServerData()
   }
   try {
-    if (bytes.byteLength !== 32) {
-      throw new VaultClientError("Invalid vault gate seed length.")
-    }
+    if (bytes.byteLength !== 32) throw badServerData()
   } finally {
     wipeBytes(bytes)
   }
@@ -548,14 +541,7 @@ export function VaultProvider({
 
   const initializeVault = React.useCallback(
     async (passphrase: string, kdfParams: KdfParams) => {
-      let validKdfParams: KdfParams
-      try {
-        validKdfParams = validateKdfParams(kdfParams)
-      } catch (err) {
-        throw new VaultClientError(
-          err instanceof Error ? err.message : "Invalid KDF parameters."
-        )
-      }
+      const validKdfParams = validateKdfParams(kdfParams)
       const { gate_seed } = await vaultApi.challenge()
       const validGateSeed = validateGateSeed(gate_seed)
       const kdfSalt = generateSaltB64()
@@ -624,7 +610,7 @@ export function VaultProvider({
       if (!latestStatus.initialized) {
         setStatus(latestStatus)
         throw new VaultClientError(
-          "Vault is not initialized yet. Create a new master passphrase."
+          "There is no vault on the server any more. You can create a new one."
         )
       }
       setStatus(latestStatus)
@@ -654,7 +640,7 @@ export function VaultProvider({
         !kdfParamsEqual(unlockedRes.kdf_params, validKdfParams)
       ) {
         throw new VaultClientError(
-          "Vault cryptographic parameters changed during unlock. Please try again."
+          "The vault was changed somewhere else just now. Try again."
         )
       }
       let decrypted: VaultPayload
@@ -665,10 +651,8 @@ export function VaultProvider({
           unlockedRes.encrypted_blob,
           validKdfParams
         )
-      } catch {
-        throw new VaultClientError(
-          "Vault payload could not be decrypted with this passphrase."
-        )
+      } catch (err) {
+        throw unreadable(err, "vault")
       }
 
       const nextSession: UnlockedSession = {
@@ -1043,7 +1027,7 @@ export function VaultProvider({
         toast.close()
         toast.add({
           title: look.rekeyed
-            ? "Your new passphrase is in force"
+            ? "Changed the passphrase"
             : "Your last change was saved",
           type: "success",
         })
@@ -1261,14 +1245,7 @@ export function VaultProvider({
       newPassphrase: string,
       newKdfParams: KdfParams
     ) => {
-      let validNewKdfParams: KdfParams
-      try {
-        validNewKdfParams = validateKdfParams(newKdfParams)
-      } catch (err) {
-        throw new VaultClientError(
-          err instanceof Error ? err.message : "Invalid KDF parameters."
-        )
-      }
+      const validNewKdfParams = validateKdfParams(newKdfParams)
 
       return enqueue(async (): Promise<{ durationMs: number }> => {
         const open = sessionRef.current
@@ -1307,7 +1284,7 @@ export function VaultProvider({
           currentGateSeed
         )
         if (currentGateProof !== cur.gateProof) {
-          throw new ApiError(401, "Current master passphrase is incorrect.")
+          throw new ApiError(401, "Incorrect passphrase")
         }
         if (sessionRef.current !== cur) throw new VaultLockedError()
 
@@ -1495,7 +1472,11 @@ export function VaultProvider({
       try {
         rev = await vaultApi.fetchRevision(revisionId, cur.gateProof)
       } catch (err) {
-        if (err instanceof ApiError && /revision/i.test(err.message)) throw err
+        // The only one the server calls by that name: newer ones took its place.
+        if (err instanceof ApiError && /revision/i.test(err.message))
+          throw new VaultClientError(
+            "This snapshot is no longer on the server."
+          )
         return await settleRefusal(cur, err, "refused")
       }
       if (sessionRef.current !== cur) {
@@ -1509,10 +1490,8 @@ export function VaultProvider({
           rev.encrypted_blob,
           cur.meta.kdf_params
         )
-      } catch {
-        throw new VaultClientError(
-          "This snapshot was encrypted under a previous master passphrase and cannot be decrypted with the current key."
-        )
+      } catch (err) {
+        throw unreadable(err, "snapshot")
       }
       if (sessionRef.current !== cur) {
         throw new VaultLockedError()
@@ -1563,38 +1542,9 @@ export function VaultProvider({
     async (backupJson: string, backupPassphrase: string) => {
       const cur = sessionRef.current
       if (!cur) throw new VaultLockedError()
-      if (backupJson.length > MAX_BACKUP_CHARS) {
-        throw new VaultClientError("Backup file exceeds the 16 MiB size limit.")
-      }
-      let parsed: unknown
-      try {
-        parsed = JSON.parse(backupJson)
-      } catch {
-        throw new VaultClientError("Backup file is not valid JSON.")
-      }
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-        throw new VaultClientError("Backup file structure is invalid.")
-      }
-      const obj = parsed as Record<string, unknown>
-      if (
-        obj.format !== "noblephox-vault-backup-v1" ||
-        typeof obj.kdf_salt !== "string" ||
-        typeof obj.encrypted_blob !== "string" ||
-        !obj.kdf_params ||
-        typeof obj.kdf_params !== "object" ||
-        Array.isArray(obj.kdf_params)
-      ) {
-        throw new VaultClientError("Unrecognized vault backup format.")
-      }
-
-      const validKdfParams = validateVaultKdfAndSalt(
-        obj.kdf_params,
-        obj.kdf_salt
-      )
+      const { salt, params, blob } = readBackup(backupJson)
 
       let importedPayload: VaultPayload
-      const salt = obj.kdf_salt
-      const blob = obj.encrypted_blob
       try {
         importedPayload = await tryBothForms(
           salt,
@@ -1603,18 +1553,18 @@ export function VaultProvider({
             const { encKey } = await deriveVaultKeys(
               backupPassphrase,
               salt,
-              validKdfParams
-            )
+              params
+            ).catch((err: unknown) => {
+              // Says nothing about the file or the passphrase.
+              throw new VaultClientError(describeVaultError(err))
+            })
             if (sessionRef.current !== cur) throw new VaultLockedError()
-            return decryptVaultPayload(encKey, salt, blob, validKdfParams)
+            return decryptVaultPayload(encKey, salt, blob, params)
           },
           isWrongKey
         )
       } catch (err) {
-        if (err instanceof VaultLockedError) throw err
-        throw new VaultClientError(
-          "Could not decrypt backup with that passphrase."
-        )
+        throw err instanceof VaultClientError ? err : unreadable(err, "backup")
       }
       if (sessionRef.current !== cur) {
         throw new VaultLockedError()

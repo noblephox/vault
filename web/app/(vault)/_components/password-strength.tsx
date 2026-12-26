@@ -44,13 +44,10 @@ function segmentToneClass(score: number, active: boolean) {
 export function PasswordStrength({
   passphrase,
   label = "Passphrase strength",
-  hideDescription = false,
   error,
 }: {
   passphrase: string
   label?: string
-  /** Leaves the advice out while the form shows a FieldError of its own. */
-  hideDescription?: boolean
   /** What is wrong with the passphrase, in the place of the advice. */
   error?: string | null
 }) {
@@ -61,12 +58,9 @@ export function PasswordStrength({
 
   return (
     <div className="grid gap-1.5 pt-1">
-      <div className="flex h-5.5 items-center justify-between gap-2 text-xs text-muted-foreground">
+      <div className="flex h-5.5 items-center text-xs text-muted-foreground">
         {hasValue ? (
-          <>
-            <StatusBadge look={look} size="compact" />
-            <span className="tabular-nums">~{strength.entropyBits} bits</span>
-          </>
+          <StatusBadge look={look} size="compact" />
         ) : (
           <span>At least 10 characters</span>
         )}
@@ -98,7 +92,7 @@ export function PasswordStrength({
       </div>
       {error ? (
         <FieldError>{error}</FieldError>
-      ) : hideDescription ? null : (
+      ) : (
         <FieldDescription>{strength.hint}</FieldDescription>
       )}
     </div>

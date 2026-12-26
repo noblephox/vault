@@ -184,7 +184,7 @@ describe("a 401 while saving (T3, S8)", () => {
     expect(page()).not.toMatch(/Airline|long typed text/)
 
     // A failed try does not take the reason away; opening does.
-    type("Master passphrase", "master")
+    type("Passphrase", "master")
     await press("Unlock vault")
     await reads(/Incorrect passphrase/)
     await reads(/The passphrase was changed or the vault was reset/)
@@ -206,8 +206,8 @@ describe("a passphrase change without an answer (T4, S2)", () => {
     const server = fakeServer({ credentials: [AIRLINE] })
     const { vault, unlock } = await rotate(server)
     server.faults.push("answer-lost")
-    await press("Rotate passphrase")
-    await reads("Master passphrase rotated")
+    await press("Change passphrase")
+    await reads("Changed the passphrase")
     expect(page()).not.toMatch(/failed/)
     act(() => vault().lockVault())
     await unlock("quiet river stone")
@@ -218,7 +218,7 @@ describe("a passphrase change without an answer (T4, S2)", () => {
     const server = fakeServer()
     await rotate(server)
     server.faults.push("request-lost")
-    await press("Rotate passphrase")
+    await press("Change passphrase")
     await reads("Passphrase not changed")
     await reads(/Your old passphrase still works/)
   })
@@ -237,12 +237,12 @@ describe("a passphrase change without an answer (T4, S2)", () => {
         server.down = true
       }
     })
-    await press("Rotate passphrase")
+    await press("Change passphrase")
     await reads("Not known whether the passphrase changed")
     await reads(/keep both\. Try the new one first/)
     server.down = false
-    await press("Rotate passphrase")
-    await reads("Master passphrase rotated")
+    await press("Change passphrase")
+    await reads("Changed the passphrase")
     expect(server.calls.filter((c) => c === "rekey")).toHaveLength(1)
   })
 })
@@ -259,7 +259,7 @@ describe("a change nobody could tell about", () => {
       server.down = true
       throw lost()
     })
-    await press("Rotate passphrase")
+    await press("Change passphrase")
     await reads("Not known whether the passphrase changed")
     server.down = false
     window.dispatchEvent(new Event("online"))
@@ -334,7 +334,7 @@ describe("two browsers (T2)", () => {
   it("keeps a typed preference and takes the other one from elsewhere", async () => {
     const server = fakeServer()
     const { vault } = await show(server, <SettingsScreen />)
-    const lock = screen.getByLabelText(/Auto-lock idle/)
+    const lock = screen.getByLabelText("Lock after")
     fireEvent.change(lock, { target: { value: "20" } })
     fireEvent.blur(lock)
     server.elsewhere(() => ({
@@ -342,7 +342,7 @@ describe("two browsers (T2)", () => {
     }))
     await act(() => vault().reloadVault())
     await press("Save preferences")
-    await reads("Preferences saved")
+    await reads("Saved preferences")
     expect(server.payload.settings).toEqual({
       auto_lock_minutes: 20,
       clipboard_clear_seconds: 90,

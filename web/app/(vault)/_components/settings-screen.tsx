@@ -35,7 +35,6 @@ import { CardStack } from "@/components/kit/layout"
 import { PageHeader } from "@/components/kit/page-header"
 import { SelectField } from "@/components/kit/select-field"
 import { EmptyState } from "@/components/kit/states"
-import { StatusBadge, defineStatuses } from "@/components/kit/status-badge"
 import { Time } from "@/components/kit/time"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
@@ -77,7 +76,6 @@ import { ApiError, isSessionEnded } from "@/lib/api"
 import {
   DEFAULT_KDF_PRESET,
   KDF_PRESETS,
-  type KdfParams,
   type KdfPresetId,
   formatKdfSummary,
   getKdfPreset,
@@ -86,8 +84,14 @@ import {
 import { DASH, bytes, plural } from "@/lib/format"
 import type { VaultPreferences } from "@/lib/crypto/vault-schema"
 import { useLatestRecord } from "@/lib/use-latest-record"
+import { samePassphrase } from "@/lib/crypto/passphrase-forms"
 import type { RevisionSummary } from "@/lib/vault-api"
-import { RekeyError, rekeyNotDone } from "@/lib/vault-answers"
+import { readBackup } from "@/lib/vault-backup"
+import {
+  RekeyError,
+  VaultClientError,
+  rekeyNotDone,
+} from "@/lib/vault-answers"
 import { describeVaultError, saveRefusal, useVault } from "@/lib/vault-store"
 
 import { ChangedElsewhere } from "./changed-elsewhere"
@@ -110,61 +114,40 @@ const toPrefsDraft = (prefs: VaultPreferences): PrefsDraft => ({
 
 const PREFS_SPEC: FormSpec<PrefsDraft> = {
   auto_lock_minutes: {
-    label: "Auto-lock idle",
+    label: "Lock after",
     check: (v) =>
-      v < 0 || v > 240 ? "Enter a value between 0 and 240 minutes." : null,
+      v < 0 || v > 240 ? "Use 0 to 240 minutes" : null,
   },
   clipboard_clear_seconds: {
-    label: "Clipboard clear",
+    label: "Clear clipboard after",
     check: (v) =>
-      v < 0 || v > 300 ? "Enter a value between 0 and 300 seconds." : null,
+      v < 0 || v > 300 ? "Use 0 to 300 seconds" : null,
   },
 }
 
 const MAX_BACKUP_FILE_BYTES = 10 * 1024 * 1024
 
-const BACKUP_STATUS = defineStatuses({
-  verified: { tone: "ok", label: "Valid v1 backup" },
-})
-
-type ParsedBackupMeta = {
-  version: number | null
-  exportedAt: string | null
-  kdfSummary: string
-}
-
-function parseBackupPreview(raw: string): ParsedBackupMeta | null {
-  if (!raw.trim()) return null
+/** What the file says of itself; nothing when it is no backup. */
+function backupFacts(text: string) {
   try {
-    const parsed: unknown = JSON.parse(raw)
-    if (!parsed || typeof parsed !== "object") return null
-    const obj = parsed as Record<string, unknown>
-    if (
-      obj.format !== "noblephox-vault-backup-v1" ||
-      typeof obj.kdf_salt !== "string" ||
-      typeof obj.encrypted_blob !== "string" ||
-      !obj.kdf_params ||
-      typeof obj.kdf_params !== "object"
-    ) {
-      return null
-    }
-    const kdf = obj.kdf_params as Partial<KdfParams>
-    if (
-      kdf.algorithm !== "argon2id" ||
-      typeof kdf.memory_kib !== "number" ||
-      typeof kdf.iterations !== "number" ||
-      typeof kdf.parallelism !== "number"
-    ) {
-      return null
-    }
-    return {
-      version: typeof obj.version === "number" ? obj.version : null,
-      exportedAt: typeof obj.exported_at === "string" ? obj.exported_at : null,
-      kdfSummary: formatKdfSummary(kdf as KdfParams),
-    }
+    return readBackup(text)
   } catch {
     return null
   }
+}
+
+/** What the last try said about a field; `old` once the field was edited. */
+type Refusal = { text: string; old?: boolean } | null
+const aged = (last: Refusal): Refusal => last && { ...last, old: true }
+
+/** Quiet once the field is edited, but still there: typing moves nothing. */
+function RefusalLine({ refusal }: { refusal: Refusal }) {
+  if (!refusal) return null
+  return refusal.old ? (
+    <FieldDescription>{refusal.text}</FieldDescription>
+  ) : (
+    <FieldError>{refusal.text}</FieldError>
+  )
 }
 
 export function SettingsScreen() {
@@ -221,11 +204,15 @@ export function SettingsScreen() {
     open: boolean
   } | null>(null)
   const [rekeyFieldErrors, setRekeyFieldErrors] = React.useState<{
-    current?: string
+    current?: Refusal
     next?: string
     confirm?: string
   }>({})
   const [rekeyBusy, setRekeyBusy] = React.useState(false)
+  const [rekeyAsk, setRekeyAsk] = React.useState(false)
+  /** The last try had a wrong current passphrase: the focus goes there. */
+  const rekeyWrongRef = React.useRef(false)
+  const rekeyFormRef = React.useRef<HTMLFormElement>(null)
   const curPassRef = React.useRef<HTMLInputElement>(null)
   const newPassRef = React.useRef<HTMLInputElement>(null)
   const confirmNewPassRef = React.useRef<HTMLInputElement>(null)
@@ -277,6 +264,7 @@ export function SettingsScreen() {
   const [importBusy, setImportBusy] = React.useState(false)
   const [importError, setImportError] = React.useState<string | null>(null)
   const importReadSessionRef = React.useRef(0)
+  const importFileRef = React.useRef<HTMLInputElement>(null)
 
   React.useEffect(() => {
     return () => {
@@ -305,12 +293,8 @@ export function SettingsScreen() {
   const [resetPass, setResetPass] = React.useState("")
   const [resetWord, setResetWord] = React.useState("")
   const [resetBusy, setResetBusy] = React.useState(false)
-  const [resetPassError, setResetPassError] = React.useState<string | null>(
-    null
-  )
-  const [resetWordError, setResetWordError] = React.useState<string | null>(
-    null
-  )
+  const [resetPassError, setResetPassError] = React.useState<Refusal>(null)
+  const [resetWordError, setResetWordError] = React.useState<Refusal>(null)
   const [resetServerError, setResetServerError] = React.useState<string | null>(
     null
   )
@@ -333,7 +317,16 @@ export function SettingsScreen() {
   if (!payload || !meta) return null
 
   const selectedPreset = getKdfPreset(presetId)
-  const parsedBackup = parseBackupPreview(importJson)
+  const protectionNow = matchKdfPreset(meta.kdf_params)
+  const wrongCurrent = Boolean(
+    rekeyFieldErrors.current && !rekeyFieldErrors.current.old
+  )
+  const samePhrase = samePassphrase(currentPass, newPass)
+  const parsedBackup = backupFacts(importJson)
+  // A server can be set to keep no snapshots: only promise what is seen here.
+  const kept = meta.revisions.length
+    ? "The vault as it is now is kept as a snapshot."
+    : "Export a backup first if you want to keep what is here now."
 
   async function handleSavePreferences(
     event: React.FormEvent<HTMLFormElement>
@@ -351,8 +344,7 @@ export function SettingsScreen() {
       })
       prefsForm.saveAs(next)
       toast.add({
-        title: "Preferences saved",
-        description: "Encrypted inside your vault.",
+        title: "Saved preferences",
         type: "success",
       })
     } catch (caught) {
@@ -366,40 +358,46 @@ export function SettingsScreen() {
   async function handleRekey(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (rekeyBusy) return
-    setRekeyError(null)
-    setRekeyFieldErrors({})
+    // What the last try said stays until the next answer: nothing moves.
 
     if (!currentPass) {
-      setRekeyFieldErrors({ current: "Enter your current master passphrase." })
+      setRekeyFieldErrors({ current: { text: "Enter your current passphrase" } })
       curPassRef.current?.focus()
       return
     }
     if (newPass.length < 10) {
       setRekeyFieldErrors({
-        next: "New passphrase must be at least 10 characters.",
+        next: "Use at least 10 characters",
       })
       newPassRef.current?.focus()
       return
     }
-    if (newPass !== confirmNewPass) {
-      setRekeyFieldErrors({
-        confirm: "New passphrase confirmation does not match.",
-      })
+    if (!samePassphrase(newPass, confirmNewPass)) {
+      setRekeyFieldErrors({ confirm: "The two passphrases do not match" })
       confirmNewPassRef.current?.focus()
       return
     }
+    if (samePhrase && presetId === matchKdfPreset(meta!.kdf_params)) {
+      setRekeyFieldErrors({ next: "Same as the current passphrase" })
+      newPassRef.current?.focus()
+      return
+    }
+    if (!meta!.revisions.length) return changePassphrase()
+    // Without a focused opener the question asks `returnFocus` where to go.
+    if (document.activeElement instanceof HTMLElement)
+      document.activeElement.blur()
+    setRekeyAsk(true)
+  }
 
+  async function changePassphrase() {
     setShowNewPass(false)
+    rekeyWrongRef.current = false
     setRekeyBusy(true)
     try {
-      const { durationMs } = await rekeyVault(
-        currentPass,
-        newPass,
-        selectedPreset.params
-      )
+      await rekeyVault(currentPass, newPass, selectedPreset.params)
+      setRekeyFieldErrors({})
       toast.add({
-        title: "Master passphrase rotated",
-        description: `Re-encrypted vault in ${(durationMs / 1000).toFixed(2)}s with a fresh server gate seed.`,
+        title: samePhrase ? "Changed the protection" : "Changed the passphrase",
         type: "success",
       })
     } catch (caught) {
@@ -407,7 +405,7 @@ export function SettingsScreen() {
         title:
           caught instanceof RekeyError
             ? caught.title
-            : "Passphrase rotation failed",
+            : "Could not change the passphrase",
         text: describeVaultError(caught),
         open: caught instanceof RekeyError && caught.open,
       }
@@ -426,12 +424,13 @@ export function SettingsScreen() {
         caught.status === 401 &&
         !isSessionEnded(caught)
       ) {
-        setRekeyFieldErrors({
-          current: "Current master passphrase is incorrect.",
-        })
+        setRekeyError(null)
+        setRekeyFieldErrors({ current: { text: "Incorrect passphrase" } })
+        rekeyWrongRef.current = true
         requestAnimationFrame(() => curPassRef.current?.focus())
       } else {
         tellConflict(caught)
+        setRekeyFieldErrors({})
         setRekeyError(error)
       }
     } finally {
@@ -453,7 +452,7 @@ export function SettingsScreen() {
     URL.revokeObjectURL(url)
     if (!backup.latest) {
       toast.add({
-        title: "Backup downloaded, but it may be old",
+        title: "Exported backup, but it may be old",
         description: `The server did not answer. The file holds v${backup.version}, the last version this page has seen. Export again when you are connected.`,
         type: "warning",
         timeout: 15_000,
@@ -461,30 +460,45 @@ export function SettingsScreen() {
       return
     }
     toast.add({
-      title: "Encrypted backup downloaded",
-      description: "Contains only AES-256-GCM ciphertext and KDF metadata.",
+      title: "Exported backup",
       type: "success",
     })
+  }
+
+  async function loadBackupFile(file: File) {
+    const session = ++importReadSessionRef.current
+    let text = ""
+    let problem: string | null = null
+    if (file.size > MAX_BACKUP_FILE_BYTES) {
+      problem = "This file is larger than 10 MB, so it was not read."
+    } else {
+      try {
+        text = await file.text()
+        readBackup(text)
+      } catch (caught) {
+        text = ""
+        problem =
+          caught instanceof VaultClientError
+            ? caught.message
+            : "Could not read this file."
+      }
+    }
+    if (importReadSessionRef.current !== session) return
+    setImportFileName(file.name)
+    setImportJson(text)
+    setImportError(problem)
+    setImportRawOpen(Boolean(problem))
   }
 
   async function handleImportBackup(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (importBusy) return
-    setImportError(null)
-    if (!importJson.trim()) {
-      setImportError("Paste or load an encrypted backup JSON file.")
-      return
-    }
-    if (!importPass) {
-      setImportError("Enter the passphrase that encrypted this backup.")
-      return
-    }
     setImportBusy(true)
     try {
       const counts = await importEncryptedBackup(importJson, importPass)
       toast.add({
-        title: "Backup restored into vault",
-        description: `Restored ${plural(counts.credentials, "credential")} and ${plural(counts.totps, "TOTP key")}.`,
+        title: "Imported backup",
+        description: `${plural(counts.credentials, "credential")} and ${plural(counts.totps, "one-time code")}`,
         type: "success",
       })
       setImportJson("")
@@ -502,17 +516,17 @@ export function SettingsScreen() {
   async function handleConfirmReset(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (resetBusy) return
-    setResetPassError(null)
+    // As above: what the last try said stays until the next answer.
     setResetWordError(null)
-    setResetServerError(null)
 
     if (!resetPass) {
-      setResetPassError("Enter your current master passphrase.")
+      setResetPassError({ text: "Enter your current passphrase" })
       resetPassRef.current?.focus()
       return
     }
     if (resetWord !== "RESET") {
-      setResetWordError("Type RESET in all caps to confirm permanent deletion.")
+      setResetPassError(null)
+      setResetWordError({ text: "Type RESET in capital letters" })
       resetWordRef.current?.focus()
       return
     }
@@ -523,8 +537,8 @@ export function SettingsScreen() {
       setResetWord("")
       setResetOpen(false)
       toast.add({
-        title: "Vault reset",
-        description: "You can now initialize a new encrypted vault.",
+        title: "Reset the vault",
+        description: "You can create a new one now.",
         type: "info",
       })
     } catch (caught) {
@@ -533,9 +547,11 @@ export function SettingsScreen() {
         caught.status === 401 &&
         !isSessionEnded(caught)
       ) {
-        setResetPassError("Current master passphrase is incorrect.")
+        setResetServerError(null)
+        setResetPassError({ text: "Incorrect passphrase" })
         requestAnimationFrame(() => resetPassRef.current?.focus())
       } else {
+        setResetPassError(null)
         setResetServerError(describeVaultError(caught))
       }
     } finally {
@@ -545,7 +561,7 @@ export function SettingsScreen() {
 
   const leaveChanges = [
     ...prefsForm.changes.map((c) => c.label),
-    ...(rekeyDirty ? ["Master passphrase / KDF draft"] : []),
+    ...(rekeyDirty ? ["Passphrase"] : []),
   ]
 
   return (
@@ -588,7 +604,7 @@ export function SettingsScreen() {
                         form={prefsForm}
                         name="auto_lock_minutes"
                         id={`${id}-autolock`}
-                        hint="0 disables idle locking"
+                        hint="0 never locks by itself"
                       >
                         {({ id: fieldId, value, onChange, invalid }) => (
                           <NumberField
@@ -611,7 +627,7 @@ export function SettingsScreen() {
                         form={prefsForm}
                         name="clipboard_clear_seconds"
                         id={`${id}-clip`}
-                        hint="0 disables auto-clear"
+                        hint="0 never clears it"
                       >
                         {({ id: fieldId, value, onChange, invalid }) => (
                           <NumberField
@@ -661,10 +677,10 @@ export function SettingsScreen() {
 
             <Card>
               <CardHeader>
-                <CardTitle as="h2">Encrypted backups and revisions</CardTitle>
+                <CardTitle as="h2">Backups and snapshots</CardTitle>
                 <CardDescription>
-                  Backups stay end-to-end encrypted with AES-256-GCM. The server
-                  archives previous encrypted snapshots on each save.
+                  A backup opens only with the passphrase you had when you made
+                  it.
                 </CardDescription>
               </CardHeader>
               <CardContent>
@@ -696,10 +712,12 @@ export function SettingsScreen() {
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-medium text-muted-foreground">
-                        Archived snapshots
+                        Snapshots
                       </span>
                       <span className="text-xs text-muted-foreground tabular-nums">
-                        {meta.revisions.length}
+                        {meta.revisions.length
+                          ? `${meta.revisions.length} · Only the latest are kept`
+                          : 0}
                       </span>
                     </div>
 
@@ -707,15 +725,15 @@ export function SettingsScreen() {
                       <EmptyState
                         icon={HistoryIcon}
                         titleAs="h3"
-                        title="No archived revisions yet"
-                        description="Previous encrypted snapshots appear here automatically after you update the vault."
+                        title="No snapshots yet"
+                        description="Each save puts the version before it here, unless your server keeps none."
                       />
                     ) : (
                       <div className={CARD_BLEED}>
                         <CappedList
                           items={meta.revisions}
                           cap={5}
-                          noun="revisions"
+                          noun="snapshots"
                           variant="plain"
                           className="divide-y divide-border"
                           getKey={(rev) => rev.id}
@@ -763,22 +781,28 @@ export function SettingsScreen() {
           <>
             <Card>
               <CardHeader>
-                <CardTitle as="h2">Master passphrase and KDF</CardTitle>
+                <CardTitle as="h2">Passphrase</CardTitle>
                 <CardDescription>
-                  Re-encrypt your vault under a new passphrase or Argon2id
-                  preset. Rotating the passphrase clears previous server
-                  revision snapshots.
+                  To change only the protection, type the same passphrase again.
                 </CardDescription>
               </CardHeader>
               <CardContent>
                 <FieldGroup className="gap-4">
                   <DefinitionList columns={1}>
-                    <Definition label="Active KDF" mono>
-                      {formatKdfSummary(meta.kdf_params)}
+                    <Definition label="Protection now">
+                      {protectionNow === "custom"
+                        ? "Custom"
+                        : getKdfPreset(protectionNow).label}{" "}
+                      <span
+                        className="font-mono text-xs text-muted-foreground"
+                        translate="no"
+                      >
+                        {formatKdfSummary(meta.kdf_params)}
+                      </span>
                     </Definition>
                   </DefinitionList>
 
-                  <form method="dialog" onSubmit={handleRekey} noValidate className="grid gap-4">
+                  <form method="dialog" ref={rekeyFormRef} onSubmit={handleRekey} noValidate className="grid gap-4">
                 {rekeyError ? (
                   <Alert variant="destructive">
                     <AlertCircleIcon aria-hidden />
@@ -788,7 +812,7 @@ export function SettingsScreen() {
                 ) : null}
 
                 <Field
-                  data-invalid={rekeyFieldErrors.current ? "true" : undefined}
+                  data-invalid={wrongCurrent ? "true" : undefined}
                 >
                   <FieldLabel htmlFor={`${id}-cur-pass`}>
                     Current passphrase
@@ -798,22 +822,19 @@ export function SettingsScreen() {
                     inputRef={curPassRef}
                     autoComplete="current-password"
                     busy={rekeyBusy}
-                    invalid={Boolean(rekeyFieldErrors.current)}
+                    invalid={wrongCurrent}
                     showLabel="Show current passphrase"
                     hideLabel="Hide current passphrase"
                     value={currentPass}
                     onChange={(next) => {
                       setCurrentPass(next)
-                      setRekeyError(null)
                       setRekeyFieldErrors((prev) => ({
                         ...prev,
-                        current: undefined,
+                        current: aged(prev.current ?? null),
                       }))
                     }}
                   />
-                  {rekeyFieldErrors.current ? (
-                    <FieldError>{rekeyFieldErrors.current}</FieldError>
-                  ) : null}
+                  <RefusalLine refusal={rekeyFieldErrors.current ?? null} />
                 </Field>
 
                 <Field
@@ -835,19 +856,15 @@ export function SettingsScreen() {
                     value={newPass}
                     onChange={(next) => {
                       setNewPass(next)
-                      setRekeyError(null)
                       setRekeyFieldErrors((prev) => ({
                         ...prev,
                         next: undefined,
                       }))
                     }}
                   />
-                  {rekeyFieldErrors.next ? (
-                    <FieldError>{rekeyFieldErrors.next}</FieldError>
-                  ) : null}
                   <PasswordStrength
                     passphrase={newPass}
-                    hideDescription={Boolean(rekeyFieldErrors.next)}
+                    error={rekeyFieldErrors.next}
                   />
                 </Field>
 
@@ -870,25 +887,22 @@ export function SettingsScreen() {
                     value={confirmNewPass}
                     onChange={(next) => {
                       setConfirmNewPass(next)
-                      setRekeyError(null)
                       setRekeyFieldErrors((prev) => ({
                         ...prev,
                         confirm: undefined,
                       }))
                     }}
                   />
-                  {rekeyFieldErrors.confirm ? (
-                    <FieldError>{rekeyFieldErrors.confirm}</FieldError>
-                  ) : null}
                   <PassphraseMatchIndicator
                     passphrase={newPass}
                     confirm={confirmNewPass}
+                    error={rekeyFieldErrors.confirm}
                   />
                 </Field>
 
                 <Field>
                   <FieldLabel id={`${id}-rekey-kdf-label`}>
-                    Target KDF hardness
+                    Protection against guessing
                   </FieldLabel>
                   <SelectField
                     id={`${id}-rekey-kdf`}
@@ -913,7 +927,7 @@ export function SettingsScreen() {
                     icon={<KeyRoundIcon />}
                     disabled={rekeyBusy}
                   >
-                    Rotate passphrase
+                    Change passphrase
                   </ActionButton>
                 </div>
               </form>
@@ -934,15 +948,11 @@ export function SettingsScreen() {
             />
             <span>Danger zone</span>
           </CardTitle>
-          <CardDescription>
-            Permanently wipe the encrypted vault and all server revisions
-            after verifying your current master passphrase.
-          </CardDescription>
         </CardHeader>
         <CardContent>
           <div className="flex items-center justify-between gap-3">
             <span className="text-xs text-danger-fg">
-              Requires current passphrase and RESET confirmation
+              Deletes the vault and all its snapshots for good.
             </span>
             <Button
               type="button"
@@ -961,7 +971,7 @@ export function SettingsScreen() {
         guard={leaveGuard}
         description={
           rekeyBusy
-            ? "Passphrase rotation is currently running."
+            ? "The passphrase is being changed right now."
             : undefined
         }
         changes={leaveChanges}
@@ -973,10 +983,16 @@ export function SettingsScreen() {
         returnFocus={() => backupsHeadingRef.current}
         title={
           restoreTarget
-            ? `Restore encrypted snapshot v${restoreTarget.version}?`
+            ? `Restore snapshot v${restoreTarget.version}?`
             : "Restore snapshot?"
         }
-        description="Your current vault state will be archived as a new revision before restoring this snapshot."
+        description={
+          <>
+            It is from <Time iso={restoreTarget?.created_at} />. Everything you
+            added or changed since then leaves the vault, preferences too.{" "}
+            {kept}
+          </>
+        }
         action="Restore snapshot"
         destructive={false}
         onConfirm={async () => {
@@ -989,10 +1005,24 @@ export function SettingsScreen() {
             throw caught
           }
           toast.add({
-            title: `Restored version v${targetVer}`,
+            title: `Restored snapshot v${targetVer}`,
             type: "success",
           })
         }}
+      />
+
+      <ConfirmDialog
+        open={rekeyAsk}
+        onOpenChange={setRekeyAsk}
+        returnFocus={() =>
+          rekeyWrongRef.current
+            ? curPassRef.current
+            : rekeyFormRef.current?.querySelector<HTMLElement>("[type=submit]")
+        }
+        title={samePhrase ? "Change the protection?" : "Change the passphrase?"}
+        description={`This also deletes ${plural(meta.revisions.length, "snapshot")} for good.`}
+        action={samePhrase ? "Change protection" : "Change passphrase"}
+        onConfirm={changePassphrase}
       />
 
       {/* Unified Reset modal with per-field errors and single error banner */}
@@ -1015,41 +1045,37 @@ export function SettingsScreen() {
         <DialogContent>
           <form onSubmit={handleConfirmReset} noValidate className="contents">
             <DialogHeader>
-              <DialogTitle>Permanently reset vault?</DialogTitle>
+              <DialogTitle>Reset the vault?</DialogTitle>
             </DialogHeader>
             <DialogBody>
               <FieldGroup>
                 <p className="text-sm text-pretty text-muted-foreground">
-                  This deletes the encrypted vault blob and every archived
-                  server revision permanently. Export an encrypted backup first
-                  if you want a copy.
+                  This deletes the vault and all its snapshots for good. Export a
+                  backup first if you want a copy.
                 </p>
 
                 <DialogError message={resetServerError} />
 
-                <Field data-invalid={resetPassError ? "true" : undefined}>
+                <Field data-invalid={resetPassError && !resetPassError.old ? "true" : undefined}>
                   <FieldLabel htmlFor={`${id}-reset-pass`}>
-                    Current master passphrase
+                    Current passphrase
                   </FieldLabel>
                   <PasswordInput
                     id={`${id}-reset-pass`}
                     inputRef={resetPassRef}
                     autoComplete="current-password"
                     busy={resetBusy}
-                    invalid={Boolean(resetPassError)}
+                    invalid={Boolean(resetPassError && !resetPassError.old)}
                     value={resetPass}
                     onChange={(next) => {
                       setResetPass(next)
-                      setResetPassError(null)
-                      setResetServerError(null)
+                      setResetPassError(aged)
                     }}
                   />
-                  {resetPassError ? (
-                    <FieldError>{resetPassError}</FieldError>
-                  ) : null}
+                  <RefusalLine refusal={resetPassError} />
                 </Field>
 
-                <Field data-invalid={resetWordError ? "true" : undefined}>
+                <Field data-invalid={resetWordError && !resetWordError.old ? "true" : undefined}>
                   <FieldLabel htmlFor={`${id}-reset-word`}>
                     Type RESET to confirm
                   </FieldLabel>
@@ -1060,17 +1086,14 @@ export function SettingsScreen() {
                     autoComplete="off"
                     spellCheck={false}
                     translate="no"
-                    aria-invalid={Boolean(resetWordError) || undefined}
+                    aria-invalid={(resetWordError && !resetWordError.old) || undefined}
                     value={resetWord}
                     onChange={(e) => {
                       setResetWord(e.target.value)
-                      setResetWordError(null)
-                      setResetServerError(null)
+                      setResetWordError(aged)
                     }}
                   />
-                  {resetWordError ? (
-                    <FieldError>{resetWordError}</FieldError>
-                  ) : null}
+                  <RefusalLine refusal={resetWordError} />
                 </Field>
               </FieldGroup>
             </DialogBody>
@@ -1119,118 +1142,82 @@ export function SettingsScreen() {
         <DialogContent>
           <form onSubmit={handleImportBackup} noValidate className="contents">
             <DialogHeader>
-              <DialogTitle>Import encrypted backup</DialogTitle>
+              <DialogTitle>Import backup</DialogTitle>
             </DialogHeader>
             <DialogBody>
               <FieldGroup>
                 <p className="text-sm text-pretty text-muted-foreground">
-                  Importing replaces your current credentials, TOTP keys, and
-                  preferences. Your current encrypted vault is archived as a
-                  revision snapshot first.
+                  This replaces all credentials, one-time codes and preferences.{" "}
+                  {kept}
                 </p>
 
                 <DialogError message={importError} />
 
                 <Field>
-                  <FieldLabel htmlFor={`${id}-import-file`} optional>
-                    Load backup file (.json)
+                  <FieldLabel htmlFor={`${id}-import-file`}>
+                    Backup file
                   </FieldLabel>
-                  <Input
-                    id={`${id}-import-file`}
-                    type="file"
-                    accept="application/json,.json"
-                    disabled={importBusy}
-                    onChange={(e) => {
-                      const inputEl = e.currentTarget
-                      const file = inputEl.files?.[0]
-                      if (!file) return
-                      const fileName = file.name
-                      if (file.size > MAX_BACKUP_FILE_BYTES) {
-                        setImportError(
-                          `"${fileName}" exceeds the 10 MiB backup size limit.`
-                        )
-                        inputEl.value = ""
-                        return
-                      }
-                      const readSession = ++importReadSessionRef.current
-                      void file
-                        .text()
-                        .then((text) => {
-                          if (importReadSessionRef.current !== readSession) {
-                            return
-                          }
-                          setImportJson(text)
-                          setImportFileName(fileName)
-                          const valid = parseBackupPreview(text)
-                          if (valid) {
-                            setImportError(null)
-                            setImportRawOpen(false)
-                          } else {
-                            setImportError(
-                              `"${fileName}" is not a valid noblephox-vault-backup-v1 JSON file.`
-                            )
-                            setImportRawOpen(true)
-                          }
-                        })
-                        .catch(() => {
-                          if (importReadSessionRef.current !== readSession) {
-                            return
-                          }
-                          setImportError(
-                            `Could not read "${fileName}". Check file permissions and try again.`
-                          )
-                        })
-                        .finally(() => {
-                          inputEl.value = ""
-                        })
-                    }}
-                  />
-                  {importFileName ? (
-                    <FieldDescription>
-                      Loaded{" "}
-                      <span className="font-mono text-xs" translate="no">
-                        {importFileName}
-                      </span>
-                    </FieldDescription>
-                  ) : null}
+                  {/* The browser's own file box forgets the name when it is
+                      emptied, which choosing the same file again needs. */}
+                  <div className="flex items-center gap-2">
+                    <Button
+                      id={`${id}-import-file`}
+                      type="button"
+                      variant="outline"
+                      disabled={importBusy}
+                      aria-describedby={`${id}-import-name`}
+                      onClick={() => importFileRef.current?.click()}
+                    >
+                      Choose file
+                    </Button>
+                    <span
+                      id={`${id}-import-name`}
+                      className="min-w-0 truncate text-sm text-muted-foreground"
+                      translate="no"
+                    >
+                      {importFileName ?? "No file chosen"}
+                    </span>
+                    <input
+                      ref={importFileRef}
+                      type="file"
+                      accept="application/json,.json"
+                      hidden
+                      onChange={(e) => {
+                        const file = e.currentTarget.files?.[0]
+                        e.currentTarget.value = ""
+                        if (file) void loadBackupFile(file)
+                      }}
+                    />
+                  </div>
                 </Field>
 
                 {parsedBackup ? (
-                  <div className="grid gap-3 rounded-lg border border-border bg-muted p-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-sm font-medium text-foreground">
-                        Backup file ready
-                      </span>
-                      <StatusBadge look={BACKUP_STATUS.verified} />
-                    </div>
+                  <div className="rounded-lg border border-border bg-muted p-3">
                     <DefinitionList columns={2}>
-                      <Definition label="Version" mono>
+                      <Definition label="Version">
                         {parsedBackup.version !== null
                           ? `v${parsedBackup.version}`
                           : DASH}
                       </Definition>
                       <Definition label="Exported">
                         {parsedBackup.exportedAt ? (
-                          <Time iso={parsedBackup.exportedAt} mode="day" />
+                          <Time iso={parsedBackup.exportedAt} mode="slot" />
                         ) : (
                           DASH
                         )}
-                      </Definition>
-                      <Definition label="KDF" mono span>
-                        {parsedBackup.kdfSummary}
                       </Definition>
                     </DefinitionList>
                   </div>
                 ) : null}
 
                 <Disclosure
-                  summary="View or paste raw JSON"
+                  summary="Backup as text"
                   open={importRawOpen}
                   onOpenChange={setImportRawOpen}
                 >
                   <Field>
                     <FieldLabel htmlFor={`${id}-import-json`}>
-                      Encrypted backup JSON
+                      Paste the backup here
                     </FieldLabel>
                     <Textarea
                       id={`${id}-import-json`}
@@ -1242,7 +1229,7 @@ export function SettingsScreen() {
                       value={importJson}
                       onChange={(e) => {
                         setImportJson(e.target.value)
-                        setImportError(null)
+                        setImportFileName(null)
                       }}
                     />
                   </Field>
@@ -1250,7 +1237,7 @@ export function SettingsScreen() {
 
                 <Field>
                   <FieldLabel htmlFor={`${id}-import-pass`}>
-                    Backup passphrase
+                    Passphrase of this backup
                   </FieldLabel>
                   <PasswordInput
                     id={`${id}-import-pass`}
@@ -1259,9 +1246,11 @@ export function SettingsScreen() {
                     value={importPass}
                     onChange={(next) => {
                       setImportPass(next)
-                      setImportError(null)
                     }}
                   />
+                  <FieldDescription>
+                    The one you had when you made it.
+                  </FieldDescription>
                 </Field>
               </FieldGroup>
             </DialogBody>
@@ -1279,7 +1268,7 @@ export function SettingsScreen() {
                 busy={importBusy}
                 disabled={!importJson.trim() || !importPass}
               >
-                Decrypt and restore
+                Import backup
               </ActionButton>
             </DialogFooter>
           </form>

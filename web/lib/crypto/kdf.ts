@@ -22,8 +22,8 @@ export type KdfPreset = {
 export const KDF_PRESETS: readonly KdfPreset[] = [
   {
     id: "standard",
-    label: "Standard (64 MiB, 8 passes)",
-    summary: "Faster unlock (~0.5-1s) for lower-power devices while staying memory-hard.",
+    label: "Standard",
+    summary: "Easier to guess. Unlocks in up to 1 second.",
     params: {
       algorithm: "argon2id",
       memory_kib: 65_536,
@@ -33,8 +33,8 @@ export const KDF_PRESETS: readonly KdfPreset[] = [
   },
   {
     id: "strong",
-    label: "Strong (128 MiB, 14 passes)",
-    summary: "Recommended. Unlocking takes about 1 to 2.5 seconds.",
+    label: "Strong",
+    summary: "Recommended. Unlocks in 1 to 2.5 seconds.",
     params: {
       algorithm: "argon2id",
       memory_kib: 131_072,
@@ -44,8 +44,8 @@ export const KDF_PRESETS: readonly KdfPreset[] = [
   },
   {
     id: "paranoid",
-    label: "Paranoid (256 MiB, 16 passes)",
-    summary: "Maximum brute-force resistance (~2.5-5s per attempt); requires >= 256 MiB free RAM.",
+    label: "Paranoid",
+    summary: "Hardest to guess. Unlocks in up to 5 seconds.",
     params: {
       algorithm: "argon2id",
       memory_kib: 262_144,

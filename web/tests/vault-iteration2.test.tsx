@@ -1,5 +1,5 @@
 import * as React from "react"
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import {
@@ -278,14 +278,14 @@ describe("Iteration 2: vault-store reliability & session guards", () => {
 
     // Pruned revision 404 should surface error without locking the vault.
     await expect(getCtx().restoreRevision(99)).rejects.toThrow(
-      /Revision not found/i
+      /no longer on the server/i
     )
     expect(getCtx().unlocked).toBe(true)
 
     // Non-revision 404 (vault reset elsewhere) should lock the vault.
     await act(async () => {
       await expect(getCtx().restoreRevision(99)).rejects.toThrow(
-        /no longer valid/i
+        /changed or the vault was reset/i
       )
     })
     expect(getCtx().unlocked).toBe(false)
@@ -753,7 +753,7 @@ describe("Iteration 2: dialogs, SettingsScreen, AuthenticatorScreen & OverviewSc
     vi.spyOn(vaultApi, "update").mockRejectedValueOnce(
       new ApiError(409, "Version conflict")
     )
-    const autoLockInput = screen.getByLabelText(/Auto-lock idle/i)
+    const autoLockInput = screen.getByLabelText("Lock after")
     fireEvent.change(autoLockInput, { target: { value: "20" } })
     fireEvent.blur(autoLockInput)
     fireEvent.click(screen.getByRole("button", { name: /Save preferences/i }))
@@ -778,20 +778,28 @@ describe("Iteration 2: dialogs, SettingsScreen, AuthenticatorScreen & OverviewSc
     fireEvent.change(screen.getByLabelText(/^Confirm new passphrase/i), {
       target: { value: "new-strong-pass-2026!" },
     })
-    fireEvent.click(screen.getByRole("button", { name: /Rotate passphrase/i }))
+    // The snapshot goes with the change, so it is asked about first.
+    const change = async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Change passphrase" }))
+      const ask = await screen.findByRole("alertdialog")
+      expect(ask).toHaveTextContent("This also deletes 1 snapshot for good.")
+      fireEvent.click(
+        within(ask).getByRole("button", { name: "Change passphrase" })
+      )
+    }
+    await change()
     await waitFor(() => {
-      expect(
-        screen.getByText(/Current master passphrase is incorrect\./i)
-      ).toBeInTheDocument()
+      expect(screen.getByText("Incorrect passphrase")).toBeInTheDocument()
     })
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull())
     // Run deferred rAF after input is re-enabled and verify focus lands on it.
     act(() => {
       for (const cb of rafQueue.splice(0)) cb(performance.now())
     })
-    expect(document.activeElement).toBe(curPassInput)
+    await waitFor(() => expect(document.activeElement).toBe(curPassInput))
 
     // 3. Rekey 409 -> "Vault changed somewhere else" toast
-    const rotateBtn = screen.getByRole("button", { name: /Rotate passphrase/i })
+    const rotateBtn = screen.getByRole("button", { name: "Change passphrase" })
     await waitFor(() => {
       expect(rotateBtn).not.toHaveAttribute("aria-busy")
     })
@@ -799,12 +807,14 @@ describe("Iteration 2: dialogs, SettingsScreen, AuthenticatorScreen & OverviewSc
     vi.spyOn(vaultApi, "rekey").mockRejectedValueOnce(
       new ApiError(409, "Version conflict")
     )
-    fireEvent.click(rotateBtn)
+    await change()
     await waitFor(() => {
       expect(toastAddSpy).toHaveBeenCalledWith(
         expect.objectContaining({ title: "Vault changed somewhere else" })
       )
     })
+
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull())
 
     // 4. Revision restore 409 -> "Vault changed somewhere else" toast
     toastAddSpy.mockClear()
@@ -832,7 +842,7 @@ describe("Iteration 2: dialogs, SettingsScreen, AuthenticatorScreen & OverviewSc
     fireEvent.click(cancelRestoreBtn)
     await waitFor(() => {
       expect(
-        screen.queryByRole("heading", { name: /Restore encrypted snapshot/i })
+        screen.queryByRole("heading", { name: /Restore snapshot v/ })
       ).not.toBeInTheDocument()
     })
 
@@ -841,7 +851,7 @@ describe("Iteration 2: dialogs, SettingsScreen, AuthenticatorScreen & OverviewSc
     vi.spyOn(vaultApi, "reset").mockRejectedValueOnce(
       new ApiError(401, "Unauthorized")
     )
-    const resetPassInput = screen.getByLabelText(/Current master passphrase/i)
+    const resetPassInput = within(screen.getByRole("dialog")).getByLabelText("Current passphrase")
     fireEvent.change(resetPassInput, { target: { value: "wrong-pass" } })
     fireEvent.change(screen.getByLabelText(/Type RESET to confirm/i), {
       target: { value: "RESET" },
@@ -860,7 +870,7 @@ describe("Iteration 2: dialogs, SettingsScreen, AuthenticatorScreen & OverviewSc
     fireEvent.click(screen.getByRole("button", { name: /Discard changes/i }))
     await waitFor(() => {
       expect(
-        screen.queryByRole("heading", { name: /Permanently reset vault/i })
+        screen.queryByRole("heading", { name: /Reset the vault\?/ })
       ).not.toBeInTheDocument()
     })
 
@@ -868,7 +878,7 @@ describe("Iteration 2: dialogs, SettingsScreen, AuthenticatorScreen & OverviewSc
     fireEvent.click(screen.getByRole("button", { name: /^Reset vault$/i }))
     const slowReset = deferred<{ reset: boolean }>()
     vi.spyOn(vaultApi, "reset").mockReturnValueOnce(slowReset.promise)
-    fireEvent.change(screen.getByLabelText(/Current master passphrase/i), {
+    fireEvent.change(within(screen.getByRole("dialog")).getByLabelText("Current passphrase"), {
       target: { value: "master-pass-123" },
     })
     fireEvent.change(screen.getByLabelText(/Type RESET to confirm/i), {
@@ -894,7 +904,7 @@ describe("Iteration 2: dialogs, SettingsScreen, AuthenticatorScreen & OverviewSc
     fireEvent.click(screen.getByRole("button", { name: /Discard changes/i }))
     await waitFor(() => {
       expect(
-        screen.queryByRole("heading", { name: /Permanently reset vault/i })
+        screen.queryByRole("heading", { name: /Reset the vault\?/ })
       ).not.toBeInTheDocument()
     })
 
@@ -907,10 +917,10 @@ describe("Iteration 2: dialogs, SettingsScreen, AuthenticatorScreen & OverviewSc
       kdf_params: VALID_KDF,
       encrypted_blob: toBase64Url(new Uint8Array(40)),
     })
-    fireEvent.change(screen.getByLabelText(/Encrypted backup JSON/i), {
+    fireEvent.change(screen.getByLabelText("Paste the backup here"), {
       target: { value: backupJson },
     })
-    fireEvent.change(screen.getByLabelText(/Backup passphrase/i), {
+    fireEvent.change(screen.getByLabelText("Passphrase of this backup"), {
       target: { value: "backup-pass" },
     })
     const slowImport = deferred<{
@@ -921,7 +931,9 @@ describe("Iteration 2: dialogs, SettingsScreen, AuthenticatorScreen & OverviewSc
     }>()
     vi.spyOn(vaultApi, "update").mockReturnValueOnce(slowImport.promise)
     fireEvent.click(
-      screen.getByRole("button", { name: /Decrypt and restore/i })
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Import backup",
+      })
     )
     await waitFor(() => {
       expect(vaultApi.update).toHaveBeenCalledTimes(3)
@@ -943,9 +955,9 @@ describe("Iteration 2: dialogs, SettingsScreen, AuthenticatorScreen & OverviewSc
       )
     })
 
-    // Now succeed with 1 credential and 1 TOTP key -> singular copy!
-    const decryptBtn = screen.getByRole("button", {
-      name: /Decrypt and restore/i,
+    // Now succeed with 1 credential and 1 one-time code -> singular copy!
+    const decryptBtn = within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Import backup",
     })
     await waitFor(() => {
       expect(decryptBtn).not.toHaveAttribute("aria-busy")
@@ -983,8 +995,8 @@ describe("Iteration 2: dialogs, SettingsScreen, AuthenticatorScreen & OverviewSc
     await waitFor(() => {
       expect(toastAddSpy).toHaveBeenCalledWith(
         expect.objectContaining({
-          title: "Backup restored into vault",
-          description: "Restored 1 credential and 1 TOTP key.",
+          title: "Imported backup",
+          description: "1 credential and 1 one-time code",
         })
       )
     })

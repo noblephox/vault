@@ -1,4 +1,6 @@
 import { ApiError, SESSION_ENDED, isSessionEnded } from "@/lib/api"
+import { isWrongKey } from "@/lib/crypto/cipher"
+import { NewerVaultError } from "@/lib/crypto/vault-schema"
 
 /*
  * What a failed request to the vault server means, in words for the person.
@@ -24,16 +26,39 @@ export class VaultClientError extends Error {
  * nobody else shows this one.
  */
 export class VaultLockedError extends VaultClientError {
-  constructor(message = "Vault is locked.") {
+  constructor(message = "The vault is locked.") {
     super(message)
     this.name = "VaultLockedError"
   }
 }
 
+/**
+ * What was encrypted could not be read. A wrong passphrase and a damaged file
+ * look the same, so both are named, unless the server took the passphrase.
+ */
+export function unreadable(
+  error: unknown,
+  what: "vault" | "snapshot" | "backup"
+): VaultClientError {
+  if (error instanceof NewerVaultError)
+    return new VaultClientError(
+      `This ${what} is from a newer version of Vault. Update Vault, then try again.`
+    )
+  if (what === "vault")
+    return new VaultClientError(
+      "The passphrase is right, but the vault on the server is damaged."
+    )
+  return new VaultClientError(
+    isWrongKey(error)
+      ? `Wrong passphrase, or the ${what} is damaged.`
+      : `This ${what} is damaged. Try another one.`
+  )
+}
+
 /** The passphrase was changed, or the vault reset, somewhere else. */
 export const sessionReplaced = () =>
   new VaultLockedError(
-    "This session is no longer valid: the passphrase was changed or the vault was reset somewhere else."
+    "The passphrase was changed or the vault was reset somewhere else."
   )
 
 /** Somebody else saved first. */

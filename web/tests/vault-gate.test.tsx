@@ -51,7 +51,7 @@ beforeEach(() => {
 })
 afterEach(() => vi.restoreAllMocks())
 
-const field = () => screen.getByLabelText<HTMLInputElement>("Master passphrase")
+const field = () => screen.getByLabelText<HTMLInputElement>("Passphrase")
 const type = (input: HTMLElement, value: string) =>
   fireEvent.change(input, { target: { value } })
 const enter = async () => {
@@ -71,7 +71,7 @@ describe("unlock", () => {
     await enter()
 
     const first = screen
-      .getByText("Incorrect passphrase.")
+      .getByText("Incorrect passphrase")
       .closest("[role=alert]")!
     expect(field().closest("[data-slot=field]")).toContainElement(
       first as HTMLElement
@@ -81,13 +81,13 @@ describe("unlock", () => {
     expect(screen.getByText("Locked after inactivity")).toBeInTheDocument()
 
     type(field(), "other words")
-    expect(screen.getByText("Incorrect passphrase.")).toBeInTheDocument()
+    expect(screen.getByText("Incorrect passphrase")).toBeInTheDocument()
     expect(field()).not.toBeInvalid()
 
     // The same answer twice is a new alert, so it is read out again.
     await enter()
     expect(first).not.toBeInTheDocument()
-    expect(screen.getByText("Incorrect passphrase.")).toBeInTheDocument()
+    expect(screen.getByText("Incorrect passphrase")).toBeInTheDocument()
     expect(screen.getByText("Locked after inactivity")).toBeInTheDocument()
   })
 

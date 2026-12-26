@@ -5,7 +5,7 @@ Zero-knowledge encrypted credentials and TOTP vault with a Rust (`axum` + `rusql
 ## Features
 
 - **Zero-knowledge encrypted storage:** All encryption, decryption, and TOTP generation happen strictly in the browser. The Rust server stores only the opaque encrypted blob, KDF parameters, a server-issued gate seed, and `SHA-256(gate_proof)` in SQLite.
-- **Brute-force resistant key derivation:** Uses memory-hard **Argon2id** (WebAssembly in a CSP-isolated Web Worker so the UI stays responsive) tuned so a 10-12 character passphrase is strong against offline attacks:
+- **Brute-force resistant key derivation:** Uses memory-hard **Argon2id** (WebAssembly in a CSP-isolated Web Worker so the UI stays responsive) so every offline guess is slow. This does not make a weak passphrase strong: use four or more random words. The settings:
   - Standard: `64 MiB` / `8` passes (~0.5-1s)
   - **Strong (default):** `128 MiB` / `14` passes (~1-2.5s)
   - Paranoid: `256 MiB` / `16` passes (~2.5-5s)
@@ -16,7 +16,7 @@ Zero-knowledge encrypted credentials and TOTP vault with a Rust (`axum` + `rusql
 - **Strictly separate stores:**
   - **Credentials (`/credentials`):** Store logins, passwords (with built-in CSPRNG password generator), URLs, tags, and notes.
   - **Authenticator (`/authenticator`):** Store Base32 TOTP secrets (with `otpauth://totp/...` URI import and export) and generate live RFC 6238 verification codes (`SHA-1` / `SHA-256` / `SHA-512`, `6` or `8` digits, configurable period) with countdown progress bars.
-- **Encrypted backups & revisions:** Every save archives the previous encrypted blob as a server revision snapshot (restorable in Settings), plus manual `.encrypted.json` export and import.
+- **Encrypted backups and snapshots:** Every save keeps the version before it as an encrypted snapshot on the server (restorable in Settings; the latest 20 stay, `VAULT_MAX_REVISIONS`). A new passphrase deletes them. Plus manual `.encrypted.json` export and import.
 
 ## Architecture
 
