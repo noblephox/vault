@@ -34,7 +34,7 @@ function check() {
   // it, also while it is shown as text.
   const kept = fields.filter(
     (field) =>
-      !/^(off|(new|current)-password)$/.test(
+      !/^(off|one-time-code|(new|current)-password)$/.test(
         field.getAttribute("autocomplete") ?? ""
       )
   )
@@ -86,6 +86,9 @@ describe("no text field is kept in the browser's form history", () => {
         await act(async () => void fireEvent.click(more))
       expect(check()).toBeGreaterThan(4)
       expect([...seen].join()).toMatch(first)
+      // Any other kind of password field, and Chromium notes the username.
+      const secret = document.querySelector("[id$=-password], [id$=-secret]")
+      expect(secret).toHaveAttribute("autocomplete", "one-time-code")
       expect([...seen].join()).toMatch(/Tags.*Notes/)
       unmount()
     }

@@ -629,7 +629,9 @@ export function TotpEditorDialog({
                   <PasswordInput
                     id={fieldId}
                     mono
-                    autoComplete="off"
+                    // The browser's password manager notes the text typed beside a password
+                    // on disk, also when nobody saves it there. It leaves this kind alone.
+                    autoComplete="one-time-code"
                     busy={saving}
                     invalid={invalid}
                     revealed={showSecret}
