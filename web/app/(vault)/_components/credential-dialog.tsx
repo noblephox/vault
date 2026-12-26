@@ -436,6 +436,7 @@ export function CredentialEditorDialog({
                   <Input
                     id={fieldId}
                     disabled={saving}
+                    autoComplete="off"
                     aria-invalid={invalid || undefined}
                     value={value}
                     onChange={(e) => onChange(e.target.value)}
@@ -472,7 +473,9 @@ export function CredentialEditorDialog({
                     <div className="grid grid-cols-1 gap-1.5 @[26rem]/password:grid-cols-[minmax(0,1fr)_auto]">
                       <PasswordInput
                         id={fieldId}
-                        autoComplete="new-password"
+                        // The browser's password manager notes the text typed beside a password
+                        // on disk, also when nobody saves it there. It leaves this kind alone.
+                        autoComplete="one-time-code"
                         mono
                         busy={saving}
                         invalid={invalid}
@@ -698,6 +701,7 @@ export function CredentialEditorDialog({
                       ref={tagsInputRef}
                       id={fieldId}
                       disabled={saving}
+                      autoComplete="off"
                       value={value}
                       onChange={(e) => onChange(e.target.value)}
                     />
@@ -719,6 +723,7 @@ export function CredentialEditorDialog({
                     id={fieldId}
                     rows={3}
                     disabled={saving}
+                    autoComplete="off"
                     value={value}
                     onChange={(e) => onChange(e.target.value)}
                   />

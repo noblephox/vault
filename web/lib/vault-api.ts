@@ -1,6 +1,13 @@
 import { type Fetcher, type RequestOptions, request, segment } from "@/lib/api"
 import type { KdfParams } from "@/lib/crypto/kdf"
 
+/**
+ * Request bodies larger than this are refused before they are forwarded:
+ * a 12 MiB vault and the JSON around it. No backup is larger, so Import reads
+ * all that Export writes.
+ */
+export const MAX_BODY_BYTES = 12 * 1024 * 1024 + 64 * 1024
+
 export type RevisionSummary = {
   id: number
   version: number

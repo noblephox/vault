@@ -15,7 +15,7 @@ import { Toaster, toast } from "@/components/ui/toast"
 import * as cipher from "@/lib/crypto/cipher"
 import { toBase64Url } from "@/lib/crypto/encoding"
 import { NewerVaultError, parseVaultPayload } from "@/lib/crypto/vault-schema"
-import { vaultApi } from "@/lib/vault-api"
+import { MAX_BODY_BYTES, vaultApi } from "@/lib/vault-api"
 import { readBackup } from "@/lib/vault-backup"
 import { describeVaultError } from "@/lib/vault-store"
 
@@ -221,6 +221,16 @@ describe("backups (S5, S7, S11)", () => {
     expect(dialog).toHaveTextContent("The one you had when you made it")
     expect(dialog).toHaveTextContent("v7")
     expect(dialog).toHaveTextContent("20 Dec 09:30 UTC")
+
+    // A vault as large as the way to the server lets through.
+    const large = file({ encrypted_blob: "A".repeat(12 * 1024 * 1024) })
+    pick("large.json", JSON.stringify(large, null, 2))
+    await within(dialog).findByText("large.json", {}, { timeout: 5000 })
+    expect(dialog).not.toHaveTextContent(/larger than|damaged/)
+    pick("huge.json", "x".repeat(MAX_BODY_BYTES + 1))
+    await within(dialog).findByText(
+      "This file is larger than 12.1 MB, so it was not read."
+    )
 
     pick("vault.db", "SQLite format 3\0" + "x".repeat(11 * 1024 * 1024))
     await within(dialog).findByText("vault.db")

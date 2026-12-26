@@ -31,6 +31,7 @@ Passphrase
 ```
 
 - Plaintext keys and decrypted entries exist **only in browser memory** and are cleared on lock, idle auto-lock, or page reload.
+- A hostile server cannot read the vault, but it can hand back an older copy of it.
 - The Next.js `/api/*` route handler allowlists Vault endpoints and proxies requests to the internal Rust server (`BACKEND_URL`), attaching the server-only `VAULT_API_TOKEN` while requiring `X-Proxy-Secret` from your TLS reverse proxy.
 
 ## Production Server Install

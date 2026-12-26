@@ -75,7 +75,7 @@ import { DASH, NBSP, bytes, plural } from "@/lib/format"
 import type { VaultPreferences } from "@/lib/crypto/vault-schema"
 import { useLatestRecord } from "@/lib/use-latest-record"
 import { samePassphrase } from "@/lib/crypto/passphrase-forms"
-import type { RevisionSummary } from "@/lib/vault-api"
+import { MAX_BODY_BYTES, type RevisionSummary } from "@/lib/vault-api"
 import { readBackup, refuseServerBackup } from "@/lib/vault-backup"
 import { RekeyError, VaultClientError, rekeyNotDone } from "@/lib/vault-answers"
 import { describeVaultError, saveRefusal, useVault } from "@/lib/vault-store"
@@ -106,8 +106,6 @@ const PREFS_SPEC: FormSpec<PrefsDraft> = {
     check: (v) => (v < 0 || v > 300 ? "Use 0 to 300 seconds" : null),
   },
 }
-
-const MAX_BACKUP_FILE_BYTES = 10 * 1024 * 1024
 
 /** What the file says of itself; nothing when it is no backup. */
 function backupFacts(text: string) {
@@ -440,6 +438,14 @@ export function SettingsScreen() {
     link.click()
     link.remove()
     URL.revokeObjectURL(url)
+    if (backup.older) {
+      toast.add({
+        title: "Exported backup",
+        description: `The file holds v${backup.version}, the newer vault that is open here.`,
+        type: "success",
+      })
+      return
+    }
     if (!backup.latest) {
       toast.add({
         title: "Exported backup, but it may be old",
@@ -462,9 +468,9 @@ export function SettingsScreen() {
     try {
       // Before the size: a backup of the server is often larger.
       refuseServerBackup(await file.slice(0, 100).text())
-      if (file.size > MAX_BACKUP_FILE_BYTES) {
+      if (file.size > MAX_BODY_BYTES) {
         throw new VaultClientError(
-          "This file is larger than 10 MB, so it was not read."
+          `This file is larger than ${bytes(MAX_BODY_BYTES)}, so it was not read.`
         )
       }
       text = await file.text()
@@ -1262,6 +1268,7 @@ export function SettingsScreen() {
                     </FieldLabel>
                     <Textarea
                       id={`${id}-import-json`}
+                      autoComplete="off"
                       rows={5}
                       spellCheck={false}
                       translate="no"

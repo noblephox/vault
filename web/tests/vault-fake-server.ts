@@ -10,7 +10,11 @@ import {
   type VaultPayload,
   createEmptyVaultPayload,
 } from "@/lib/crypto/vault-schema"
-import { type VaultStatusResponse, vaultApi } from "@/lib/vault-api"
+import {
+  type RevisionSummary,
+  type VaultStatusResponse,
+  vaultApi,
+} from "@/lib/vault-api"
 
 const KDF: KdfParams = {
   algorithm: "argon2id",
@@ -68,6 +72,10 @@ export type Fault =
   | "sign-in" | "refused"
   /** The server has no room for it. */
   | "disk-full"
+  /** Done, the answer lost, and the browser sent it again by itself. */
+  | "resent"
+  /** The same, and then the server is out of reach, or the sign-in ended. */
+  | "resent-down" | "resent-signed-out"
 
 export const lost = () =>
   new ApiError(0, "No connection to the server.", undefined, true)
@@ -99,12 +107,17 @@ export function fakeServer(start: Partial<VaultPayload> = {}) {
     signedOut: false,
     faults: [] as Fault[],
     calls: [] as string[],
+    /** Wrong proofs, which the real server counts towards a longer wait. */
+    wrong: 0,
+    /** Set to a list, it keeps the version before each save. */
+    revisions: null as null | (RevisionSummary & { blob: string })[],
     get payload() {
       return open(server.blob)
     },
     /** Another browser saves something. */
     elsewhere(change: (payload: VaultPayload) => Partial<VaultPayload>) {
       const now = open(server.blob)
+      keep()
       server.blob = seal({ ...now, ...change(now) })
       server.version += 1
     },
@@ -113,6 +126,11 @@ export function fakeServer(start: Partial<VaultPayload> = {}) {
       server.salt = bytes32((seeds += 1))
       server.seed = bytes32((seeds += 1))
       server.proof = proofOf(passphrase, server.salt, server.seed)
+      server.version += 1
+    },
+    /** Somebody restores a backup of the server: an older blob, a new version. */
+    restore(blob: string) {
+      server.blob = blob
       server.version += 1
     },
     status(): VaultStatusResponse {
@@ -147,14 +165,34 @@ export function fakeServer(start: Partial<VaultPayload> = {}) {
       )
     const result = answer()
     if (fault === "answer-lost") throw lost()
+    if (fault === "resent-signed-out") {
+      server.signedOut = true
+      throw signIn()
+    }
+    if (fault === "resent" || fault === "resent-down") {
+      server.down = fault === "resent-down"
+      return answer()
+    }
     return result
   }
   const check = (proof: string) => {
     if (!server.initialized)
       throw new ApiError(404, "Vault is not initialized yet.")
-    if (proof !== server.proof)
+    if (proof !== server.proof) {
+      server.wrong += 1
       throw new ApiError(401, "Vault gate verification failed.")
+    }
+    server.wrong = 0
   }
+  /** Keeps the version that is about to be replaced. */
+  const keep = () =>
+    server.revisions?.unshift({
+      id: server.version,
+      version: server.version,
+      blob_bytes: server.blob.length,
+      created_at: AT,
+      blob: server.blob,
+    })
   const expect = (version: number) => {
     if (version !== server.version)
       throw new ApiError(409, "Vault version conflict.")
@@ -163,7 +201,14 @@ export function fakeServer(start: Partial<VaultPayload> = {}) {
     version: server.version,
     updated_at: AT,
     blob_bytes: server.blob.length,
-    revisions: [],
+    revisions: (server.revisions ?? []).map(
+      ({ id, version, blob_bytes, created_at }) => ({
+        id,
+        version,
+        blob_bytes,
+        created_at,
+      })
+    ),
   })
 
   vi.spyOn(vaultApi, "status").mockImplementation(() =>
@@ -203,6 +248,7 @@ export function fakeServer(start: Partial<VaultPayload> = {}) {
     reach("update", () => {
       check(sent.gate_proof)
       expect(sent.expected_version)
+      keep()
       server.version += 1
       server.blob = sent.encrypted_blob
       return stored()
@@ -218,6 +264,14 @@ export function fakeServer(start: Partial<VaultPayload> = {}) {
       server.proof = sent.new_gate_proof
       server.blob = sent.new_encrypted_blob
       return { ...stored(), gate_seed: server.seed }
+    })
+  )
+  vi.spyOn(vaultApi, "fetchRevision").mockImplementation((id, proof) =>
+    reach("revision", () => {
+      check(proof)
+      const rev = server.revisions?.find((one) => one.id === id)
+      if (!rev) throw new ApiError(404, "Revision not found.")
+      return { ...rev, encrypted_blob: rev.blob }
     })
   )
   vi.spyOn(vaultApi, "reset").mockImplementation((proof) =>
