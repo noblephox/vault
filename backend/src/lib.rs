@@ -4,6 +4,7 @@ pub mod db;
 pub mod error;
 pub mod gate;
 pub mod routes;
+pub mod serve;
 
 #[cfg(test)]
 mod security_tests {

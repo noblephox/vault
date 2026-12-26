@@ -11,11 +11,16 @@ use vault_server::backup;
 use vault_server::config::Config;
 use vault_server::db::VaultDb;
 use vault_server::routes::{AppState, build_router};
+use vault_server::serve::serve;
 
 const VERSION: &str = match option_env!("VAULT_VERSION") {
     Some(v) if !v.is_empty() => v,
     _ => env!("CARGO_PKG_VERSION"),
 };
+
+/// How long a stop may take to empty the WAL file, which it does not need to do: the next start
+/// does it as well.
+const CHECKPOINT_LIMIT: Duration = Duration::from_secs(3);
 
 fn main() {
     let mut args = std::env::args().skip(1);
@@ -52,7 +57,11 @@ fn main() {
         }
     }
 
+    // A fixed number of threads, not one per core: the container may not have more than 64 of
+    // all kinds, and the database does one thing at a time anyway.
     let rt = match tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .max_blocking_threads(8)
         .enable_all()
         .build()
     {
@@ -64,6 +73,9 @@ fn main() {
     };
 
     rt.block_on(run_server());
+    // Work that is still going on after its time limit must not hold up the stop. Cutting it
+    // off is safe: a save is either whole on the disk or not there.
+    rt.shutdown_background();
 }
 
 fn print_help() {
@@ -216,15 +228,14 @@ async fn run_server() {
         "vault-server listening"
     );
 
-    let serve_result = axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await;
+    serve(listener, app, shutdown_signal()).await;
 
-    let _ = tokio::task::spawn_blocking(move || shutdown_db.checkpoint_truncate()).await;
-
-    if let Err(e) = serve_result {
-        tracing::error!(error = %e, "server error");
-        std::process::exit(1);
+    let checkpoint = tokio::task::spawn_blocking(move || shutdown_db.checkpoint_truncate());
+    if tokio::time::timeout(CHECKPOINT_LIMIT, checkpoint)
+        .await
+        .is_err()
+    {
+        tracing::warn!("the database is busy; the next start empties its WAL file");
     }
 }
 
