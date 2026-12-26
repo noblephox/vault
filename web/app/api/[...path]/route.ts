@@ -12,6 +12,7 @@ import {
   operatorFrom,
   sameOriginWrite,
 } from "@/lib/proxy-trust"
+import { MAX_BODY_BYTES } from "@/lib/vault-api"
 
 /**
  * The panel's door to its backend. The browser only ever calls same-origin
@@ -56,10 +57,6 @@ const ASHY_OWNED = new Set([
   "cross-origin-embedder-policy",
   "permissions-policy",
 ])
-
-// Request bodies larger than this are refused before they are forwarded.
-// Covers the backend's 12 MiB vault payload limit plus JSON envelope overhead.
-const MAX_BODY_BYTES = 12 * 1024 * 1024 + 64 * 1024
 
 // Explicit allowlist of Vault backend API routes exposed through `/api/*`.
 const ALLOWED_VAULT_PATH =
