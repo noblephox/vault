@@ -1,12 +1,11 @@
 [package]
 name = "vault-server"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT"
 description = "Zero-knowledge encrypted vault storage server with passphrase-gated operations"
 repository = "https://github.com/noblephox/vault"
-homepage = "https://github.com/noblephox/vault"
 readme = "../README.md"
 
 [dependencies]
