@@ -541,7 +541,7 @@ describe("password generator & passphrase strength (S1-11)", () => {
     const strong = assessPassphraseStrength("amber-cobalt-94!velvet-quartz")
     expect(strong).toMatchObject({ score: 4, tone: "ok" })
     expect(strong.hint).not.toMatch(/computationally infeasible/i)
-    expect(strong.hint).toMatch(/common words/i)
+    expect(strong.hint).toMatch(/do not use it anywhere else/i)
   })
 })
 

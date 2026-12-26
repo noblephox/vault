@@ -42,7 +42,6 @@ import {
   DEFAULT_KDF_PRESET,
   KDF_PRESETS,
   type KdfPresetId,
-  formatKdfSummary,
   getKdfPreset,
 } from "@/lib/crypto/kdf"
 import {
@@ -52,11 +51,7 @@ import {
 } from "@/lib/crypto/passphrase-forms"
 import { bytes } from "@/lib/format"
 import { cn } from "@/lib/utils"
-import {
-  VaultClientError,
-  describeVaultError,
-  useVault,
-} from "@/lib/vault-store"
+import { describeVaultError, useVault } from "@/lib/vault-store"
 
 import { LockNotice } from "./lock-notice"
 import { PasswordInput } from "./password-input"
@@ -66,24 +61,8 @@ import {
 } from "./password-strength"
 
 const VAULT_META_STATUS = defineStatuses({
-  sealed: { tone: "neutral", label: "Sealed", icon: LockIcon },
+  locked: { tone: "neutral", label: "Locked", icon: LockIcon },
 })
-
-function isCredentialError(caught: unknown): boolean {
-  if (caught instanceof ApiError) {
-    return caught.status === 401
-  }
-  if (caught instanceof VaultClientError) {
-    return /decrypt|passphrase/i.test(caught.message)
-  }
-  if (
-    caught instanceof DOMException &&
-    (caught.name === "OperationError" || caught.name === "DataError")
-  ) {
-    return true
-  }
-  return false
-}
 
 export function VaultGate() {
   const {
@@ -100,7 +79,7 @@ export function VaultGate() {
   return (
     <GateShell
       product={kitConfig.productName}
-      subtitle="Zero-knowledge encrypted credentials and TOTP vault"
+      subtitle="Encrypted credentials and one-time codes"
       logo={kitConfig.logo}
       icon={kitConfig.icon}
     >
@@ -108,7 +87,7 @@ export function VaultGate() {
         <Card>
           <CardContent>
             <ErrorState
-              title="Vault backend unreachable"
+              title="Could not reach the server"
               message={statusError}
               retrying={statusLoading}
               onRetry={() => refreshStatus()}
@@ -118,7 +97,7 @@ export function VaultGate() {
       ) : statusLoading && !status ? (
         <Card>
           <CardContent>
-            <LoadingState label="Connecting to vault server..." />
+            <LoadingState label="Connecting to the server..." />
           </CardContent>
         </Card>
       ) : status && !status.initialized ? (
@@ -133,7 +112,6 @@ export function VaultGate() {
         <UnlockVaultForm
           version={status.version}
           blobBytes={status.blob_bytes}
-          kdfSummary={formatKdfSummary(status.kdf_params)}
           createdElsewhere={createdElsewhere}
           statusLoading={statusLoading}
           statusError={statusError}
@@ -151,8 +129,8 @@ export function VaultGate() {
         <Card>
           <CardContent>
             <ErrorState
-              title="Vault status unavailable"
-              message="Could not determine vault initialization state."
+              title="Could not check the vault"
+              message="The server did not say whether there is one."
               retrying={statusLoading}
               onRetry={() => refreshStatus()}
             />
@@ -202,12 +180,12 @@ function InitVaultForm({
     setConfirmError(null)
 
     if (passphrase.length < 10) {
-      setPassError("Use at least 10 characters.")
+      setPassError("Use at least 10 characters")
       passInputRef.current?.focus()
       return
     }
     if (!samePassphrase(passphrase, confirm)) {
-      setConfirmError("The two passphrases do not match.")
+      setConfirmError("The two passphrases do not match")
       confirmInputRef.current?.focus()
       return
     }
@@ -237,7 +215,7 @@ function InitVaultForm({
   return (
     <Card>
       <CardHeader>
-        <CardTitle as="h2">Initialize vault</CardTitle>
+        <CardTitle as="h2">Create vault</CardTitle>
       </CardHeader>
       <CardContent>
         <form method="dialog" onSubmit={handleSubmit} noValidate className="grid gap-4">
@@ -245,14 +223,14 @@ function InitVaultForm({
           {error ? (
             <Alert variant="destructive">
               <AlertCircleIcon aria-hidden />
-              <AlertTitle>Initialization failed</AlertTitle>
+              <AlertTitle>Could not create the vault</AlertTitle>
               <AlertDescription>{error}</AlertDescription>
             </Alert>
           ) : null}
 
           <FieldGroup>
             <Field data-invalid={passError ? "true" : undefined}>
-              <FieldLabel htmlFor={`${id}-pass`}>Master passphrase</FieldLabel>
+              <FieldLabel htmlFor={`${id}-pass`}>Passphrase</FieldLabel>
               <PasswordInput
                 id={`${id}-pass`}
                 inputRef={passInputRef}
@@ -300,7 +278,7 @@ function InitVaultForm({
 
             <Field>
               <FieldLabel id={`${id}-kdf-label`}>
-                Key derivation hardness
+                Protection against guessing
               </FieldLabel>
               <SelectField
                 id={`${id}-kdf`}
@@ -325,7 +303,7 @@ function InitVaultForm({
             icon={<ShieldCheckIcon />}
             className="w-full max-sm:h-10 pointer-coarse:h-10"
           >
-            Create encrypted vault
+            Create vault
           </ActionButton>
         </form>
       </CardContent>
@@ -336,7 +314,6 @@ function InitVaultForm({
 function UnlockVaultForm({
   version,
   blobBytes,
-  kdfSummary,
   createdElsewhere,
   statusLoading,
   statusError,
@@ -345,7 +322,6 @@ function UnlockVaultForm({
 }: {
   version: number
   blobBytes: number
-  kdfSummary: string
   createdElsewhere: boolean
   statusLoading: boolean
   statusError: string | null
@@ -399,7 +375,7 @@ function UnlockVaultForm({
     if (busy || cooldownSec > 0) return
     // The last answer and the notes above stay until the next answer is in.
     if (!passphrase) {
-      refuse("Enter your master passphrase.", true)
+      refuse("Enter your passphrase", true)
       passInputRef.current?.focus()
       return
     }
@@ -424,8 +400,8 @@ function UnlockVaultForm({
       } else {
         const refused = caught instanceof ApiError && caught.status === 401
         refuse(
-          refused ? "Incorrect passphrase." : describeVaultError(caught),
-          isCredentialError(caught)
+          refused ? "Incorrect passphrase" : describeVaultError(caught),
+          refused
         )
       }
       requestAnimationFrame(() => passInputRef.current?.focus())
@@ -443,8 +419,8 @@ function UnlockVaultForm({
         <CardAction>
           <div className="flex items-center gap-1.5">
             <StatusBadge
-              look={VAULT_META_STATUS.sealed}
-              title={`Sealed · v${version} · ${bytes(blobBytes)}`}
+              look={VAULT_META_STATUS.locked}
+              title={`Locked · v${version} · ${bytes(blobBytes)}`}
               className="tabular-nums"
             >
               v{version} · {bytes(blobBytes)}
@@ -489,7 +465,7 @@ function UnlockVaultForm({
           )}
 
           <Field data-invalid={refusal?.wrong ? "true" : undefined}>
-            <FieldLabel htmlFor={`${id}-pass`}>Master passphrase</FieldLabel>
+            <FieldLabel htmlFor={`${id}-pass`}>Passphrase</FieldLabel>
             <PasswordInput
               id={`${id}-pass`}
               inputRef={passInputRef}
@@ -510,11 +486,7 @@ function UnlockVaultForm({
               ) : statusError ? (
                 <FieldError>{statusError}</FieldError>
               ) : (
-                <FieldDescription>
-                  <span className="font-mono text-xs" translate="no">
-                    {kdfSummary}
-                  </span>
-                </FieldDescription>
+                <FieldDescription>It never leaves this browser.</FieldDescription>
               )}
             </div>
           </Field>

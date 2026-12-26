@@ -155,6 +155,6 @@ export function assessPassphraseStrength(passphrase: string): PassphraseStrength
     label: "Very strong",
     tone: "ok",
     entropyBits,
-    hint: "Very hard to guess. Keep common words random.",
+    hint: "Very hard to guess. Do not use it anywhere else.",
   }
 }

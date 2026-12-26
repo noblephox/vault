@@ -174,9 +174,17 @@ function parseTotp(
   }
 }
 
+/** Written by a Vault that is newer than this one. */
+export class NewerVaultError extends Error {}
+
 export function parseVaultPayload(raw: unknown): VaultPayload {
   if (!isPlainObject(raw)) {
     throw new Error("Decrypted vault payload is not a plain object.")
+  }
+  if (typeof raw.schema_version === "number" && raw.schema_version > 1) {
+    throw new NewerVaultError(
+      `Newer vault schema version: ${raw.schema_version}`
+    )
   }
   if (raw.schema_version !== 1) {
     throw new Error(
