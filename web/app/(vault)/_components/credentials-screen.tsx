@@ -370,7 +370,8 @@ function CredentialCard({
                   </Button>
                 }
               />
-              <TooltipContent>
+              {/* Under the foot: over it stands the password. */}
+              <TooltipContent side="bottom">
                 {revealed ? "Hide password" : "Show password (15s)"}
               </TooltipContent>
             </Tooltip>
