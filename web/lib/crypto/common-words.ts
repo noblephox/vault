@@ -268,3 +268,28 @@ your yourmom yvonne yzerman zachary zaphod zaq zaqwsx zaqwsxcde zaqxsw zaqxswcde
 ziggy zipper zippy zombie zorro zvezda zxasqw zxc zxcasd zxcasdqwe zxcv zxcvb zxcvbn zxcvbnm
 андрей любовь максим марина москва наташа пароль привет россия солнце спартак
 `
+
+/** Famous passphrases, sayings and first lines, one per line. */
+export const KNOWN_PHRASES = `
+correct horse battery staple
+the quick brown fox jumps over the lazy dog
+the quick brown fox
+lorem ipsum dolor sit amet
+to be or not to be that is the question
+to be or not to be
+i think therefore i am
+once upon a time
+in the beginning god created
+it was the best of times it was the worst of times
+it was the best of times
+four score and seven years ago
+mary had a little lamb
+twinkle twinkle little star
+an apple a day keeps the doctor away
+all your base are belong to us
+may the force be with you
+one ring to rule them all
+winter is coming
+live long and prosper
+never gonna give you up
+`

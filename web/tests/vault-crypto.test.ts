@@ -568,6 +568,10 @@ describe("the strength label is honest", () => {
     "20241226!!",
     "washington1990",
     "пароль12345",
+    "correct horse battery staple",
+    "CorrectHorseBatteryStaple1!",
+    "may the force be with you",
+    "to-be-or-not-to-be",
     "a".repeat(30),
     "ab".repeat(40),
   ])("calls %s Weak", (text) => {
@@ -578,8 +582,8 @@ describe("the strength label is honest", () => {
     for (const words of [
       "horse lamp green chair",
       "tiger window lemon bridge",
-      "correct horse battery staple",
-      "correcthorsebatterystaple",
+      "battery correct staple horse",
+      "batterycorrectstaplehorse",
       "velvet-anchor-pickle-thunder-maple",
     ])
       expect(score(words), words).toBeGreaterThanOrEqual(3)

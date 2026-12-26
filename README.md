@@ -5,7 +5,7 @@ Zero-knowledge encrypted credentials and TOTP vault with a Rust (`axum` + `rusql
 ## Features
 
 - **Zero-knowledge encrypted storage:** All encryption, decryption, and TOTP generation happen strictly in the browser. The Rust server stores only the opaque encrypted blob, KDF parameters, a server-issued gate seed, and `SHA-256(gate_proof)` in SQLite.
-- **Brute-force resistant key derivation:** Uses memory-hard **Argon2id** (WebAssembly in a CSP-isolated Web Worker so the UI stays responsive) tuned so a 10-12 character passphrase is strong against offline attacks:
+- **Brute-force resistant key derivation:** Uses memory-hard **Argon2id** (WebAssembly in a CSP-isolated Web Worker so the UI stays responsive) so every offline guess is slow. This does not make a weak passphrase strong: use four or more random words. The settings:
   - Standard: `64 MiB` / `8` passes (~0.5-1s)
   - **Strong (default):** `128 MiB` / `14` passes (~1-2.5s)
   - Paranoid: `256 MiB` / `16` passes (~2.5-5s)

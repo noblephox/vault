@@ -1,4 +1,4 @@
-import { COMMON_WORDS } from "@/lib/crypto/common-words"
+import { COMMON_WORDS, KNOWN_PHRASES } from "@/lib/crypto/common-words"
 
 /**
  * How many guesses a password takes, as bits (one more bit: twice the guesses).
@@ -18,6 +18,15 @@ const DATE_BITS = 14
 /** Longer than this adds nothing to the label, only time. */
 const MAX_JUDGED = 128
 const MAX_WORD = 14
+
+/** Phrases everybody knows, with or without spaces: each is one guess, like a word. */
+const KNOWN = new RegExp(
+  KNOWN_PHRASES.trim()
+    .split("\n")
+    .map((phrase) => phrase.split(" ").join("[^a-z0-9]*"))
+    .join("|"),
+  "gi"
+)
 
 /** Keys beside each other, and orders everybody knows. Read both ways. */
 const ROWS = [
@@ -127,10 +136,12 @@ function isDate(digits: string): boolean {
 export function guessBits(password: string): number {
   const { words, pairs, rows, threes } = getLists()
   // Without accents: "pässword" is no better than "password".
-  const chars = [...password.normalize("NFKD").replace(/\p{M}/gu, "")].slice(
-    0,
-    MAX_JUDGED
-  )
+  const chars = [
+    ...password
+      .normalize("NFKD")
+      .replace(/\p{M}/gu, "")
+      .replace(KNOWN, "password"),
+  ].slice(0, MAX_JUDGED)
   const n = chars.length
   const low = chars.map((c) => c.toLowerCase())
   const plain = low.map((c) => LOOKALIKES[c] ?? c)
