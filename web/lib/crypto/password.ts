@@ -108,7 +108,7 @@ export function assessPassphraseStrength(passphrase: string): PassphraseStrength
       label: "Empty",
       tone: "neutral",
       entropyBits: 0,
-      hint: "Four or more random words work well.",
+      hint: "Four or more random words work well",
     }
   }
 

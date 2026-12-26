@@ -129,5 +129,5 @@ export function PassphraseMatchIndicator({
       </FieldDescription>
     )
   }
-  return <FieldDescription>Type the same passphrase again.</FieldDescription>
+  return <FieldDescription>Type the same passphrase again</FieldDescription>
 }
