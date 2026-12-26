@@ -52,6 +52,17 @@ describe("CardList", () => {
     expect(container.querySelector("[data-pager]")).not.toBeNull()
   })
 
+  it("steady={false}: the pager comes with the second page, filters or not", () => {
+    const foot = (rows: readonly Row[], pageSize: number) =>
+      list({ rows, pageSize, steady: false, filters: <i />, noun: "group" })
+    const { container, rerender } = render(foot(ROWS.slice(0, 2), 12))
+    expect(container.textContent).toContain("2 groups")
+    expect(container.querySelector("[data-pager]")).toBeNull()
+    expect(screen.queryByLabelText("Cards per page")).toBeNull()
+    rerender(foot(ROWS, ROWS.length - 1))
+    expect(container.querySelector("[data-pager]")).not.toBeNull()
+  })
+
   it("keeps Sort while the filters are set, and has none for a single entry", () => {
     const sorts = [{ id: "id", label: "Name", value: (row: Row) => row.id }]
     const { container, rerender } = render(

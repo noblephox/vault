@@ -68,6 +68,9 @@ export type CardListProps<T> = {
   /** The count when everything fits on one page, "8 groups": "group", or
    *  `{ one: "policy", other: "policies" }`. */
   noun?: Noun
+  /** Keep the pager and cards per page on one page too (default: with `filters`),
+   *  as on `DataTable`. `false`: they come with the second page. */
+  steady?: boolean
   cols?: React.ComponentProps<typeof CardGrid>["cols"]
   min?: React.ComponentProps<typeof CardGrid>["min"]
   className?: string
@@ -145,6 +148,7 @@ function CardListView<T>({
   pageSizeOptions = CARD_PAGE_SIZES,
   pageSizeKey,
   noun = "item",
+  steady = Boolean(filters),
   cols,
   min,
   className,
@@ -206,7 +210,6 @@ function CardListView<T>({
   }).show
   const dim = refreshing && slow && DIMMED
 
-  const steady = Boolean(filters)
   const paged = steady || totalPages > 1
   const sortOptions = useMemo(
     () =>

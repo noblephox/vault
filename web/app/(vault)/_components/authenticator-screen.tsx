@@ -491,6 +491,7 @@ export function AuthenticatorScreen() {
           sorts={SORTS}
           pageSizeKey="vault-authenticator"
           noun="one-time code"
+          steady={false}
           cols={3}
           min="20rem"
           empty={<NoMatches what="one-time codes" />}

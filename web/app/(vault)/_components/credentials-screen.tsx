@@ -564,6 +564,7 @@ export function CredentialsScreen() {
           sorts={SORTS}
           pageSizeKey="vault-credentials"
           noun="credential"
+          steady={false}
           cols={3}
           min="20rem"
           empty={<NoMatches what="credentials" />}
