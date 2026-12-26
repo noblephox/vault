@@ -8,6 +8,9 @@ import { CredentialsScreen } from "@/app/(vault)/_components/credentials-screen"
 import { SettingsScreen } from "@/app/(vault)/_components/settings-screen"
 import { VaultGate } from "@/app/(vault)/_components/vault-gate"
 
+import { ApiError } from "@/lib/api"
+import { describeVaultError } from "@/lib/vault-store"
+
 import { credential, fakeServer, lost, totp } from "./vault-fake-server"
 import { unlocked } from "./vault-unlocked"
 
@@ -276,7 +279,10 @@ describe("a lock while a passphrase change is still open (R3)", () => {
     await act(() =>
       vault()
         .unlockVault("master")
-        .then(() => expect.fail("opened"), () => undefined)
+        .then(
+          () => expect.fail("opened"),
+          () => undefined
+        )
     )
     await reads("Your passphrase was changed. Unlock with the new one.")
     expect(page()).not.toMatch(/Either passphrase/)
@@ -317,7 +323,9 @@ describe("the server is away (N8)", () => {
     )
     type("Passphrase", "master")
     fireEvent.submit(screen.getByLabelText("Passphrase").closest("form")!)
-    await reads("The server does not answer, so your passphrase was not checked.")
+    await reads(
+      "The server does not answer, so your passphrase was not checked."
+    )
     vi.mocked(vaultApi.status).mockRejectedValueOnce(new ApiError(408, "slow"))
     await act(() => vault().refreshStatus())
     expect(vault().statusError).toBe(
@@ -550,9 +558,9 @@ describe("Undo and late answers (E2, G5)", () => {
       "Airline",
       "Bank",
     ])
-    expect(
-      server.payload.credentials.find((c) => c.id === "Airline")
-    ).toEqual(AIRLINE)
+    expect(server.payload.credentials.find((c) => c.id === "Airline")).toEqual(
+      AIRLINE
+    )
   })
 
   it("offers no second try when the outcome is unknown", async () => {
@@ -616,7 +624,9 @@ describe("another browser saved meanwhile (T7)", () => {
     const server = fakeServer({ credentials: [AIRLINE] })
     const { vault } = await show(server, <CredentialsScreen />)
     server.elsewhere(() => ({ credentials: [AIRLINE, credential("New")] }))
-    let backup = null as Awaited<ReturnType<ReturnType<typeof vault>["exportBackup"]>>
+    let backup = null as Awaited<
+      ReturnType<ReturnType<typeof vault>["exportBackup"]>
+    >
     await act(async () => {
       backup = await vault().exportBackup()
     })
@@ -645,4 +655,41 @@ describe("another browser saved meanwhile (T7)", () => {
     expect(screen.getByLabelText(/^Notes/)).toHaveValue("typing")
     expect(server.calls.filter((c) => c === "unlock")).toHaveLength(2)
   })
+
+  // The other way round: "Your old passphrase still works" would send away
+  // the only one that opens the vault.
+  it("never says of a change that was made that it was not", async () => {
+    const server = fakeServer()
+    await show(server, <SettingsScreen />)
+    type("Current passphrase", "master")
+    type("New passphrase", "quiet river stone")
+    type("Confirm new passphrase", "quiet river stone")
+    const { vaultApi } = await import("@/lib/vault-api")
+    const rekey = vi.mocked(vaultApi.rekey)
+    const store = rekey.getMockImplementation()!
+    rekey.mockImplementationOnce(async (sent) => {
+      await store(sent)
+      server.down = true
+      throw lost()
+    })
+    await press("Change passphrase")
+    await reads("Not known whether the passphrase changed")
+    server.down = false
+    window.dispatchEvent(new Event("online"))
+    await reads("Changed the passphrase")
+    expect(page()).not.toMatch(/not changed|old passphrase still works/)
+    expect(screen.getByLabelText("New passphrase")).toHaveValue("")
+  })
+})
+
+it("says in plain words that the vault is full", () => {
+  const words = describeVaultError(
+    new ApiError(
+      413,
+      "encrypted_blob exceeds maximum allowed size (8388608 bytes)."
+    )
+  )
+  expect(words).toBe(
+    "The vault is full, so this was not saved. Shorten long notes or delete entries, then try again."
+  )
 })

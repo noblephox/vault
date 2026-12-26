@@ -52,6 +52,7 @@ describe("search", () => {
     credential("GitHub", { username: "alice-0", tags: ["work"] }),
     credential("Router", { username: "élise", notes: "In the  cellar" }),
     credential("GitLab", { username: "bob", password: "alice" }),
+    credential("Bank", { username: "x", notes: "Łódź, Straße 5" }),
   ]
 
   it("finds words from different fields, without accents, case or spaces", async () => {
@@ -63,6 +64,7 @@ describe("search", () => {
       ["elise", ["Router"]],
       ["e\u0301lise", ["Router"]],
       ["in the  cellar", ["Router"]],
+      ["lodz strasse", ["Bank"]],
       ["git", ["GitHub", "GitLab"]],
       ["github bob", []],
       // A password is never searched.

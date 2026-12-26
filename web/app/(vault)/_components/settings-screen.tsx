@@ -218,10 +218,9 @@ export function SettingsScreen() {
     setNewPass("")
     setConfirmNewPass("")
     setRekeyError(null)
-  }
-
-  // The server has told meanwhile that it was not changed.
-  if (rekeyError?.open && !asking) {
+  } else if (rekeyError?.open && !asking) {
+    // The server has told meanwhile that it was not changed. Never in the same
+    // render as a change: that would say that the old passphrase still works.
     const { title, message } = rekeyNotDone()
     setRekeyError({ title, text: message, open: false })
   }

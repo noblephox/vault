@@ -27,7 +27,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import { Field, FieldContent, FieldGroup, FieldLabel } from "@/components/ui/field"
+import {
+  Field,
+  FieldContent,
+  FieldGroup,
+  FieldLabel,
+} from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { InputGroupButton } from "@/components/ui/input-group"
 import {
@@ -57,7 +62,7 @@ import { safeExternalUrl } from "@/lib/safe-href"
 import { applyTagSuggestion, suggestTags } from "@/lib/tag-suggestions"
 import { useSecretCopy } from "@/lib/use-clipboard-clear"
 import { cn } from "@/lib/utils"
-import { saveRefusal } from "@/lib/vault-store"
+import { saveRefusal, useVault } from "@/lib/vault-store"
 import { useLatestRecord } from "@/lib/use-latest-record"
 
 import { ChangedElsewhere } from "./changed-elsewhere"
@@ -209,6 +214,7 @@ export function CredentialEditorDialog({
     typed: CredentialDraft
     stored: CredentialDraft
   } | null>(null)
+  const { meta } = useVault()
   const current = entries?.find((e) => e.id === (entry?.id ?? newId))
   // Its own delete takes the entry away too. Once closed, the dialog keeps its
   // last look until it is gone.
@@ -733,7 +739,7 @@ export function CredentialEditorDialog({
               {entry ? (
                 <p className="text-xs text-muted-foreground">
                   Created <Time iso={entry.created_at} mode="day" /> · Updated{" "}
-                  <Time iso={entry.updated_at} mode="ago" />
+                  <Time iso={(current ?? entry).updated_at} mode="ago" />
                 </p>
               ) : null}
             </FieldGroup>
@@ -771,11 +777,7 @@ export function CredentialEditorDialog({
         </form>
         <LeaveGuardDialog
           guard={closeGuard}
-          description={
-            saving
-              ? "Your changes are being saved."
-              : undefined
-          }
+          description={saving ? "Your changes are being saved." : undefined}
           changes={form.changes.map((c) => c.label)}
         />
         {entry && onDelete ? (
@@ -783,7 +785,11 @@ export function CredentialEditorDialog({
             open={confirmDeleteOpen}
             onOpenChange={setConfirmDeleteOpen}
             title={`Delete "${entry.title}"?`}
-            description="Older snapshots still hold it. You can restore one in Settings."
+            description={
+              meta?.revisions.length
+                ? "Older snapshots still hold it. You can restore one in Settings."
+                : "You can undo it right after."
+            }
             returnFocus={focusAfterDelete}
             action="Delete credential"
             destructive

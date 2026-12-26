@@ -57,9 +57,7 @@ export function decodeBase32(input: string): Uint8Array<ArrayBuffer> {
   for (let i = 0; i < clean.length; i++) {
     const idx = BASE32_ALPHABET.indexOf(clean[i])
     if (idx === -1) {
-      throw new Error(
-        `Invalid Base32 character '${clean[i]}' in TOTP secret.`
-      )
+      throw new Error(`Invalid Base32 character '${clean[i]}' in TOTP secret.`)
     }
     value = (value << 5) | idx
     bits += 5
@@ -92,7 +90,9 @@ export function isValidBase32Secret(input: string): boolean {
   }
 }
 
-function webCryptoHashName(alg: TotpAlgorithm): "SHA-1" | "SHA-256" | "SHA-512" {
+function webCryptoHashName(
+  alg: TotpAlgorithm
+): "SHA-1" | "SHA-256" | "SHA-512" {
   switch (alg) {
     case "SHA1":
       return "SHA-1"
@@ -316,5 +316,6 @@ export function buildOtpAuthUri(entry: ParsedOtpAuth): string {
     digits: String(entry.digits),
     period: String(entry.period),
   })
-  return `otpauth://totp/${label}?${params.toString()}`
+  // Some apps show a "+" as it is.
+  return `otpauth://totp/${label}?${params.toString().replace(/\+/g, "%20")}`
 }

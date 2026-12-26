@@ -100,6 +100,8 @@ export function describeVaultError(error: unknown): string {
     return error.message
   }
   if (error instanceof ApiError) {
+    if (error.status === 413)
+      return "The vault is full, so this was not saved. Shorten long notes or delete entries, then try again."
     if (error.status === 429 && error.retryAfterSeconds)
       // Not only for wrong ones: too many Creates at once get a 429 too.
       return `Too many ${/pending/i.test(error.message) ? "" : "wrong "}tries. Wait ${plural(error.retryAfterSeconds, "second")}, then try again.`

@@ -78,9 +78,26 @@ export function hrefShowing(
   return `${page}?${SHOW}=${token}`
 }
 
-/** Without accents, case and compatibility forms: "Élise" is "elise". */
+/** Letters of their own, which no accent can be taken off. */
+const PLAIN: Record<string, string> = {
+  ł: "l",
+  ø: "o",
+  đ: "d",
+  ð: "d",
+  þ: "th",
+  ß: "ss",
+  æ: "ae",
+  œ: "oe",
+  ı: "i",
+}
+
+/** Without accents, case and compatibility forms: "Élise" is "elise", "Łódź" is "lodz". */
 const plain = (text: string) =>
-  text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase()
+  text
+    .normalize("NFKD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/[łøđðþßæœı]/g, (letter) => PLAIN[letter])
 
 /**
  * The one way entries are searched, on the pages and in the command palette:
