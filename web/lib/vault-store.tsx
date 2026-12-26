@@ -466,27 +466,43 @@ export function VaultProvider({
   React.useEffect(() => {
     if (!unlocked || autoLockMinutes <= 0) return
     const timeoutMs = autoLockMinutes * 60_000
+    const warnMs = Math.min(60_000, timeoutMs / 2)
     let timer = 0
+    let warnTimer = 0
+    let warning: string | null = null
+
+    // Only says it: what was typed never puts the lock off.
+    const warn = () => {
+      if (warning || !hasUnsaved()) return
+      warning = toast.add({
+        title: "Your vault locks soon",
+        description: `It locks in about ${
+          warnMs < 60_000 ? `${warnMs / 1000} seconds` : "1 minute"
+        }, and what you typed is then gone. Click, tap or press a key to stay.`,
+        type: "warning",
+        timeout: 0,
+      })
+    }
 
     const checkOrReschedule = () => {
-      const elapsed = Date.now() - lastActivityRef.current
-      if (elapsed >= timeoutMs) {
+      const left = timeoutMs - (Date.now() - lastActivityRef.current)
+      if (left <= 0) {
         lockVault("idle")
         return
       }
       window.clearTimeout(timer)
-      timer = window.setTimeout(() => lockVault("idle"), timeoutMs - elapsed)
+      window.clearTimeout(warnTimer)
+      timer = window.setTimeout(() => lockVault("idle"), left)
+      warnTimer = window.setTimeout(warn, Math.max(0, left - warnMs))
     }
 
     const bump = () => {
-      const elapsed = Date.now() - lastActivityRef.current
-      if (elapsed >= timeoutMs) {
-        lockVault("idle")
-        return
+      if (Date.now() - lastActivityRef.current < timeoutMs) {
+        lastActivityRef.current = Date.now()
+        if (warning) toast.close(warning)
+        warning = null
       }
-      lastActivityRef.current = Date.now()
-      window.clearTimeout(timer)
-      timer = window.setTimeout(() => lockVault("idle"), timeoutMs)
+      checkOrReschedule()
     }
 
     const onVisibility = () => {
@@ -505,6 +521,8 @@ export function VaultProvider({
 
     return () => {
       window.clearTimeout(timer)
+      window.clearTimeout(warnTimer)
+      if (warning) toast.close(warning)
       window.removeEventListener("pointerdown", bump)
       window.removeEventListener("keydown", bump)
       window.removeEventListener("scroll", bump, true)

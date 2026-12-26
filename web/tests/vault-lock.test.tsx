@@ -1,5 +1,9 @@
-import { act, screen, waitFor } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+import { Toaster, toast } from "@/components/ui/toast"
+import { CredentialsScreen } from "@/app/(vault)/_components/credentials-screen"
+import { VaultGate } from "@/app/(vault)/_components/vault-gate"
 
 import { credential, fakeServer } from "./vault-fake-server"
 import { unlocked } from "./vault-unlocked"
@@ -67,5 +71,63 @@ describe("locking one tab locks all", () => {
     await waitFor(() =>
       expect(b.vault().status).toEqual({ initialized: false })
     )
+  })
+})
+
+describe("the idle lock and unsaved text (G6)", () => {
+  beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }))
+  afterEach(() => {
+    act(() => toast.close())
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+  const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+  const MINUTE = 60_000
+  const page = () => document.body.textContent ?? ""
+
+  const typing = async () => {
+    const server = fakeServer()
+    render(<Toaster />)
+    const shown = await unlocked(server, <CredentialsScreen />, <VaultGate />)
+    fireEvent.click(screen.getAllByRole("button", { name: "New credential" })[0])
+    fireEvent.change(screen.getByLabelText("Title"), {
+      target: { value: "Draftword" },
+    })
+    return { server, ...shown }
+  }
+
+  it("warns a minute before, and any key keeps the vault open", async () => {
+    const { vault } = await typing()
+    await pass(13.9 * MINUTE)
+    expect(page()).not.toMatch(/locks soon/)
+    await pass(0.5 * MINUTE)
+    expect(page()).toMatch(/Your vault locks soon/)
+    fireEvent.keyDown(document.body, { key: "Shift" })
+    await pass(2 * MINUTE)
+    expect(vault().unlocked).toBe(true)
+    expect(screen.getByLabelText("Title")).toHaveValue("Draftword")
+  })
+
+  it("locks on time all the same, and says that the text is gone", async () => {
+    const { server, vault } = await typing()
+    await pass(14 * MINUTE)
+    // Looking at the server is no activity, nor is a reload of the data.
+    server.elsewhere((now) => ({ credentials: [...now.credentials] }))
+    window.dispatchEvent(new Event("online"))
+    await pass(1.1 * MINUTE)
+    expect(vault().unlocked).toBe(false)
+    expect(page()).toMatch(/Locked after inactivity/)
+    expect(page()).toMatch(/What you typed was not saved and is gone\./)
+    expect(page()).not.toMatch(/Draftword|locks soon/)
+  })
+
+  it("says nothing of the kind when nothing was typed", async () => {
+    render(<Toaster />)
+    const { vault } = await unlocked(fakeServer(), <p>open</p>, <VaultGate />)
+    await pass(14.5 * MINUTE)
+    expect(page()).not.toMatch(/locks soon/)
+    await pass(MINUTE)
+    expect(vault().unlocked).toBe(false)
+    expect(page()).not.toMatch(/typed/)
   })
 })
