@@ -8,7 +8,7 @@ import { CredentialsScreen } from "@/app/(vault)/_components/credentials-screen"
 import { SettingsScreen } from "@/app/(vault)/_components/settings-screen"
 import { VaultGate } from "@/app/(vault)/_components/vault-gate"
 
-import { credential, fakeServer, totp } from "./vault-fake-server"
+import { credential, fakeServer, lost, totp } from "./vault-fake-server"
 import { unlocked } from "./vault-unlocked"
 
 vi.mock("next/navigation", () => ({
@@ -104,6 +104,24 @@ describe("a save without an answer (T5)", () => {
     await press("Save credential")
     await reads("The connection broke before this was saved. Try again.")
     expect(screen.getByLabelText("Title")).toHaveValue("Lost1")
+  })
+
+  it("shows the server's own words when its disk is full, and keeps the text", async () => {
+    const server = fakeServer({ credentials: [AIRLINE] })
+    await show(server, <CredentialsScreen />)
+    await menu("Airline", "Edit")
+    type(/^Notes/, "long typed text")
+    const full =
+      "The server's disk is full. The change was not saved. Free some space on the server, then try again."
+    server.faults.push("disk-full")
+    await press("Save changes")
+    await reads(full)
+    expect(screen.getByLabelText(/^Notes/)).toHaveValue("long typed text")
+    // The server has said it all: nothing is asked.
+    expect(server.calls.at(-1)).toBe("update")
+    await press("Save changes")
+    await reads("Credential updated")
+    expect(server.payload.credentials[0].notes).toBe("long typed text")
   })
 
   it("still calls a real change from elsewhere a conflict", async () => {
@@ -215,6 +233,31 @@ describe("a passphrase change without an answer (T4, S2)", () => {
   })
 })
 
+describe("a change nobody could tell about", () => {
+  it("is asked about until the server tells", async () => {
+    const server = fakeServer()
+    const { vault } = await show(server, <SettingsScreen />)
+    type("Current passphrase", "master")
+    type("New passphrase", "quiet river stone")
+    type("Confirm new passphrase", "quiet river stone")
+    const { vaultApi } = await import("@/lib/vault-api")
+    vi.mocked(vaultApi.rekey).mockImplementationOnce(async () => {
+      server.down = true
+      throw lost()
+    })
+    await press("Rotate passphrase")
+    await reads("Not known whether the passphrase changed")
+    server.down = false
+    window.dispatchEvent(new Event("online"))
+    await reads("Your passphrase was not changed")
+    await reads("Passphrase not changed")
+    expect(page()).not.toMatch(/Not known whether/)
+    // Known by now: the lock speaks of the typed text only.
+    act(() => vault().lockVault())
+    await reads("What you typed was not saved and is gone.")
+  })
+})
+
 describe("two browsers (T2)", () => {
   it("keeps the other side's password when only the notes were typed here", async () => {
     const server = fakeServer({ credentials: [AIRLINE] })
@@ -323,7 +366,7 @@ describe("Undo and late answers (E2, G5)", () => {
     server.down = true
     await press("Undo")
     await reads('Could not restore "Beta')
-    await reads(/not known whether this was saved/)
+    await reads(/Vault keeps asking/)
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull()
     expect(page()).not.toMatch(/Restored "/)
   })

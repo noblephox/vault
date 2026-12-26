@@ -25,7 +25,7 @@ export function useVaultNotices() {
       let reloading = false
       const id = toast.add({
         title: "Vault updated elsewhere",
-        description: describeVaultError(caught),
+        description: "Nothing was saved. Reload, then try again.",
         type: "error",
         timeout: 10_000,
         actionProps: {
@@ -85,6 +85,14 @@ export function useVaultNotices() {
             if (behind) {
               throw new Error(
                 "The vault was changed somewhere else. Try again to restore it in the latest version."
+              )
+            }
+            if (caught instanceof ApiError && caught.outcomeUnknown) {
+              throw new ApiError(
+                0,
+                "The server did not answer. Vault keeps asking and tells you whether it was restored after all.",
+                undefined,
+                true
               )
             }
             throw caught

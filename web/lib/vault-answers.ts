@@ -72,7 +72,9 @@ export function signedOut(): ApiError {
 export class RekeyError extends VaultClientError {
   constructor(
     readonly title: string,
-    message: string
+    message: string,
+    /** Nobody knows yet: the store goes on asking. */
+    readonly open = false
   ) {
     super(message)
     this.name = "RekeyError"
@@ -86,7 +88,8 @@ export const rekeyNotDone = () =>
 export const rekeyUnknown = () =>
   new RekeyError(
     "Not known whether the passphrase changed",
-    "The server did not answer. Either passphrase may be the right one now, so keep both. Try the new one first, then the old one."
+    "The server did not answer. Either passphrase may be the right one now, so keep both. Try the new one first, then the old one.",
+    true
   )
 export const rekeyDoneBefore = () =>
   new RekeyError(
@@ -94,10 +97,14 @@ export const rekeyDoneBefore = () =>
     "Your earlier try did work. The new passphrase you typed then is the right one now."
   )
 
+/** The server's disk is full. It says so itself, and that nothing was saved. */
+export const DISK_FULL = 507
+
 /** The server gave no answer that says what became of a change. */
 export function leavesOpen(error: unknown): error is ApiError {
   return (
     error instanceof ApiError &&
+    error.status !== DISK_FULL &&
     (error.outcomeUnknown ||
       error.status < 400 ||
       error.status === 408 ||

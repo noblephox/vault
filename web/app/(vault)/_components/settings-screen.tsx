@@ -87,7 +87,7 @@ import { DASH, bytes, plural } from "@/lib/format"
 import type { VaultPreferences } from "@/lib/crypto/vault-schema"
 import { useLatestRecord } from "@/lib/use-latest-record"
 import type { RevisionSummary } from "@/lib/vault-api"
-import { RekeyError } from "@/lib/vault-answers"
+import { RekeyError, rekeyNotDone } from "@/lib/vault-answers"
 import { describeVaultError, saveRefusal, useVault } from "@/lib/vault-store"
 
 import { ChangedElsewhere } from "./changed-elsewhere"
@@ -174,6 +174,7 @@ export function SettingsScreen() {
     meta,
     lockVault,
     isUnlocked,
+    asking,
     updatePreferences,
     rekeyVault,
     resetVault,
@@ -217,6 +218,7 @@ export function SettingsScreen() {
   const [rekeyError, setRekeyError] = React.useState<{
     title: string
     text: string
+    open: boolean
   } | null>(null)
   const [rekeyFieldErrors, setRekeyFieldErrors] = React.useState<{
     current?: string
@@ -246,6 +248,12 @@ export function SettingsScreen() {
     setNewPass("")
     setConfirmNewPass("")
     setRekeyError(null)
+  }
+
+  // The server has told meanwhile that it was not changed.
+  if (rekeyError?.open && !asking) {
+    const { title, message } = rekeyNotDone()
+    setRekeyError({ title, text: message, open: false })
   }
 
   const rekeyDirty = Boolean(
@@ -401,6 +409,7 @@ export function SettingsScreen() {
             ? caught.title
             : "Passphrase rotation failed",
         text: describeVaultError(caught),
+        open: caught instanceof RekeyError && caught.open,
       }
       if (!isUnlocked()) {
         // This page is gone; which passphrase opens the vault still counts.

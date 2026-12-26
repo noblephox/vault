@@ -66,6 +66,8 @@ export type Fault =
   | "request-lost"
   /** The sign-in in front of Vault answers with its page. */
   | "sign-in"
+  /** The server has no room for it. */
+  | "disk-full"
 
 export const lost = () =>
   new ApiError(0, "No connection to the server.", undefined, true)
@@ -137,6 +139,11 @@ export function fakeServer(start: Partial<VaultPayload> = {}) {
     const fault = name === "status" ? undefined : server.faults.shift()
     if (fault === "request-lost") throw lost()
     if (fault === "sign-in") throw signIn()
+    if (fault === "disk-full")
+      throw new ApiError(
+        507,
+        "The server's disk is full. The change was not saved. Free some space on the server, then try again."
+      )
     const result = answer()
     if (fault === "answer-lost") throw lost()
     return result

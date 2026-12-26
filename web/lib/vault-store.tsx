@@ -33,6 +33,7 @@ import {
 } from "@/lib/crypto/vault-schema"
 import { clearTrail } from "@/lib/nav-trail"
 import {
+  DISK_FULL,
   RekeyError,
   VaultClientError,
   VaultConflictError,
@@ -65,7 +66,12 @@ export { VaultClientError }
 
 export function describeVaultError(error: unknown): string {
   if (error instanceof VaultClientError) return error.message
-  if (error instanceof ApiError && error.outcomeUnknown) return error.message
+  if (
+    error instanceof ApiError &&
+    (error.outcomeUnknown || error.status === DISK_FULL)
+  ) {
+    return error.message
+  }
   if (error instanceof ApiError) return describeError(error)
   if (
     error instanceof DOMException &&
@@ -123,6 +129,8 @@ type UnlockedSession = {
 /** A change the server never answered: it may be in force or not. */
 type Unanswered = {
   encryptedBlob: string
+  /** The server was asked since and has not got it. */
+  notThere?: boolean
   /** A passphrase change: how to open the vault if it was done. */
   rekey?: Omit<UnlockedSession, "payload" | "encryptedBlob">
 }
@@ -157,6 +165,8 @@ export type VaultContextValue = {
   /** The same, asked now: for an answer that may come after a lock. */
   isUnlocked: () => boolean
   lostWork: LostWork
+  /** A change got no answer, and the server is asked until it tells. */
+  asking: boolean
   lockedReason: LockedReason
   lastAutoLockMinutes: number
   clearLockedReason: () => void
@@ -409,7 +419,10 @@ export function VaultProvider({
       const running = pendingWritesRef.current > 0
       const typed = !running && hasUnsaved() ? "typed" : null
       setLostWork(
-        lost ?? (unansweredRef.current.length ? "unsure" : typed)
+        lost ??
+          (unansweredRef.current.some((sent) => !sent.notThere)
+            ? "unsure"
+            : typed)
       )
       unansweredRef.current = []
       const mins = sessionRef.current?.payload.settings.auto_lock_minutes
@@ -727,10 +740,23 @@ export function VaultProvider({
     []
   )
 
+  /** The word that somebody else saved: out of date once this page is not behind. */
+  const newerToastRef = React.useRef("")
+  const closeNewer = React.useCallback(() => {
+    if (newerToastRef.current) toast.close(newerToastRef.current)
+    newerToastRef.current = ""
+  }, [])
+  /** Somebody else saved first; the page says it with this error. */
+  const conflicted = React.useCallback(() => {
+    closeNewer()
+    return new VaultConflictError()
+  }, [closeNewer])
+
   /** Goes on with what the server has. */
   const adopt = React.useCallback(
     (next: UnlockedSession) => {
       unansweredRef.current = []
+      closeNewer()
       updateSession(next)
       setStatus({
         initialized: true,
@@ -744,7 +770,7 @@ export function VaultProvider({
         updated_at: next.meta.updated_at,
       })
     },
-    [updateSession]
+    [closeNewer, updateSession]
   )
 
   /**
@@ -772,7 +798,10 @@ export function VaultProvider({
       const rekey = unanswered.find((sent) => inForce(sent.rekey))?.rekey
       if (!rekey) {
         if (!inForce(cur)) return { kind: "replaced", status: now }
-        if (now.version === cur.meta.version) return { kind: "same" }
+        if (now.version === cur.meta.version) {
+          for (const sent of unanswered) sent.notThere = true
+          return { kind: "same" }
+        }
         if (!unanswered.length) return { kind: "newer", version: now.version }
       }
       let latest: UnlockedSession
@@ -863,14 +892,14 @@ export function VaultProvider({
           adopt(look.session)
           return { cur: look.session, rekeyed: look.rekeyed }
         case "newer":
-          throw new VaultConflictError()
+          throw conflicted()
         case "replaced":
           throw lockReplaced("refused", look.status)
         default:
           throw stillOpen()
       }
     },
-    [adopt, lockReplaced, lookAtServer, stillOpen]
+    [adopt, conflicted, lockReplaced, lookAtServer, stillOpen]
   )
 
   /**
@@ -885,7 +914,7 @@ export function VaultProvider({
       if (sessionRef.current !== cur) throw err
       if (!open && !conflict) return await settleRefusal(cur, err, "refused")
       if (open) unansweredRef.current.push({ encryptedBlob })
-      else if (!unansweredRef.current.length) throw new VaultConflictError()
+      else if (!unansweredRef.current.length) throw conflicted()
 
       const look = await lookAtServer(cur)
       if (sessionRef.current !== cur) throw err
@@ -894,12 +923,19 @@ export function VaultProvider({
         return look.session.encryptedBlob === encryptedBlob
       }
       if (look.kind === "replaced") throw lockReplaced("refused", look.status)
-      if (conflict || look.kind === "newer") throw new VaultConflictError()
+      if (conflict || look.kind === "newer") throw conflicted()
       if (look.kind !== "same") throw stillOpen()
       // The server answered that it failed: its own words.
       throw err.outcomeUnknown || err.status < 500 ? notStored() : err
     },
-    [adopt, lockReplaced, lookAtServer, settleRefusal, stillOpen]
+    [
+      adopt,
+      conflicted,
+      lockReplaced,
+      lookAtServer,
+      settleRefusal,
+      stillOpen,
+    ]
   )
 
   /** Runs one write at a time. One that fails after a lock is told there. */
@@ -999,6 +1035,8 @@ export function VaultProvider({
       setAsking(false)
       if (look.kind === "ours") {
         adopt(look.session)
+        // What was said about it before is out of date.
+        toast.close()
         toast.add({
           title: look.rekeyed
             ? "Your new passphrase is in force"
@@ -1006,6 +1044,7 @@ export function VaultProvider({
           type: "success",
         })
       } else if (look.kind === "same" && open && asking) {
+        toast.close()
         toast.add({
           title: open.rekey
             ? "Your passphrase was not changed"
@@ -1026,8 +1065,7 @@ export function VaultProvider({
         toldVersionRef.current = look.version
         const id = toast.add({
           title: "Vault changed somewhere else",
-          description:
-            "Reload the latest version when you are ready. What you typed stays.",
+          description: "Reload when you are ready. What you typed stays.",
           type: "info",
           timeout: 10_000,
           actionProps: {
@@ -1038,6 +1076,7 @@ export function VaultProvider({
             },
           },
         })
+        newerToastRef.current = id
       }
     } catch {
       // Only a look: the next save says what is wrong.
@@ -1334,7 +1373,7 @@ export function VaultProvider({
               : rekeyUnknown()
           }
           if (err instanceof ApiError && err.status === 409) {
-            throw new VaultConflictError()
+            throw conflicted()
           }
           if (!leavesOpen(err)) return await settleRefusal(cur, err, "refused")
 
@@ -1349,7 +1388,7 @@ export function VaultProvider({
               adopt(look.session)
               return done
             case "newer":
-              throw new VaultConflictError()
+              throw conflicted()
             case "replaced":
               throw lockReplaced("refused", look.status)
             case "same":
@@ -1385,6 +1424,7 @@ export function VaultProvider({
     },
     [
       adopt,
+      conflicted,
       enqueue,
       lockReplaced,
       lookAtServer,
@@ -1590,6 +1630,7 @@ export function VaultProvider({
       unlocked: session !== null,
       isUnlocked,
       lostWork,
+      asking,
       lockedReason,
       lastAutoLockMinutes,
       clearLockedReason,
@@ -1621,6 +1662,7 @@ export function VaultProvider({
       session,
       isUnlocked,
       lostWork,
+      asking,
       lockedReason,
       lastAutoLockMinutes,
       clearLockedReason,
