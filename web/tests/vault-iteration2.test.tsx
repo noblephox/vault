@@ -573,7 +573,11 @@ describe("Iteration 2: clipboard clear race, unfocused success & keydown retry",
 
     // Stale blank rejects late -> must NOT attach deferred listeners or retry on focus!
     pendingBlank.reject(new Error("Stale failure"))
+    const elsewhere = document.body.appendChild(document.createElement("p"))
+    elsewhere.textContent = "unrelated"
+    document.getSelection()!.selectAllChildren(elsewhere)
     await Promise.resolve()
+    elsewhere.remove()
     await Promise.resolve()
 
     window.dispatchEvent(new Event("focus"))

@@ -122,8 +122,32 @@ function attemptClipboardBlank(): void {
     })
 }
 
-function handleDocumentCopy(): void {
-  if (copyingSecret) return
+/**
+ * Whether this copy or cut puts something into the clipboard. With nothing
+ * selected, or in a masked field, the browser leaves it as it is, and what
+ * Vault copied is still there. When in doubt: yes, so that Vault never wipes
+ * what the person copied.
+ */
+function replacesClipboard(event: ClipboardEvent): boolean {
+  if (event.defaultPrevented)
+    return event.clipboardData ? event.clipboardData.types.length > 0 : true
+  const field = event.target
+  const cut = event.type === "cut"
+  if (
+    field instanceof HTMLInputElement ||
+    field instanceof HTMLTextAreaElement
+  ) {
+    if (field.type === "password" || (cut && field.readOnly)) return false
+    // A selection inside a field is not in getSelection() everywhere. Some
+    // kinds of field do not tell: null.
+    const { selectionStart, selectionEnd } = field
+    return selectionStart === null || selectionStart !== selectionEnd
+  }
+  return !cut && Boolean(document.getSelection()?.toString())
+}
+
+function handleDocumentCopy(event: ClipboardEvent): void {
+  if (copyingSecret || !replacesClipboard(event)) return
   // The user copied unrelated text inside this tab; cancel our pending wipe.
   clipboardSeq += 1
   cancelActiveTimer()
@@ -140,6 +164,7 @@ function ensureGlobalListeners(): void {
   globalListenersAttached = true
   if (typeof document !== "undefined") {
     document.addEventListener("copy", handleDocumentCopy)
+    document.addEventListener("cut", handleDocumentCopy)
   }
   window.addEventListener("pagehide", handlePageHide)
 }
