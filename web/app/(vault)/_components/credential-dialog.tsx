@@ -436,6 +436,7 @@ export function CredentialEditorDialog({
                   <Input
                     id={fieldId}
                     disabled={saving}
+                    autoComplete="off"
                     aria-invalid={invalid || undefined}
                     value={value}
                     onChange={(e) => onChange(e.target.value)}
@@ -698,6 +699,7 @@ export function CredentialEditorDialog({
                       ref={tagsInputRef}
                       id={fieldId}
                       disabled={saving}
+                      autoComplete="off"
                       value={value}
                       onChange={(e) => onChange(e.target.value)}
                     />
@@ -719,6 +721,7 @@ export function CredentialEditorDialog({
                     id={fieldId}
                     rows={3}
                     disabled={saving}
+                    autoComplete="off"
                     value={value}
                     onChange={(e) => onChange(e.target.value)}
                   />

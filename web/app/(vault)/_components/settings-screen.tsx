@@ -1261,6 +1261,7 @@ export function SettingsScreen() {
                     </FieldLabel>
                     <Textarea
                       id={`${id}-import-json`}
+                      autoComplete="off"
                       rows={5}
                       spellCheck={false}
                       translate="no"

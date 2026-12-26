@@ -595,6 +595,7 @@ export function TotpEditorDialog({
                   <Input
                     id={fieldId}
                     disabled={saving}
+                    autoComplete="off"
                     aria-invalid={invalid || undefined}
                     value={value}
                     onChange={(e) => onChange(e.target.value)}
@@ -829,6 +830,7 @@ export function TotpEditorDialog({
                       ref={tagsInputRef}
                       id={fieldId}
                       disabled={saving}
+                      autoComplete="off"
                       value={value}
                       onChange={(e) => onChange(e.target.value)}
                     />
@@ -850,6 +852,7 @@ export function TotpEditorDialog({
                     id={fieldId}
                     rows={3}
                     disabled={saving}
+                    autoComplete="off"
                     value={value}
                     onChange={(e) => onChange(e.target.value)}
                   />
