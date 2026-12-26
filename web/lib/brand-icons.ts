@@ -79,7 +79,11 @@ let retryAfterMs = 0
 let onlineListenerAttached = false
 const listeners = new Set<() => void>()
 
-function triggerLoad() {
+/**
+ * Fetches the set, once. The shell asks for it as soon as a vault is open, an
+ * empty one too, so the logos are there before the first list is.
+ */
+export function loadBrandIcons() {
   if (loadedIndex !== null || indexPromise !== null) return
   if (Date.now() < retryAfterMs) return
   indexPromise = import("simple-icons")
@@ -102,7 +106,7 @@ function triggerLoad() {
           () => {
             onlineListenerAttached = false
             retryAfterMs = 0
-            if (listeners.size > 0) triggerLoad()
+            loadBrandIcons()
           },
           { once: true }
         )
@@ -113,7 +117,7 @@ function triggerLoad() {
 
 function subscribe(listener: () => void) {
   listeners.add(listener)
-  triggerLoad()
+  loadBrandIcons()
   return () => {
     listeners.delete(listener)
   }

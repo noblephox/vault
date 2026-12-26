@@ -14,6 +14,7 @@ import { AppShell, type NavGroup } from "@/components/kit/app-shell"
 import { AshyBreadcrumb } from "@/components/kit/crumbs"
 import { useCommands, usePaletteSearch } from "@/hooks/use-commands"
 import { kitConfig } from "@/kit.config"
+import { loadBrandIcons } from "@/lib/brand-icons"
 import {
   credentialTexts,
   hrefShowing,
@@ -132,7 +133,7 @@ export function VaultPaletteEffects() {
             id: t.id,
             label: t.issuer,
             secondary: t.account || undefined,
-            detail: `${t.digits}d · ${t.period}s`,
+            detail: `${t.digits} digits · ${t.period}s`,
             href: hrefShowing("/authenticator", { q: t.issuer, first: t.id }),
           }))
       },
@@ -164,6 +165,11 @@ export function VaultShell({
       main?.focus({ preventScroll: true })
     }
     wasUnlockedRef.current = unlocked
+  }, [unlocked])
+
+  // Neither the unlock nor the first page waits for them.
+  React.useEffect(() => {
+    if (unlocked) loadBrandIcons()
   }, [unlocked])
 
   if (!unlocked) {
