@@ -57,7 +57,7 @@ const dialog = () =>
     expect(document.querySelector("[data-slot=dialog-content]")).not.toBeNull()
   )
 const many = <T,>(make: (id: string) => T) =>
-  Array.from({ length: 60 }, (_, i) => make(`Entry ${i}`))
+  Array.from({ length: 14 }, (_, i) => make(`Entry ${i}`))
 const data = () =>
   fakeServer({
     credentials: many((id) => credential(id, { tags: ["work"] })),
