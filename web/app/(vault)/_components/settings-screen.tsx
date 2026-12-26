@@ -438,6 +438,14 @@ export function SettingsScreen() {
     link.click()
     link.remove()
     URL.revokeObjectURL(url)
+    if (backup.older) {
+      toast.add({
+        title: "Exported backup",
+        description: `The file holds v${backup.version}, the newer vault that is open here.`,
+        type: "success",
+      })
+      return
+    }
     if (!backup.latest) {
       toast.add({
         title: "Exported backup, but it may be old",

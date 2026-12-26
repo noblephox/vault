@@ -71,6 +71,22 @@ export class VaultConflictError extends ApiError {
   }
 }
 
+/**
+ * The vault on the server is from before the one that is open here: a restored
+ * backup of the server, or a server that is not to be trusted. No conflict:
+ * loading it is asked for by itself (`offerOlder` in lib/vault-store.tsx).
+ */
+export const olderVault = (refused = true) =>
+  new VaultClientError(
+    `The server has an older vault than this page, so ${refused ? "this was not saved" : "it was not loaded"}.`
+  )
+
+/** The vault is another one than a moment ago. */
+export const changedJustNow = () =>
+  new VaultClientError(
+    "The vault was changed somewhere else just now. Try again."
+  )
+
 /** There is a vault already: `mine` when an earlier try of this page made it. */
 export class VaultExistsError extends ApiError {
   constructor(readonly mine: boolean) {
@@ -187,6 +203,18 @@ export function leavesOpen(error: unknown): error is ApiError {
       error.status < 400 ||
       error.status === 408 ||
       error.status >= 500)
+  )
+}
+
+/**
+ * Also a refusal may hide a yes: when a connection breaks, the browser sends a
+ * change a second time by itself, and the server refuses what it has just done
+ * (409 a save, 401 a passphrase change, 404 a reset). So ask what is in force.
+ */
+export function mayBeDone(error: unknown): error is ApiError {
+  return (
+    leavesOpen(error) ||
+    (error instanceof ApiError && [401, 404, 409].includes(error.status))
   )
 }
 
