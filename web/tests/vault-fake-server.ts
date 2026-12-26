@@ -65,7 +65,7 @@ export type Fault =
   /** It never arrives at the server. */
   | "request-lost"
   /** The sign-in in front of Vault answers with its page. */
-  | "sign-in"
+  | "sign-in" | "refused"
   /** The server has no room for it. */
   | "disk-full"
 
@@ -139,6 +139,7 @@ export function fakeServer(start: Partial<VaultPayload> = {}) {
     const fault = name === "status" ? undefined : server.faults.shift()
     if (fault === "request-lost") throw lost()
     if (fault === "sign-in") throw signIn()
+    if (fault === "refused") throw new ApiError(401, "Sign in required")
     if (fault === "disk-full")
       throw new ApiError(
         507,

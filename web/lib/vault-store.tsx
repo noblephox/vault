@@ -853,6 +853,8 @@ export function VaultProvider({
       if (sessionRef.current !== cur) throw new VaultLockedError()
       if (look.kind === "replaced") throw lockReplaced(lost, look.status)
       if (look.kind === "signed-out") throw signedOut()
+      // Our passphrase is in force, so a 401 came from the sign-in in front.
+      if (err.status === 401 && look.kind !== "no-answer") throw signedOut()
       if (saysVaultGone(err)) throw lockReplaced(lost)
       throw isSessionEnded(err) ? signedOut() : err
     },

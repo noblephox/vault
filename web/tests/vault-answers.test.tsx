@@ -158,6 +158,20 @@ describe("a 401 while saving (T3, S8)", () => {
     expect(server.payload.credentials[0].notes).toBe("long typed text")
   })
 
+  it("keeps the vault when only the save was refused and nothing changed", async () => {
+    const server = fakeServer({ credentials: [AIRLINE] })
+    await show(server, <CredentialsScreen />)
+    await menu("Airline", "Edit")
+    type(/^Notes/, "long typed text")
+    server.faults = ["refused"]
+    await press("Save changes")
+    await reads(/Not saved\. What you typed is still here\./)
+    expect(page()).not.toMatch(/The passphrase was changed/)
+    expect(screen.getByLabelText(/^Notes/)).toHaveValue("long typed text")
+    await press("Save changes")
+    await reads("Credential updated")
+  })
+
   it("locks with the reason when the passphrase was changed elsewhere", async () => {
     const server = fakeServer({ credentials: [AIRLINE] })
     const { unlock } = await show(server, <CredentialsScreen />)
