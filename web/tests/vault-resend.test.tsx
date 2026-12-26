@@ -370,7 +370,7 @@ describe("the server has an older vault (S4)", () => {
     server.calls = []
     fireEvent(window, new Event("online"))
     await waitFor(() => expect(server.calls).toEqual(["status"]))
-    fireEvent.click(screen.getByRole("button", { name: "Load older vault" }))
+    fireEvent.click(screen.getByRole("button", { name: "Load older" }))
     await waitFor(() => expect(has(vault)).toEqual(["A", "B"]))
     // From here on it is the vault like any other.
     expect(await tell(() => save(vault()))).toBe("done")

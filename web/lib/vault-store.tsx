@@ -933,7 +933,7 @@ export function VaultProvider({
         type: "warning",
         timeout: 0,
         actionProps: {
-          children: "Load older vault",
+          children: "Load older",
           onClick: () => {
             toast.close(id)
             void takeLatestRef.current(true).catch((err: unknown) => {
