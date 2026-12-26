@@ -176,14 +176,14 @@ describe("Ashy screen architecture guardrails", () => {
     ).toEqual([])
   })
 
-  it("every screen FilterBar is wrapped in <Filtered> for consistent 8px spacing", () => {
+  it("every screen FilterBar stands in <Filtered> or a <CardList>, 8px above what it filters", () => {
     const violations = screenFiles.filter((file) => {
       const source = readFileSync(file, "utf8")
-      return /<FilterBar\b/.test(source) && !/<Filtered\b/.test(source)
+      return /<FilterBar\b/.test(source) && !/<(Filtered|CardList)\b/.test(source)
     })
     expect(
       violations,
-      "Wrap <FilterBar> in <Filtered by={...}> so filters sit 8px above the filtered collection."
+      "Pass <FilterBar> to <CardList filters={...}> or <Filtered by={...}> so filters sit 8px above the filtered collection."
     ).toEqual([])
   })
 
