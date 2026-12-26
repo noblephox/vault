@@ -6,7 +6,7 @@ set -euo pipefail
 #   curl -fsSL https://github.com/noblephox/vault/releases/latest/download/install.sh \
 #     | sudo bash
 #
-# Usage (bare-metal vault-server binary + systemd unit):
+# Usage (bare-metal vault-server binary + systemd unit, without the web app):
 #   curl -fsSL https://github.com/noblephox/vault/releases/latest/download/install.sh \
 #     | sudo bash -s -- --binary
 
@@ -27,8 +27,9 @@ Options:
   --dir <path>            Install directory for Docker stack (default: /opt/vault)
   --port <port>           Host loopback port for vault-web (default: 3300)
   --skip-pull             Do not run `docker compose pull` during install
-  --binary                Install static `vault-server` binary + systemd unit
-                          (bare-metal mode instead of Docker Compose)
+  --binary                Install only the storage server, as a static
+                          `vault-server` binary + systemd unit, without
+                          Docker and without the web app
   -h, --help              Show this help
 EOF
 }
@@ -263,6 +264,9 @@ EOF
   echo "vault-server is installed and running on ${BIND}."
   echo "Version: $(/usr/local/bin/vault-server --version)"
   echo "Env file: /etc/vault/server.env"
+  echo ""
+  echo "This is only the storage server. It has no page to open: you also need the web app."
+  echo "See the --binary section in the README: https://github.com/${REPO}#readme"
   exit 0
 fi
 
