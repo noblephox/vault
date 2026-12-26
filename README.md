@@ -120,7 +120,7 @@ sudo docker compose -f /opt/vault/docker-compose.yml run --rm -T backend --resto
 sudo VAULT_DB_PATH=/var/lib/vault/vault.db /usr/local/bin/vault-server --restore vault-backup.db
 ```
 
-The last line must say `Backup restored`, with the version and date of the backup. A bad file changes nothing. Then reload Vault in the browser and unlock it with the passphrase of that backup.
+The last line must say `Backup restored`, with the version and date of the backup. A bad file changes nothing. A backup made by an older Vault has no checksum: restore says so, and unlocking shows whether the vault in it is whole. Then reload Vault in the browser and unlock it with the passphrase of that backup.
 
 After a restore the vault's version number is 1000 higher than before. So a page that was still open cannot save over the restored vault: it says that the vault was changed somewhere else.
 

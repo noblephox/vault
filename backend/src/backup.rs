@@ -4,12 +4,13 @@
 
 use std::ffi::OsString;
 use std::fs::{File, OpenOptions};
-use std::io::{self, IsTerminal, Read, Write};
+use std::io::{self, IsTerminal, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rusqlite::backup::{Backup, StepResult};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
+use sha2::{Digest, Sha256};
 
 use crate::db::{explain, keep_wal_files};
 
@@ -22,6 +23,12 @@ const STDIO: &str = "-";
 /// because the database they were in is gone.
 const VERSION_GAP: i64 = 1000;
 
+/// Ends a backup, with the SHA-256 of all bytes before it. SQLite finds a damaged page, but not
+/// a damaged vault inside one, and the server cannot read the vault to tell. SQLite passes
+/// over what follows its last page, so older servers and tools can read the file as well.
+const SEAL: &[u8; 16] = b"\nvault-sha256:v1";
+const SEAL_LEN: usize = SEAL.len() + 32;
+
 /// What a backup holds, in words for the person who runs the command.
 type Summary = String;
 
@@ -30,7 +37,7 @@ pub fn backup(db_path: &Path, target: &Path) -> Result<Summary, String> {
     let conn = open_live(db_path)?;
     if target != Path::new(STDIO) {
         let mut file = NewFile::create(target.to_path_buf())?;
-        let summary = write_copy(&conn, &file)?;
+        let summary = write_copy(&conn, &mut file)?;
         file.keep = true;
         return Ok(summary);
     }
@@ -41,7 +48,7 @@ pub fn backup(db_path: &Path, target: &Path) -> Result<Summary, String> {
     }
     // SQLite needs a real file, and beside the database is the only place sure to have room.
     let mut file = NewFile::create(working_file(db_path))?;
-    let summary = write_copy(&conn, &file)?;
+    let summary = write_copy(&conn, &mut file)?;
     io::copy(&mut file.handle, &mut out)
         .and_then(|_| out.flush())
         .map_err(|e| format!("could not write the backup: {e}"))?;
@@ -69,6 +76,7 @@ pub fn restore(db_path: &Path, source: &Path) -> Result<Summary, String> {
     let mut staged = NewFile::create(working_file(db_path))?;
     io::copy(&mut input, &mut staged.handle)
         .map_err(|e| format!("could not read the backup: {e}"))?;
+    let sealed = unseal(&mut staged.handle)?;
 
     let copy = open_existing(&staged.path).map_err(|_| {
         "this is not a backup of the Vault server (a file exported in Settings is imported there)"
@@ -83,8 +91,14 @@ pub fn restore(db_path: &Path, source: &Path) -> Result<Summary, String> {
     })?;
     // The replaced vault should not stay in the WAL file. The restore is done either way.
     let _ = live.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+    let unchecked = if sealed {
+        ""
+    } else {
+        ". This backup has no checksum (older Vaults wrote none), so damage inside the vault \
+         could not be ruled out: unlock it to make sure"
+    };
     Ok(format!(
-        "{summary}. Its version is now {version}, so that open pages notice the restore"
+        "{summary}. Its version is now {version}, so that open pages notice the restore{unchecked}"
     ))
 }
 
@@ -115,7 +129,7 @@ fn open_live(path: &Path) -> Result<Connection, String> {
     Ok(conn)
 }
 
-fn write_copy(conn: &Connection, file: &NewFile) -> Result<Summary, String> {
+fn write_copy(conn: &Connection, file: &mut NewFile) -> Result<Summary, String> {
     let name = file
         .path
         .to_str()
@@ -123,10 +137,45 @@ fn write_copy(conn: &Connection, file: &NewFile) -> Result<Summary, String> {
     conn.execute("VACUUM INTO ?1", params![name])
         .map_err(|e| format!("could not write the backup: {}", explain(&e)))?;
     let summary = check(&open_existing(&file.path)?)?;
-    file.handle
-        .sync_all()
-        .map_err(|e| format!("could not write the backup: {e}"))?;
+    seal(&mut file.handle).map_err(|e| format!("could not write the backup: {e}"))?;
     Ok(summary)
+}
+
+fn seal(file: &mut File) -> io::Result<()> {
+    file.rewind()?;
+    let mut hasher = Sha256::new();
+    io::copy(file, &mut hasher)?;
+    file.write_all(SEAL)?;
+    file.write_all(&hasher.finalize())?;
+    file.sync_all()?;
+    file.rewind()
+}
+
+/// Compares a backup with its seal and takes the seal off. False if it never had one.
+fn unseal(file: &mut File) -> Result<bool, String> {
+    let mut read = || {
+        let Some(body) = file.metadata()?.len().checked_sub(SEAL_LEN as u64) else {
+            return Ok(None);
+        };
+        file.rewind()?;
+        let mut hasher = Sha256::new();
+        io::copy(&mut (&mut *file).take(body), &mut hasher)?;
+        let mut seal = [0; SEAL_LEN];
+        file.read_exact(&mut seal)?;
+        let (mark, sum) = seal.split_at(SEAL.len());
+        if mark != SEAL {
+            return Ok(None);
+        }
+        file.set_len(body)?;
+        Ok::<_, io::Error>(Some(sum == hasher.finalize().as_slice()))
+    };
+    match read().map_err(|e| format!("could not read the backup: {e}"))? {
+        Some(false) => Err(
+            "this backup is damaged: it is not as it was written. Nothing was changed; use another backup"
+                .to_string(),
+        ),
+        sealed => Ok(sealed.is_some()),
+    }
 }
 
 /// Makes sure that a database is whole and holds a vault, and says which one.
@@ -330,6 +379,36 @@ mod tests {
         }
     }
 
+    /// The backup `file` with one other letter in the middle of `vault`.
+    fn damaged(file: &[u8], vault: &str) -> Vec<u8> {
+        let piece = &vault.as_bytes()[2000..2040];
+        let mut file = file.to_vec();
+        let at = file.windows(40).position(|w| w == piece).unwrap();
+        file[at] ^= 1;
+        file
+    }
+
+    #[test]
+    fn a_backup_without_a_checksum_is_restored_and_says_that_it_was_not_checked() {
+        let (db, path, dir) = open(3);
+        create_vault(&db);
+        let file = dir.path().join("backup.db");
+        backup(&path, &file).unwrap();
+        assert!(!restore(&path, &file).unwrap().contains("no checksum"));
+
+        let sealed = std::fs::read(&file).unwrap();
+        let old = &sealed[..sealed.len() - SEAL_LEN];
+        std::fs::write(&file, old).unwrap();
+        assert!(restore(&path, &file).unwrap().contains("no checksum"));
+        assert_eq!(db.unlock(&proof(1)).unwrap().encrypted_blob, blob(1));
+
+        // What SQLite itself can tell still counts: here a wrong number of free pages.
+        let mut bad = old.to_vec();
+        bad[39] = 7;
+        std::fs::write(&file, bad).unwrap();
+        assert!(restore(&path, &file).is_err());
+    }
+
     #[test]
     fn a_bad_backup_changes_nothing_and_a_wrong_path_makes_no_database() {
         let (db, path, dir) = open(3);
@@ -345,6 +424,8 @@ mod tests {
             b"{\"format\":\"noblephox-vault-backup-v1\"}".to_vec(),
             good[..good.len() / 2].to_vec(),
             std::fs::read(&no_vault).unwrap(),
+            // SQLite finds nothing wrong with this one: the damage is inside the vault.
+            damaged(&good, &blob(1)),
         ] {
             std::fs::write(&bad, bytes).unwrap();
             assert!(restore(&path, &bad).is_err());
