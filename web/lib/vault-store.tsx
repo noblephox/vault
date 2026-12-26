@@ -47,7 +47,10 @@ import {
   sessionReplaced,
   signedOut,
 } from "@/lib/vault-answers"
-import { clearManagedClipboard } from "@/lib/use-clipboard-clear"
+import {
+  clearManagedClipboard,
+  resumeClipboardClear,
+} from "@/lib/use-clipboard-clear"
 import { clearTotpCache } from "@/lib/use-totp-codes"
 import { clearVaultFilters } from "@/lib/vault-filters"
 import { hasUnsaved } from "@/lib/unsaved"
@@ -367,6 +370,8 @@ export function VaultProvider({
       setStatusLoading(false)
     }
   }, [])
+
+  React.useEffect(resumeClipboardClear, [])
 
   // An address from an older version may still hold a search.
   React.useEffect(() => {
