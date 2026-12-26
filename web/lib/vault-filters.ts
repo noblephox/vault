@@ -4,6 +4,7 @@ import { useCallback, useSyncExternalStore } from "react"
 
 import { clearSearchParam } from "@/hooks/use-search-state"
 import { useIsomorphicLayoutEffect } from "@/hooks/use-isomorphic-layout-effect"
+import type { CredentialEntry, TotpEntry } from "@/lib/crypto/vault-schema"
 import { onPageOpening } from "@/lib/page-opening"
 import { normalizePath } from "@/lib/utils"
 
@@ -23,9 +24,13 @@ export type VaultFilters = {
   tags: readonly string[]
   /** The entry picked in the command palette: it stands first. */
   first: string | null
+  /** Counts how often the page was opened afresh: its list starts at page 1. */
+  opened: number
 }
 
-const NONE: VaultFilters = { q: "", tags: [], first: null }
+const PAGES: readonly VaultPage[] = ["/credentials", "/authenticator"]
+const NONE: VaultFilters = { q: "", tags: [], first: null, opened: 0 }
+let openings = 0
 /** `?show=<token>`: a random word for what was picked in the palette. */
 const SHOW = "show"
 
@@ -50,8 +55,9 @@ if (typeof window !== "undefined") {
     if (how === "traverse") return
     const url = new URL(href, window.location.href)
     const path = normalizePath(url.pathname)
-    for (const page of Object.keys(filters) as VaultPage[])
-      if (path.endsWith(page) && !url.searchParams.has(SHOW)) write(page, NONE)
+    for (const page of PAGES)
+      if (path.endsWith(page) && !url.searchParams.has(SHOW))
+        write(page, { ...NONE, opened: ++openings })
   })
 }
 
@@ -72,6 +78,43 @@ export function hrefShowing(
   return `${page}?${SHOW}=${token}`
 }
 
+/** Without accents, case and compatibility forms: "Élise" is "elise". */
+const plain = (text: string) =>
+  text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase()
+
+/**
+ * The one way entries are searched, on the pages and in the command palette:
+ * every typed word stands somewhere in the entry, in any field and order.
+ * Never hand it a password or a one-time code's secret.
+ */
+export function searchEntries<T>(
+  entries: readonly T[],
+  q: string,
+  textsOf: (entry: T) => readonly string[]
+): readonly T[] {
+  const words = plain(q).split(/\s+/).filter(Boolean)
+  if (words.length === 0) return entries
+  return entries.filter((entry) => {
+    const texts = textsOf(entry).map(plain)
+    return words.every((word) => texts.some((text) => text.includes(word)))
+  })
+}
+
+export const credentialTexts = (c: CredentialEntry) => [
+  c.title,
+  c.username,
+  c.url,
+  c.notes,
+  ...c.tags,
+]
+
+export const totpTexts = (t: TotpEntry) => [
+  t.issuer,
+  t.account,
+  t.notes,
+  ...t.tags,
+]
+
 /** `token`: the page's `?show=`, taken once and then dropped from the address. */
 export function useVaultFilters(page: VaultPage, token: string | null) {
   const current = useSyncExternalStore(
@@ -85,7 +128,7 @@ export function useVaultFilters(page: VaultPage, token: string | null) {
     const show = picks.get(token)
     if (show) {
       picks.clear()
-      write(page, { ...NONE, ...show })
+      write(page, { ...NONE, ...show, opened: ++openings })
     }
     clearSearchParam(SHOW)
   }, [page, token])

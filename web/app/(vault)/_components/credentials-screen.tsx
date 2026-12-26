@@ -43,7 +43,11 @@ import type { CredentialEntry } from "@/lib/crypto/vault-schema"
 import { plural } from "@/lib/format"
 import { safeExternalUrl } from "@/lib/safe-href"
 import { rankTags } from "@/lib/tag-suggestions"
-import { useVaultFilters } from "@/lib/vault-filters"
+import {
+  credentialTexts,
+  searchEntries,
+  useVaultFilters,
+} from "@/lib/vault-filters"
 import { useSecretCopy } from "@/lib/use-clipboard-clear"
 import { useVault } from "@/lib/vault-store"
 
@@ -451,24 +455,12 @@ export function CredentialsScreen() {
   const sortMode = params.sort === "updated" ? "updated" : "name"
 
   const filtered = React.useMemo(() => {
-    const needle = filters.q.trim().toLowerCase()
-    const list = credentials.filter((c) => {
-      if (
-        selectedTags.length > 0 &&
-        !selectedTags.some((t) => c.tags.includes(t))
-      ) {
-        return false
-      }
-      if (!needle) return true
-      return (
-        c.title.toLowerCase().includes(needle) ||
-        c.username.toLowerCase().includes(needle) ||
-        c.url.toLowerCase().includes(needle) ||
-        c.notes.toLowerCase().includes(needle) ||
-        c.tags.some((t) => t.toLowerCase().includes(needle))
-      )
-    })
-    return [...list].sort((a, b) => {
+    const list = searchEntries(credentials, filters.q, credentialTexts).filter(
+      (c) =>
+        selectedTags.length === 0 ||
+        selectedTags.some((t) => c.tags.includes(t))
+    )
+    return list.sort((a, b) => {
       if (a.id === filters.first) return -1
       if (b.id === filters.first) return 1
       if (sortMode === "updated") {

@@ -38,7 +38,11 @@ import {
 import type { TotpEntry } from "@/lib/crypto/vault-schema"
 import { plural } from "@/lib/format"
 import { rankTags } from "@/lib/tag-suggestions"
-import { useVaultFilters } from "@/lib/vault-filters"
+import {
+  searchEntries,
+  totpTexts,
+  useVaultFilters,
+} from "@/lib/vault-filters"
 import { useSecretCopy } from "@/lib/use-clipboard-clear"
 import { type LiveTotpCode, useTotpCodes } from "@/lib/use-totp-codes"
 import { cn } from "@/lib/utils"
@@ -401,23 +405,12 @@ export function AuthenticatorScreen() {
   const sortMode = params.sort === "updated" ? "updated" : "name"
 
   const filtered = React.useMemo(() => {
-    const needle = filters.q.trim().toLowerCase()
-    const list = totps.filter((t) => {
-      if (
-        selectedTags.length > 0 &&
-        !selectedTags.some((tag) => t.tags.includes(tag))
-      ) {
-        return false
-      }
-      if (!needle) return true
-      return (
-        t.issuer.toLowerCase().includes(needle) ||
-        t.account.toLowerCase().includes(needle) ||
-        t.notes.toLowerCase().includes(needle) ||
-        t.tags.some((tag) => tag.toLowerCase().includes(needle))
-      )
-    })
-    return [...list].sort((a, b) => {
+    const list = searchEntries(totps, filters.q, totpTexts).filter(
+      (t) =>
+        selectedTags.length === 0 ||
+        selectedTags.some((tag) => t.tags.includes(tag))
+    )
+    return list.sort((a, b) => {
       if (a.id === filters.first) return -1
       if (b.id === filters.first) return 1
       if (sortMode === "updated") {
@@ -507,8 +500,8 @@ export function AuthenticatorScreen() {
               onClear={resetFilters}
               search={
                 <SearchInput
-                  aria-label="Search TOTP keys"
-                  placeholder="Search authenticator..."
+                  aria-label="Search one-time codes"
+                  placeholder="Search one-time codes..."
                   value={filters.q}
                   onChange={(next) => setFilters({ q: next })}
                 />

@@ -14,7 +14,12 @@ import { AppShell, type NavGroup } from "@/components/kit/app-shell"
 import { AshyBreadcrumb } from "@/components/kit/crumbs"
 import { useCommands, usePaletteSearch } from "@/hooks/use-commands"
 import { kitConfig } from "@/kit.config"
-import { hrefShowing } from "@/lib/vault-filters"
+import {
+  credentialTexts,
+  hrefShowing,
+  searchEntries,
+  totpTexts,
+} from "@/lib/vault-filters"
 import { useVault } from "@/lib/vault-store"
 
 import { VaultGate } from "./vault-gate"
@@ -98,17 +103,8 @@ export function VaultPaletteEffects() {
       icon: <KeyRoundIcon aria-hidden />,
       listHref: (q: string) => hrefShowing("/credentials", { q }),
       search: async (q: string) => {
-        const needle = q.trim().toLowerCase()
-        if (!payload || !needle) return []
-        return payload.credentials
-          .filter(
-            (c) =>
-              c.title.toLowerCase().includes(needle) ||
-              c.username.toLowerCase().includes(needle) ||
-              c.url.toLowerCase().includes(needle) ||
-              c.notes.toLowerCase().includes(needle) ||
-              c.tags.some((t) => t.toLowerCase().includes(needle))
-          )
+        if (!payload || !q.trim()) return []
+        return searchEntries(payload.credentials, q, credentialTexts)
           .slice(0, 6)
           .map((c) => ({
             id: c.id,
@@ -129,16 +125,8 @@ export function VaultPaletteEffects() {
       icon: <ClockIcon aria-hidden />,
       listHref: (q: string) => hrefShowing("/authenticator", { q }),
       search: async (q: string) => {
-        const needle = q.trim().toLowerCase()
-        if (!payload || !needle) return []
-        return payload.totps
-          .filter(
-            (t) =>
-              t.issuer.toLowerCase().includes(needle) ||
-              t.account.toLowerCase().includes(needle) ||
-              t.notes.toLowerCase().includes(needle) ||
-              t.tags.some((tag) => tag.toLowerCase().includes(needle))
-          )
+        if (!payload || !q.trim()) return []
+        return searchEntries(payload.totps, q, totpTexts)
           .slice(0, 6)
           .map((t) => ({
             id: t.id,
