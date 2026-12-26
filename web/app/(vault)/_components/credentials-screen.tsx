@@ -33,26 +33,25 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
-import { toast } from "@/components/ui/toast"
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { clearSearchParam, useSearchState } from "@/hooks/use-search-state"
-import { ApiError } from "@/lib/api"
 import type { CredentialEntry } from "@/lib/crypto/vault-schema"
 import { plural } from "@/lib/format"
 import { safeExternalUrl } from "@/lib/safe-href"
 import { rankTags } from "@/lib/tag-suggestions"
-import { toastUndo } from "@/components/kit/undo-toast"
+import { useVaultFilters } from "@/lib/vault-filters"
 import { useSecretCopy } from "@/lib/use-clipboard-clear"
-import { describeVaultError, useVault } from "@/lib/vault-store"
+import { useVault } from "@/lib/vault-store"
 
 import { CopyStateIcon } from "./copy-state-icon"
 import { CredentialEditorDialog } from "./credential-dialog"
 import { EntryIcon } from "./entry-icon"
 import { EntryFooter } from "./entry-footer"
+import { useVaultNotices } from "./use-vault-notices"
 
 const PASSWORD_AUTO_MASK_MS = 15_000
 
@@ -389,13 +388,14 @@ function CredentialCard({
 
 export function CredentialsScreen() {
   const searchParams = useSearchParams()
-  const [params, setParams, resetFilters] = useSearchState({
-    q: "",
-    tags: "",
-    sort: "name",
-  })
-  const { payload, upsertCredential, deleteCredentials, reloadVault } =
+  const [filters, setFilters, resetFilters] = useVaultFilters(
+    "/credentials",
+    searchParams.get("show")
+  )
+  const [params, setParams] = useSearchState({ sort: "name" })
+  const { payload, upsertCredential, deleteCredentials, restoreCredential } =
     useVault()
+  const { tellConflict, tellFailure, tellDeleted } = useVaultNotices()
   const copySecret = useSecretCopy()
 
   const credentials = React.useMemo(() => payload?.credentials ?? [], [payload])
@@ -420,24 +420,11 @@ export function CredentialsScreen() {
     [tagCounts]
   )
 
+  // A tag whose last entry is gone filters nothing.
   const selectedTags = React.useMemo(
-    () =>
-      params.tags
-        ? params.tags
-            .split(",")
-            .map((t) => t.trim())
-            .filter((t) => t && allTagNames.includes(t))
-        : [],
-    [params.tags, allTagNames]
+    () => filters.tags.filter((t) => allTagNames.includes(t)),
+    [filters.tags, allTagNames]
   )
-
-  // Drop stale tag query tokens when entries holding them are removed.
-  React.useEffect(() => {
-    const cleaned = selectedTags.join(",")
-    if (params.tags !== cleaned) {
-      setParams({ tags: cleaned })
-    }
-  }, [params.tags, selectedTags, setParams])
 
   // Dialog tag suggestions: most used first (lib/tag-suggestions.ts).
   const rankedTags = React.useMemo(
@@ -464,7 +451,7 @@ export function CredentialsScreen() {
   const sortMode = params.sort === "updated" ? "updated" : "name"
 
   const filtered = React.useMemo(() => {
-    const needle = params.q.trim().toLowerCase()
+    const needle = filters.q.trim().toLowerCase()
     const list = credentials.filter((c) => {
       if (
         selectedTags.length > 0 &&
@@ -482,6 +469,8 @@ export function CredentialsScreen() {
       )
     })
     return [...list].sort((a, b) => {
+      if (a.id === filters.first) return -1
+      if (b.id === filters.first) return 1
       if (sortMode === "updated") {
         const cmp = b.updated_at.localeCompare(a.updated_at)
         if (cmp !== 0) return cmp
@@ -490,90 +479,26 @@ export function CredentialsScreen() {
       if (byTitle !== 0) return byTitle
       return a.username.localeCompare(b.username)
     })
-  }, [credentials, params.q, selectedTags, sortMode])
+  }, [credentials, filters.q, filters.first, selectedTags, sortMode])
 
   const activeFilters =
-    (params.q.trim() ? 1 : 0) + (selectedTags.length > 0 ? 1 : 0)
+    (filters.q.trim() ? 1 : 0) + (selectedTags.length > 0 ? 1 : 0)
 
-  const notifyVaultConflict = React.useCallback(
-    (caught: unknown) => {
-      let reloading = false
-      const id = toast.add({
-        title: "Vault updated elsewhere",
-        description: describeVaultError(caught),
-        type: "error",
-        timeout: 10_000,
-        actionProps: {
-          children: "Reload latest",
-          onClick: () => {
-            if (reloading) return
-            reloading = true
-            toast.close(id)
-            void reloadVault().catch((err: unknown) => {
-              toast.add({
-                title: "Couldn’t reload vault",
-                description: describeVaultError(err),
-                type: "error",
-              })
-            })
-          },
-        },
-      })
-    },
-    [reloadVault]
-  )
+  const nameOf = (entry: CredentialEntry) =>
+    entry.title
 
-  const notifyVaultMutationError = React.useCallback(
-    (title: string, caught: unknown) => {
-      if (caught instanceof ApiError && caught.status === 409) {
-        notifyVaultConflict(caught)
-        return
-      }
-      toast.add({
-        title,
-        description: describeVaultError(caught),
-        type: "error",
-      })
-    },
-    [notifyVaultConflict]
-  )
+  async function remove(target: CredentialEntry) {
+    const [taken = target] = await deleteCredentials([target.id])
+    tellDeleted(nameOf(taken), () => restoreCredential(taken))
+  }
 
-  const handleRestoreCredential = React.useCallback(
-    async (target: CredentialEntry) => {
-      try {
-        await upsertCredential({
-          id: target.id,
-          title: target.title,
-          username: target.username,
-          password: target.password,
-          url: target.url,
-          notes: target.notes,
-          tags: target.tags,
-          favorite: target.favorite,
-          created_at: target.created_at,
-          updated_at: target.updated_at,
-        })
-      } catch (caught) {
-        notifyVaultMutationError(`Couldn’t restore "${target.title}"`, caught)
-      }
-    },
-    [upsertCredential, notifyVaultMutationError]
-  )
-
-  const handleDeleteCredential = React.useCallback(
-    async (target: CredentialEntry) => {
-      try {
-        await deleteCredentials([target.id])
-        toastUndo({
-          title: `Deleted "${target.title}"`,
-          onUndo: () => handleRestoreCredential(target),
-        })
-      } catch (caught) {
-        notifyVaultMutationError(`Couldn’t delete "${target.title}"`, caught)
-      }
-    },
-    [deleteCredentials, handleRestoreCredential, notifyVaultMutationError]
-  )
+  async function handleDeleteCredential(target: CredentialEntry) {
+    try {
+      await remove(target)
+    } catch (caught) {
+      tellFailure(`Couldn’t delete "${nameOf(target)}"`, caught)
+    }
+  }
 
   function openCreate() {
     setEditingEntry(null)
@@ -635,8 +560,8 @@ export function CredentialsScreen() {
                 <SearchInput
                   aria-label="Search credentials"
                   placeholder="Search credentials..."
-                  value={params.q}
-                  onChange={(next) => setParams({ q: next })}
+                  value={filters.q}
+                  onChange={(next) => setFilters({ q: next })}
                 />
               }
             >
@@ -645,7 +570,7 @@ export function CredentialsScreen() {
                   id="cred-tag"
                   label="Tags"
                   active={selectedTags.length > 0}
-                  onClear={() => setParams({ tags: "" })}
+                  onClear={() => setFilters({ tags: [] })}
                 >
                   <MultiSelect
                     id="cred-tag"
@@ -658,7 +583,7 @@ export function CredentialsScreen() {
                       label: tag,
                       count,
                     }))}
-                    onChange={(next) => setParams({ tags: next.join(",") })}
+                    onChange={(next) => setFilters({ tags: next })}
                   />
                 </FilterField>
               ) : null}
@@ -700,6 +625,7 @@ export function CredentialsScreen() {
         open={editorOpen}
         session={editorSession}
         entry={editingEntry}
+        entries={credentials}
         existingTags={rankedTags}
         onOpenChange={setEditorOpen}
         onExited={() => setEditingEntry(null)}
@@ -707,23 +633,15 @@ export function CredentialsScreen() {
           try {
             await upsertCredential(data)
           } catch (caught) {
-            if (caught instanceof ApiError && caught.status === 409) {
-              notifyVaultConflict(caught)
-            }
+            tellConflict(caught)
             throw caught
           }
         }}
         onDelete={async (target) => {
           try {
-            await deleteCredentials([target.id])
-            toastUndo({
-              title: `Deleted "${target.title}"`,
-              onUndo: () => handleRestoreCredential(target),
-            })
+            await remove(target)
           } catch (caught) {
-            if (caught instanceof ApiError && caught.status === 409) {
-              notifyVaultConflict(caught)
-            }
+            tellConflict(caught)
             throw caught
           }
         }}

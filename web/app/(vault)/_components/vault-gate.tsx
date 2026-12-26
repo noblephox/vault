@@ -53,12 +53,12 @@ import {
 import { bytes } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import {
-  type LockedReason,
   VaultClientError,
   describeVaultError,
   useVault,
 } from "@/lib/vault-store"
 
+import { LockNotice } from "./lock-notice"
 import { PasswordInput } from "./password-input"
 import {
   PassphraseMatchIndicator,
@@ -91,8 +91,6 @@ export function VaultGate() {
     statusLoading,
     statusError,
     refreshStatus,
-    lockedReason,
-    lastAutoLockMinutes,
     initializeVault,
     unlockVault,
   } = useVault()
@@ -136,8 +134,6 @@ export function VaultGate() {
           version={status.version}
           blobBytes={status.blob_bytes}
           kdfSummary={formatKdfSummary(status.kdf_params)}
-          lockedReason={lockedReason}
-          lastAutoLockMinutes={lastAutoLockMinutes}
           createdElsewhere={createdElsewhere}
           statusLoading={statusLoading}
           statusError={statusError}
@@ -245,6 +241,7 @@ function InitVaultForm({
       </CardHeader>
       <CardContent>
         <form method="dialog" onSubmit={handleSubmit} noValidate className="grid gap-4">
+          <LockNotice />
           {error ? (
             <Alert variant="destructive">
               <AlertCircleIcon aria-hidden />
@@ -340,8 +337,6 @@ function UnlockVaultForm({
   version,
   blobBytes,
   kdfSummary,
-  lockedReason,
-  lastAutoLockMinutes,
   createdElsewhere,
   statusLoading,
   statusError,
@@ -351,8 +346,6 @@ function UnlockVaultForm({
   version: number
   blobBytes: number
   kdfSummary: string
-  lockedReason: LockedReason
-  lastAutoLockMinutes: number
   createdElsewhere: boolean
   statusLoading: boolean
   statusError: string | null
@@ -491,16 +484,9 @@ function UnlockVaultForm({
                 typed was not used.
               </AlertDescription>
             </Alert>
-          ) : lockedReason === "idle" ? (
-            <Alert variant="info">
-              <InfoIcon aria-hidden />
-              <AlertTitle>Locked after inactivity</AlertTitle>
-              <AlertDescription>
-                Your vault locked automatically after {lastAutoLockMinutes}{" "}
-                {lastAutoLockMinutes === 1 ? "minute" : "minutes"} idle.
-              </AlertDescription>
-            </Alert>
-          ) : null}
+          ) : (
+            <LockNotice />
+          )}
 
           <Field data-invalid={refusal?.wrong ? "true" : undefined}>
             <FieldLabel htmlFor={`${id}-pass`}>Master passphrase</FieldLabel>

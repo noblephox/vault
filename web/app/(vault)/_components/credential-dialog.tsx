@@ -46,6 +46,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
+import { ApiError } from "@/lib/api"
 import {
   DEFAULT_PASSWORD_GEN_OPTIONS,
   assessPassphraseStrength,
@@ -56,8 +57,10 @@ import { safeExternalUrl } from "@/lib/safe-href"
 import { applyTagSuggestion, suggestTags } from "@/lib/tag-suggestions"
 import { useSecretCopy } from "@/lib/use-clipboard-clear"
 import { cn } from "@/lib/utils"
-import { describeVaultError } from "@/lib/vault-store"
+import { saveRefusal } from "@/lib/vault-store"
+import { useLatestRecord } from "@/lib/use-latest-record"
 
+import { ChangedElsewhere } from "./changed-elsewhere"
 import { PasswordInput } from "./password-input"
 import { STRENGTH_STATUS, strengthKeyOf } from "./password-strength"
 
@@ -147,6 +150,7 @@ export function CredentialEditorDialog({
   open,
   session,
   entry,
+  entries,
   existingTags = [],
   onOpenChange,
   onExited,
@@ -156,6 +160,8 @@ export function CredentialEditorDialog({
   open: boolean
   session: number
   entry: CredentialEntry | null
+  /** The vault's entries as they are now, to notice a change made elsewhere. */
+  entries?: readonly CredentialEntry[]
   existingTags?: readonly string[]
   onOpenChange: (open: boolean) => void
   onExited?: () => void
@@ -192,6 +198,22 @@ export function CredentialEditorDialog({
     DEFAULT_PASSWORD_GEN_OPTIONS.excludeAmbiguous
   )
   const [saving, setSaving] = React.useState(false)
+  // One id for one new entry, however often its save has to be tried.
+  const [newId, setNewId] = React.useState(() => crypto.randomUUID())
+  const [sent, setSent] = React.useState<{
+    typed: CredentialDraft
+    stored: CredentialDraft
+  } | null>(null)
+  const current = entries?.find((e) => e.id === (entry?.id ?? newId))
+  const deleted = Boolean(open && entry && entries && !current)
+  const latest = useLatestRecord({
+    form,
+    source: entries,
+    record: current,
+    toDraft: draftFromEntry,
+    hold: saving || !open,
+    sent,
+  })
   const [confirmDeleteOpen, setConfirmDeleteOpen] = React.useState(false)
 
   const copyTimerRef = React.useRef<number | null>(null)
@@ -226,6 +248,9 @@ export function CredentialEditorDialog({
   const [lastSession, setLastSession] = React.useState(session)
   if (lastSession !== session) {
     setLastSession(session)
+    setNewId(crypto.randomUUID())
+    setSent(null)
+    latest.restart()
     form.saveAs(draftFromEntry(entry))
     setShowPassword(false)
     setCopiedPassword(false)
@@ -295,19 +320,19 @@ export function CredentialEditorDialog({
     setShowPassword(false)
     setGenPopoverOpen(false)
     setSaving(true)
+    const draft = form.draft
+    const data = {
+      id: entry?.id ?? newId,
+      title: draft.title.trim(),
+      username: draft.username.trim(),
+      password: draft.password,
+      url: draft.url.trim(),
+      notes: draft.notes.trim(),
+      tags: parseTags(draft.tags),
+      favorite: entry?.favorite ?? false,
+    }
     try {
-      const draft = form.draft
-      const tags = parseTags(draft.tags)
-      await onSave({
-        id: entry?.id,
-        title: draft.title.trim(),
-        username: draft.username.trim(),
-        password: draft.password,
-        url: draft.url.trim(),
-        notes: draft.notes.trim(),
-        tags,
-        favorite: entry?.favorite ?? false,
-      })
+      await onSave(data)
       form.saveAs(draft)
       toast.add({
         title: entry ? "Credential updated" : "Credential saved",
@@ -316,7 +341,13 @@ export function CredentialEditorDialog({
       })
       onOpenChange(false)
     } catch (caught) {
-      form.refuse({}, [describeVaultError(caught)])
+      if (caught instanceof ApiError && caught.outcomeUnknown) {
+        setSent({
+          typed: draft,
+          stored: { ...data, tags: data.tags.join(", ") },
+        })
+      }
+      form.refuse({}, saveRefusal(caught))
     } finally {
       setSaving(false)
     }
@@ -365,6 +396,10 @@ export function CredentialEditorDialog({
           <DialogBody>
             <FieldGroup>
               <DialogError errors={form.otherErrors} />
+              <ChangedElsewhere
+                fields={latest.changedOnBothSides}
+                deleted={deleted}
+              />
 
               <FormField form={form} name="title" id={`${id}-title`}>
                 {({ id: fieldId, value, onChange, invalid }) => (
@@ -677,7 +712,7 @@ export function CredentialEditorDialog({
           </DialogBody>
 
           <DialogFooter>
-            {entry && onDelete ? (
+            {entry && onDelete && !deleted ? (
               <Button
                 type="button"
                 variant="destructive"
@@ -700,7 +735,7 @@ export function CredentialEditorDialog({
             <ActionButton
               type="submit"
               busy={saving}
-              disabled={Boolean(entry && !form.dirty)}
+              disabled={Boolean(entry && !form.dirty && !deleted)}
             >
               {entry ? "Save changes" : "Save credential"}
             </ActionButton>
