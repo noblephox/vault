@@ -88,9 +88,16 @@ export function fromProxy(headers: Headers): boolean {
     return true
   }
   const sent = headers.get(PROXY_SECRET_HEADER)
-  if (!sent) return false
   // Hash both sides so the comparison is constant-time whatever the lengths.
-  return timingSafeEqual(digest(sent), digest(secret))
+  if (sent && timingSafeEqual(digest(sent), digest(secret))) return true
+  warnOnce(
+    sent ? "wrong-secret" : "no-secret",
+    console.error,
+    sent
+      ? "Refused a request: its X-Proxy-Secret is not PROXY_SECRET. The reverse proxy must send the same value."
+      : "Refused a request without X-Proxy-Secret. The reverse proxy must send PROXY_SECRET in it with every request."
+  )
+  return false
 }
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"])

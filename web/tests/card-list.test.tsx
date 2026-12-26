@@ -58,6 +58,11 @@ describe("CardList", () => {
     const { container, rerender } = render(foot(ROWS.slice(0, 2), 12))
     expect(container.textContent).toContain("2 groups")
     expect(container.querySelector("[data-pager]")).toBeNull()
+    // The pager told a screen reader what a search leaves; now this does.
+    const told = () => container.querySelector("[aria-live]")!.textContent
+    expect(told()).toBe("2 groups")
+    rerender(foot([], 12))
+    expect(told()).toBe("0 groups")
     expect(screen.queryByLabelText("Cards per page")).toBeNull()
     rerender(foot(ROWS, ROWS.length - 1))
     expect(container.querySelector("[data-pager]")).not.toBeNull()

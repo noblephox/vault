@@ -2,8 +2,12 @@
 
 import { useBrandIcon } from "@/lib/brand-icons"
 
+const letters = new Intl.Segmenter()
+
+/** What a reader calls the first letter: a flag is one, though it is two characters. */
 function firstChar(word: string): string {
-  return Array.from(word)[0] ?? ""
+  for (const { segment } of letters.segment(word)) return segment
+  return ""
 }
 
 function initialsOf(name: string): string {

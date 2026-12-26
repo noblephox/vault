@@ -28,6 +28,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
+import { useIsomorphicLayoutEffect } from "@/hooks/use-isomorphic-layout-effect"
 import { clearSearchParam } from "@/hooks/use-search-state"
 import { assessPassphraseStrength } from "@/lib/crypto/password"
 import type { CredentialEntry } from "@/lib/crypto/vault-schema"
@@ -126,6 +127,15 @@ function CredentialCard({
     }
   }, [revealed])
 
+  // A password longer than its line scrolls, which nobody sees where scrollbars
+  // are hidden: its length says that there is more.
+  const revealedRef = React.useRef<HTMLSpanElement>(null)
+  const [revealedCut, setRevealedCut] = React.useState(false)
+  useIsomorphicLayoutEffect(() => {
+    const el = revealedRef.current
+    setRevealedCut(el !== null && el.scrollWidth > el.clientWidth + 1)
+  }, [revealed, entry.password])
+
   const weak = React.useMemo(
     () =>
       entry.password !== "" &&
@@ -160,7 +170,9 @@ function CredentialCard({
   const label = (id: "user" | "pass", text: string) => (
     <>
       <span className="truncate text-sm font-medium">{text}</span>
-      <HalfCopyIcon copied={copiedField === id} />
+      <span className="flex shrink-0 @max-[19rem]/foot:hidden">
+        <HalfCopyIcon copied={copiedField === id} />
+      </span>
     </>
   )
   const none = (text: string) => (
@@ -191,10 +203,16 @@ function CredentialCard({
                 : []),
               ...(host
                 ? [
-                    // Not cut: half an address could be another one.
-                    <span key="host" translate="no">
-                      {host}
-                    </span>,
+                    entry.username ? (
+                      // Whole or not at all: half an address could be another one.
+                      <span key="host" translate="no">
+                        {host}
+                      </span>
+                    ) : (
+                      <CutText key="host" className="block" translate="no">
+                        {host}
+                      </CutText>
+                    ),
                   ]
                 : []),
             ]
@@ -268,6 +286,7 @@ function CredentialCard({
         revealed ? (
           <>
             <span
+              ref={revealedRef}
               className="min-w-0 flex-1 overflow-x-auto font-mono text-sm leading-5 font-medium whitespace-nowrap text-foreground select-text"
               translate="no"
             >
@@ -279,6 +298,7 @@ function CredentialCard({
                 revealSecondsLeft <= 5 && "text-warn-label"
               )}
             >
+              {revealedCut ? `${entry.password.length} characters · ` : null}
               {revealSecondsLeft}s
             </span>
           </>
@@ -320,7 +340,7 @@ function CredentialCard({
             type="button"
             aria-label={`Copy ${entry.title} password`}
             onClick={() => void handleCopy("pass", entry.password, "password")}
-            className={cn(ENTRY_HALF, "pr-13")}
+            className={cn(ENTRY_HALF, "rounded-br-xl pr-13")}
           >
             {label("pass", "Password")}
           </button>
@@ -350,7 +370,8 @@ function CredentialCard({
                   </Button>
                 }
               />
-              <TooltipContent>
+              {/* Under the foot: over it stands the password. */}
+              <TooltipContent side="bottom">
                 {revealed ? "Hide password" : "Show password (15s)"}
               </TooltipContent>
             </Tooltip>

@@ -18,7 +18,7 @@ import { EntryNotes } from "./entry-notes"
 
 /** One of the foot's two halves: lit from edge to edge, and nothing else lights. */
 export const ENTRY_HALF =
-  "group/half flex size-full min-w-0 cursor-pointer items-center gap-2 px-(--card-spacing) text-left transition-colors enabled:hover:bg-table-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset disabled:cursor-default"
+  "group/half flex size-full min-w-0 cursor-pointer items-center gap-2 px-(--card-spacing) text-left transition-colors enabled:hover:bg-table-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset forced-colors:-outline-offset-2 disabled:cursor-default"
 
 /** The copy icon right behind what it copies. */
 export function HalfCopyIcon({ copied }: { copied: boolean }) {
@@ -71,7 +71,7 @@ export function EntryCard({
           <EntryIcon name={name} url={url} />
           <div className="flex min-w-0 flex-1 flex-col">
             <CardTitle as="h2" className="min-w-0">
-              <CutText className="block">{name}</CutText>
+              <CutText className="block text-left">{name}</CutText>
             </CardTitle>
             <FactLine
               className="leading-4.5 text-muted-foreground *:align-top"
@@ -94,7 +94,7 @@ export function EntryCard({
           className="@container/foot -mx-(--card-spacing) mt-auto -mb-(--card-spacing) overflow-clip rounded-b-xl bg-subtle"
         >
           {rule ?? <div className="h-px bg-(--row-divider)" />}
-          <div className="grid h-12 grid-cols-2 divide-x divide-(--row-divider)">
+          <div className="grid h-12 grid-cols-2 divide-x divide-(--row-divider) [&>:first-child]:rounded-bl-xl [&>:last-child]:rounded-br-xl">
             {children}
           </div>
         </div>
@@ -124,7 +124,7 @@ export function EntryLine({
 }) {
   return (
     <>
-      <span data-slot="entry-age" className="shrink-0 tabular-nums">
+      <span data-slot="entry-age" className="max-w-3/5 truncate tabular-nums">
         {warning ? (
           <>
             <span className="text-warn-label">{warning}</span> ·{" "}

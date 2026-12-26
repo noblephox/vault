@@ -87,7 +87,7 @@ describe("snapshots (S1, S4, S6)", () => {
   it("says that only the latest stay, and what a restore takes away", async () => {
     await settings(2)
     expect(page()).toContain("Only the latest are kept")
-    fireEvent.click(screen.getAllByRole("button", { name: "Restore" })[0])
+    fireEvent.click(screen.getAllByRole("button", { name: "Restore snapshot v2" })[0])
     const ask = await screen.findByRole("alertdialog")
     expect(ask).toHaveTextContent("Restore snapshot v2?")
     expect(ask).toHaveTextContent("It is from 20 Dec 09:30 UTC.")

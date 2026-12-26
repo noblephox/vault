@@ -833,8 +833,8 @@ describe("Iteration 2: dialogs, SettingsScreen, AuthenticatorScreen & OverviewSc
     vi.spyOn(vaultApi, "update").mockRejectedValueOnce(
       new ApiError(409, "Version conflict")
     )
-    fireEvent.click(screen.getByRole("button", { name: /^Restore$/i }))
-    fireEvent.click(screen.getByRole("button", { name: /Restore snapshot/i }))
+    fireEvent.click(screen.getByRole("button", { name: /^Restore snapshot v/ }))
+    fireEvent.click(screen.getByRole("button", { name: /^Restore snapshot$/ }))
     await waitFor(() => {
       expect(toastAddSpy).toHaveBeenCalledWith(
         expect.objectContaining({ title: "Vault changed somewhere else" })
@@ -997,7 +997,8 @@ describe("Iteration 2: dialogs, SettingsScreen, AuthenticatorScreen & OverviewSc
         })
       )
     })
-  })
+    // Six forms in one go: over half of the usual 5 s even on a quiet machine.
+  }, 20_000)
 
   it("uses singular 'credential' in OverviewScreen and offers no code of an invalid secret in AuthenticatorScreen", async () => {
     const payload: VaultPayload = {
