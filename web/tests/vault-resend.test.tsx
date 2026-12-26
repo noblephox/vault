@@ -167,7 +167,11 @@ describe.each(SAVES)("%s", (_name, work, sent, after) => {
     server.down = false
     window.dispatchEvent(new Event("online"))
     await reads("Your last change was saved")
-    expect(vault().payload!.credentials.map((c) => c.id).sort()).toEqual(after)
+    await waitFor(() =>
+      expect(vault().payload!.credentials.map((c) => c.id).sort()).toEqual(
+        after
+      )
+    )
   })
 
   it("the sign-in ended: said so, the vault stays, and a second try is safe", async () => {
