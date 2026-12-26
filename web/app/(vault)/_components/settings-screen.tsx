@@ -757,6 +757,7 @@ export function SettingsScreen() {
                                     <Button
                                       type="button"
                                       variant="outline"
+                                      aria-label={`Restore snapshot v${rev.version}`}
                                       onClick={() => {
                                         setRestoreTarget(rev)
                                         setRestoreOpen(true)

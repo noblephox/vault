@@ -333,6 +333,12 @@ function CardListView<T>({
           }
         />
       )}
+      {/* What a search leaves, while there is no pager to say it. */}
+      <span className="sr-only" aria-live="polite">
+        {filters && !paged && !waiting && !loading
+          ? `${num(total)} ${nounFor(total, noun)}`
+          : ""}
+      </span>
     </div>
   )
 }
