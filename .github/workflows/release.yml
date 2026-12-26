@@ -74,6 +74,16 @@ jobs:
           node-version: "24"
           cache: npm
           cache-dependency-path: web/package-lock.json
+      - name: Verify that the version is the tag's
+        env:
+          TAG: ${{ needs.resolve-tag.outputs.tag }}
+        run: |
+          WANT="${TAG#v}"
+          HAVE="$(sed -n 's/^version = "\(.*\)"/\1/p' backend/Cargo.toml | head -n 1) $(node -p 'require("./web/package.json").version')"
+          if [ "$HAVE" != "$WANT $WANT" ]; then
+            echo "error: tag ${TAG}, but backend and web say: ${HAVE}" >&2
+            exit 1
+          fi
       - name: Verify Rust backend & packaging
         run: |
           (cd backend && cargo fmt --check && cargo clippy --all-targets --locked -- -D warnings && cargo test --locked)

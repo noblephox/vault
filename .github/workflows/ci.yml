@@ -64,3 +64,11 @@ jobs:
           npm run palette:check
           npm run studio:check
           npm run build
+
+  images:
+    name: Docker images build (not published)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: docker build -q backend
+      - run: docker build -q web

@@ -14,6 +14,10 @@ const securityHeaders = [
   },
   { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
   { key: "Cross-Origin-Resource-Policy", value: "same-origin" },
+  // Once seen over https, this name is never opened over http again, where a
+  // look-alike could ask for the passphrase. Browsers ignore it over http.
+  // Only this host: what stands on its subdomains is not Vault's to decide.
+  { key: "Strict-Transport-Security", value: "max-age=31536000" },
 ]
 
 const nextConfig: NextConfig = {

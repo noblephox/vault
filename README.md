@@ -44,7 +44,7 @@ curl -fsSL https://github.com/noblephox/vault/releases/latest/download/install.s
   | sudo bash
 ```
 
-Then enroll Vault in [Aegis](https://github.com/noblephox/aegis) (or your TLS reverse proxy):
+Vault needs a reverse proxy in front that has TLS and signs people in. With [Aegis](https://github.com/noblephox/aegis):
 
 ```bash
 sudo aegis projects add vault \
@@ -54,7 +54,24 @@ sudo aegis projects add vault \
   --groups admins
 ```
 
-Copy the printed `PROXY_SECRET` (and `AUTH_MODE` / `AUTH_LOGIN_URL` if using SSO) into `/opt/vault/.env`, then start Vault:
+Copy the printed `PROXY_SECRET` (and `AUTH_MODE` / `AUTH_LOGIN_URL` if using SSO) into `/opt/vault/.env`.
+
+With your own proxy, make a secret with `openssl rand -hex 32`, set it as `PROXY_SECRET` in `/opt/vault/.env`, and have the proxy send it with every request as `X-Proxy-Secret`. Without it Vault answers `Forbidden`. The proxy must also sign people in: Vault has no users of its own, so anybody it lets through sees the lock screen. For example with Caddy, which gets the certificate itself:
+
+```
+vault.example.com {
+	basic_auth {
+		# caddy hash-password
+		alice <hash>
+	}
+	reverse_proxy 127.0.0.1:3300 {
+		header_up X-Proxy-Secret <PROXY_SECRET>
+		header_up X-Forwarded-User {http.auth.user.id}
+	}
+}
+```
+
+Then start Vault:
 
 ```bash
 sudo docker compose -f /opt/vault/docker-compose.yml up -d
@@ -90,7 +107,7 @@ The installer never changes `/opt/vault/.env`. If `IMAGE_TAG` there names a vers
 
 ### Backup and Restore
 
-A backup is one file with the whole encrypted vault and its snapshots. Both commands work while Vault runs. If one says `unknown argument`, upgrade Vault first.
+A backup is one file with the whole encrypted vault and its snapshots. Both commands work while Vault runs. If one says `unexpected extra arguments`, upgrade Vault first.
 
 **Back up (Docker):**
 
@@ -135,6 +152,7 @@ sudo docker compose -f /opt/vault/docker-compose.yml up -d
 sudo systemctl stop vault-server
 sudo rm -f /var/lib/vault/vault.db /var/lib/vault/vault.db-wal /var/lib/vault/vault.db-shm
 sudo systemctl start vault-server
+sleep 2
 ```
 
 - Do not copy or replace `vault.db` by hand. The newest saves are in `vault.db-wal` beside it, so a copy of `vault.db` alone can be old or empty.
@@ -178,6 +196,8 @@ Open `http://127.0.0.1:3000`.
 ```bash
 docker compose -f deploy/compose.dev.yml up -d --build
 ```
+
+Open `http://127.0.0.1:3300`.
 
 ## Testing & Verification
 
