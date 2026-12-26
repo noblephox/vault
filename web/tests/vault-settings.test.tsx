@@ -90,7 +90,7 @@ describe("snapshots (S1, S4, S6)", () => {
     fireEvent.click(screen.getAllByRole("button", { name: "Restore" })[0])
     const ask = await screen.findByRole("alertdialog")
     expect(ask).toHaveTextContent("Restore snapshot v2?")
-    expect(ask).toHaveTextContent("It is from 20 Dec 09:30.")
+    expect(ask).toHaveTextContent("It is from 20 Dec 09:30 UTC.")
     expect(ask).toHaveTextContent(
       /added or changed since then leaves the vault/
     )
@@ -220,6 +220,13 @@ describe("backups (S5, S7, S11)", () => {
     expect(dialog).not.toHaveTextContent(/No file chosen|valid|ready/i)
     expect(dialog).toHaveTextContent("The one you had when you made it.")
     expect(dialog).toHaveTextContent("v7")
+    expect(dialog).toHaveTextContent("20 Dec 09:30 UTC")
+
+    pick("vault.db", "SQLite format 3\0" + "x".repeat(11 * 1024 * 1024))
+    await within(dialog).findByText("vault.db")
+    expect(dialog).toHaveTextContent(
+      /backup of the whole server.*restored on the server.*README/
+    )
 
     pick("cut.json", JSON.stringify(file({ encrypted_blob: "" })))
     await within(dialog).findByText("cut.json")

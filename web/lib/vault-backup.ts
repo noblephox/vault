@@ -7,6 +7,8 @@ import {
 import { VaultClientError } from "@/lib/vault-answers"
 
 const FORMAT = "noblephox-vault-backup-v"
+/** How the other kind of backup begins, the one `vault-server --backup` makes. */
+const SERVER_BACKUP = "SQLite format 3\0"
 /** The shortest thing AES-GCM makes: its random start and its tag. */
 const MIN_BLOB_BYTES = 12 + 16
 
@@ -21,6 +23,14 @@ export type VaultBackupFile = {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === "object" && !Array.isArray(value)
 
+/** A backup of the server is a good one, only not for here. */
+export function refuseServerBackup(text: string): void {
+  if (text.startsWith(SERVER_BACKUP))
+    throw new VaultClientError(
+      "This is a backup of the whole server. It is restored on the server, not here. The README of Vault says how, under Backup and Restore."
+    )
+}
+
 /**
  * What a backup file holds, or why it is none. Only a look from outside:
  * whether what is encrypted in it is whole shows when it is opened.
@@ -30,6 +40,7 @@ export function readBackup(text: string): VaultBackupFile {
     new VaultClientError(
       "This backup is damaged or cut off. Try another copy."
     )
+  refuseServerBackup(text)
   let file: unknown
   try {
     file = JSON.parse(text)

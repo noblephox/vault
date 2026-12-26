@@ -81,12 +81,12 @@ import {
   getKdfPreset,
   matchKdfPreset,
 } from "@/lib/crypto/kdf"
-import { DASH, bytes, plural } from "@/lib/format"
+import { DASH, NBSP, bytes, plural } from "@/lib/format"
 import type { VaultPreferences } from "@/lib/crypto/vault-schema"
 import { useLatestRecord } from "@/lib/use-latest-record"
 import { samePassphrase } from "@/lib/crypto/passphrase-forms"
 import type { RevisionSummary } from "@/lib/vault-api"
-import { readBackup } from "@/lib/vault-backup"
+import { readBackup, refuseServerBackup } from "@/lib/vault-backup"
 import {
   RekeyError,
   VaultClientError,
@@ -469,19 +469,22 @@ export function SettingsScreen() {
     const session = ++importReadSessionRef.current
     let text = ""
     let problem: string | null = null
-    if (file.size > MAX_BACKUP_FILE_BYTES) {
-      problem = "This file is larger than 10 MB, so it was not read."
-    } else {
-      try {
-        text = await file.text()
-        readBackup(text)
-      } catch (caught) {
-        text = ""
-        problem =
-          caught instanceof VaultClientError
-            ? caught.message
-            : "Could not read this file."
+    try {
+      // Before the size: a backup of the server is often larger.
+      refuseServerBackup(await file.slice(0, 100).text())
+      if (file.size > MAX_BACKUP_FILE_BYTES) {
+        throw new VaultClientError(
+          "This file is larger than 10 MB, so it was not read."
+        )
       }
+      text = await file.text()
+      readBackup(text)
+    } catch (caught) {
+      text = ""
+      problem =
+        caught instanceof VaultClientError
+          ? caught.message
+          : "Could not read this file."
     }
     if (importReadSessionRef.current !== session) return
     setImportFileName(file.name)
@@ -988,9 +991,9 @@ export function SettingsScreen() {
         }
         description={
           <>
-            It is from <Time iso={restoreTarget?.created_at} />. Everything you
-            added or changed since then leaves the vault, preferences too.{" "}
-            {kept}
+            It is from <Time iso={restoreTarget?.created_at} />
+            {NBSP}UTC. Everything you added or changed since then leaves the
+            vault, preferences too. {kept}
           </>
         }
         action="Restore snapshot"
@@ -1201,7 +1204,10 @@ export function SettingsScreen() {
                       </Definition>
                       <Definition label="Exported">
                         {parsedBackup.exportedAt ? (
-                          <Time iso={parsedBackup.exportedAt} mode="slot" />
+                          <>
+                            <Time iso={parsedBackup.exportedAt} />
+                            {NBSP}UTC
+                          </>
                         ) : (
                           DASH
                         )}
