@@ -151,10 +151,25 @@ fn seal(file: &mut File) -> io::Result<()> {
     file.rewind()
 }
 
-/// Compares a backup with its seal and takes the seal off. False if it never had one.
+/// How long the database in `file` says it is: its number of pages times their size.
+fn database_len(file: &mut File) -> io::Result<u64> {
+    let mut header = [0; 32];
+    file.rewind()?;
+    file.read_exact(&mut header)?;
+    let page = match u16::from_be_bytes([header[16], header[17]]) {
+        1 => 65536,
+        size => u64::from(size),
+    };
+    let pages = u32::from_be_bytes([header[28], header[29], header[30], header[31]]);
+    Ok(page * u64::from(pages))
+}
+
+/// Compares a backup with its seal and takes the seal off. False if it never had one: then
+/// nothing follows the database. A seal that was cut or written over is damage.
 fn unseal(file: &mut File) -> Result<bool, String> {
     let mut read = || {
-        let Some(body) = file.metadata()?.len().checked_sub(SEAL_LEN as u64) else {
+        let len = file.metadata()?.len();
+        let Some(body) = len.checked_sub(SEAL_LEN as u64) else {
             return Ok(None);
         };
         file.rewind()?;
@@ -164,7 +179,12 @@ fn unseal(file: &mut File) -> Result<bool, String> {
         file.read_exact(&mut seal)?;
         let (mark, sum) = seal.split_at(SEAL.len());
         if mark != SEAL {
-            return Ok(None);
+            let more = file.rewind().and_then(|()| {
+                let mut magic = [0; 16];
+                file.read_exact(&mut magic)?;
+                Ok(&magic == b"SQLite format 3\0" && len > database_len(file)?)
+            })?;
+            return Ok(more.then_some(false));
         }
         file.set_len(body)?;
         Ok::<_, io::Error>(Some(sum == hasher.finalize().as_slice()))
@@ -446,8 +466,12 @@ mod tests {
             b"{\"format\":\"noblephox-vault-backup-v1\"}".to_vec(),
             good[..good.len() / 2].to_vec(),
             std::fs::read(&no_vault).unwrap(),
-            // SQLite finds nothing wrong with this one: the damage is inside the vault.
+            // SQLite finds nothing wrong with these: the damage is inside the vault, or after
+            // the last page.
             damaged(&good, &blob(1)),
+            good[..good.len() - 1].to_vec(),
+            good[..good.len() - SEAL_LEN + 1].to_vec(),
+            [&good[..], b"Backup written"].concat(),
         ] {
             std::fs::write(&bad, bytes).unwrap();
             assert!(restore(&path, &bad).is_err());
