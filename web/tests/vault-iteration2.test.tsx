@@ -164,7 +164,7 @@ describe("Iteration 2: vault-store reliability & session guards", () => {
       await getCtx().refreshStatus()
     })
     expect(screen.getByTestId("error").textContent).toBe(
-      "The server does not answer as it should. Try again in a moment."
+      "The server is down or failing. Try again, or check the server."
     )
 
     const nextReq = deferred<VaultStatusResponse>()
@@ -178,7 +178,7 @@ describe("Iteration 2: vault-store reliability & session guards", () => {
     // While retry is in flight, statusLoading is true AND statusError stays mounted!
     expect(screen.getByTestId("loading").textContent).toBe("true")
     expect(screen.getByTestId("error").textContent).toBe(
-      "The server does not answer as it should. Try again in a moment."
+      "The server is down or failing. Try again, or check the server."
     )
 
     await act(async () => {
@@ -757,7 +757,7 @@ describe("Iteration 2: dialogs, SettingsScreen, AuthenticatorScreen & OverviewSc
       await vaultCtx.unlockVault("master-pass-123")
     })
 
-    // 1. Preferences 409 -> "Vault changed somewhere else" toast with "Reload latest"
+    // 1. Preferences 409: told in the form, with "Reload latest" in it
     vi.spyOn(vaultApi, "update").mockRejectedValueOnce(
       new ApiError(409, "Version conflict")
     )
@@ -765,14 +765,15 @@ describe("Iteration 2: dialogs, SettingsScreen, AuthenticatorScreen & OverviewSc
     fireEvent.change(autoLockInput, { target: { value: "20" } })
     fireEvent.blur(autoLockInput)
     fireEvent.click(screen.getByRole("button", { name: /Save preferences/i }))
-    await waitFor(() => {
-      expect(toastAddSpy).toHaveBeenCalledWith(
-        expect.objectContaining({
-          title: "Vault changed somewhere else",
-          actionProps: expect.objectContaining({ children: "Reload latest" }),
-        })
+    const conflictIn = async (form: HTMLElement) => {
+      expect(
+        await within(form).findByRole("button", { name: "Reload latest" })
+      ).toBeEnabled()
+      expect(toastAddSpy).not.toHaveBeenCalledWith(
+        expect.objectContaining({ title: "Vault changed somewhere else" })
       )
-    })
+    }
+    await conflictIn(autoLockInput.closest("form")!)
 
     // 2. Rekey 401 -> field error + deferred rAF focus on current passphrase input
     vi.spyOn(cipher, "computeGateProof").mockResolvedValueOnce(
@@ -797,7 +798,7 @@ describe("Iteration 2: dialogs, SettingsScreen, AuthenticatorScreen & OverviewSc
     }
     await change()
     await waitFor(() => {
-      expect(screen.getByText("Incorrect passphrase")).toBeInTheDocument()
+      expect(screen.getByText("Wrong passphrase")).toBeInTheDocument()
     })
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull())
     // Run deferred rAF after input is re-enabled and verify focus lands on it.
@@ -806,7 +807,7 @@ describe("Iteration 2: dialogs, SettingsScreen, AuthenticatorScreen & OverviewSc
     })
     await waitFor(() => expect(document.activeElement).toBe(curPassInput))
 
-    // 3. Rekey 409 -> "Vault changed somewhere else" toast
+    // 3. Rekey 409: in the form too
     const rotateBtn = screen.getByRole("button", { name: "Change passphrase" })
     await waitFor(() => {
       expect(rotateBtn).not.toHaveAttribute("aria-busy")
@@ -816,11 +817,7 @@ describe("Iteration 2: dialogs, SettingsScreen, AuthenticatorScreen & OverviewSc
       new ApiError(409, "Version conflict")
     )
     await change()
-    await waitFor(() => {
-      expect(toastAddSpy).toHaveBeenCalledWith(
-        expect.objectContaining({ title: "Vault changed somewhere else" })
-      )
-    })
+    await conflictIn(curPassInput.closest("form")!)
 
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull())
 
@@ -843,11 +840,7 @@ describe("Iteration 2: dialogs, SettingsScreen, AuthenticatorScreen & OverviewSc
         expect.objectContaining({ title: "Vault changed somewhere else" })
       )
     })
-    const cancelRestoreBtn = screen.getByRole("button", { name: /^Cancel$/i })
-    await waitFor(() => {
-      expect(cancelRestoreBtn).not.toBeDisabled()
-    })
-    fireEvent.click(cancelRestoreBtn)
+    // The question has no place for the way out, so it is gone.
     await waitFor(() => {
       expect(
         screen.queryByRole("heading", { name: /Restore snapshot v/ })
@@ -952,16 +945,12 @@ describe("Iteration 2: dialogs, SettingsScreen, AuthenticatorScreen & OverviewSc
     })
     expect(screen.queryByText(/Leave without saving/i)).not.toBeInTheDocument()
 
-    // Reject with 409 Conflict -> toast appears
+    // Reject with 409 Conflict: told in the dialog
     await act(async () => {
       slowImport.reject(new ApiError(409, "Version conflict"))
       await Promise.resolve()
     })
-    await waitFor(() => {
-      expect(toastAddSpy).toHaveBeenCalledWith(
-        expect.objectContaining({ title: "Vault changed somewhere else" })
-      )
-    })
+    await conflictIn(screen.getByRole("dialog"))
 
     // Now succeed with 1 credential and 1 one-time code -> singular copy!
     const decryptBtn = within(screen.getByRole("dialog")).getByRole("button", {

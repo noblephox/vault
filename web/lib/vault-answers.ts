@@ -107,7 +107,10 @@ export const resetUnknown = () =>
 
 /** For every fault of the server that says nothing a person can use. */
 export const SERVER_AWAY =
-  "The server does not answer as it should. Try again in a moment."
+  "The server is down or failing. Try again, or check the server."
+
+export const SERVER_SLOW =
+  "The server took too long to answer. Try again, or check the server."
 
 /** The passphrase was not the reason, so nobody goes looking for another one. */
 export const notChecked = () =>

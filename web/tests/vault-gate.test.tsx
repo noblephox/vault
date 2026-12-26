@@ -43,7 +43,6 @@ beforeEach(() => {
     statusError: null,
     refreshStatus: vi.fn(async () => {}),
     lockedReason: null,
-    lastAutoLockMinutes: 15,
     clearLockedReason: vi.fn(),
     initializeVault: vi.fn(),
     unlockVault: vi.fn(),

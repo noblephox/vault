@@ -39,6 +39,7 @@ import {
   DISK_FULL,
   RekeyError,
   SERVER_AWAY,
+  SERVER_SLOW,
   VaultClientError,
   VaultConflictError,
   VaultExistsError,
@@ -78,9 +79,13 @@ import {
 
 export { VaultClientError }
 
-/** The kit's sentences about a "backend" are for operators. */
+/** The kit speaks of a "backend"; here it is the server. */
 const inPlainWords = (text: string) =>
-  /backend/i.test(text) ? SERVER_AWAY : text
+  !/backend/i.test(text)
+    ? text
+    : /too long/.test(text)
+      ? SERVER_SLOW
+      : SERVER_AWAY
 
 export function describeVaultError(error: unknown): string {
   if (error instanceof VaultClientError) return error.message
@@ -93,7 +98,8 @@ export function describeVaultError(error: unknown): string {
   }
   if (error instanceof ApiError) {
     if (error.status === 429 && error.retryAfterSeconds)
-      return `Too many tries. Wait ${plural(error.retryAfterSeconds, "second")}, then try again.`
+      // Not only for wrong ones: too many Creates at once get a 429 too.
+      return `Too many ${/pending/i.test(error.message) ? "" : "wrong "}tries. Wait ${plural(error.retryAfterSeconds, "second")}, then try again.`
     // The server's own words for the steps between browser and server.
     if (error.status < 500 && /gate|proof|challenge/i.test(error.message))
       return "The server did not accept this. Try again."
@@ -203,7 +209,6 @@ export type VaultContextValue = {
   /** A change got no answer, and the server is asked until it tells. */
   asking: boolean
   lockedReason: LockedReason
-  lastAutoLockMinutes: number
   clearLockedReason: () => void
   payload: VaultPayload | null
   meta: VaultSessionMeta | null
@@ -362,7 +367,6 @@ export function VaultProvider({
   const [session, setSession] = React.useState<UnlockedSession | null>(null)
   const [saving, setSaving] = React.useState(false)
   const [lockedReason, setLockedReason] = React.useState<LockedReason>(null)
-  const [lastAutoLockMinutes, setLastAutoLockMinutes] = React.useState(15)
 
   // Keep latest session in a ref so sequential mutations always see current version.
   const sessionRef = React.useRef<UnlockedSession | null>(null)
@@ -485,10 +489,6 @@ export function VaultProvider({
           .status(LOOK)
           .then(learnStatus)
           .catch(() => undefined)
-      const mins = sessionRef.current?.payload.settings.auto_lock_minutes
-      if (typeof mins === "number" && mins > 0) {
-        setLastAutoLockMinutes(mins)
-      }
       updateSession(null)
       setLockedReason(reason)
       clearSensitiveSessionSideEffects()
@@ -1724,7 +1724,6 @@ export function VaultProvider({
       lostWork,
       asking,
       lockedReason,
-      lastAutoLockMinutes,
       clearLockedReason,
       payload: session?.payload ?? null,
       meta: session?.meta ?? null,
@@ -1756,7 +1755,6 @@ export function VaultProvider({
       lostWork,
       asking,
       lockedReason,
-      lastAutoLockMinutes,
       clearLockedReason,
       saving,
       initializeVault,

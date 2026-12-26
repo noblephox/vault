@@ -218,7 +218,7 @@ describe("backups (S5, S7, S11)", () => {
     await within(dialog).findByText("mine.json")
     expect(dialog.textContent!.match(/mine\.json/g)).toHaveLength(1)
     expect(dialog).not.toHaveTextContent(/No file chosen|valid|ready/i)
-    expect(dialog).toHaveTextContent("The one you had when you made it.")
+    expect(dialog).toHaveTextContent("The one you had when you made it")
     expect(dialog).toHaveTextContent("v7")
     expect(dialog).toHaveTextContent("20 Dec 09:30 UTC")
 

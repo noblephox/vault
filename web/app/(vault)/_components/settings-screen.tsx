@@ -100,6 +100,7 @@ import {
   PassphraseMatchIndicator,
   PasswordStrength,
 } from "./password-strength"
+import { SaveRefused, isConflict } from "./save-refused"
 import { useVaultNotices } from "./use-vault-notices"
 
 type PrefsDraft = {
@@ -177,6 +178,7 @@ export function SettingsScreen() {
     PREFS_SPEC
   )
   const [prefsSaving, setPrefsSaving] = React.useState(false)
+  const [prefsConflict, setPrefsConflict] = React.useState(false)
 
   // A reload, a restored snapshot or an import may change them underneath;
   // what was typed here stays.
@@ -202,6 +204,8 @@ export function SettingsScreen() {
     title: string
     text: string
     open: boolean
+    /** Somebody else saved first: the reason, with a way to reload. */
+    conflict?: readonly string[]
   } | null>(null)
   const [rekeyFieldErrors, setRekeyFieldErrors] = React.useState<{
     current?: Refusal
@@ -262,7 +266,10 @@ export function SettingsScreen() {
   const [importRawOpen, setImportRawOpen] = React.useState(true)
   const [importPass, setImportPass] = React.useState("")
   const [importBusy, setImportBusy] = React.useState(false)
-  const [importError, setImportError] = React.useState<string | null>(null)
+  const [importError, setImportError] = React.useState<{
+    reasons: readonly string[]
+    conflict: boolean
+  } | null>(null)
   const importReadSessionRef = React.useRef(0)
   const importFileRef = React.useRef<HTMLInputElement>(null)
 
@@ -348,7 +355,7 @@ export function SettingsScreen() {
         type: "success",
       })
     } catch (caught) {
-      tellConflict(caught)
+      setPrefsConflict(isConflict(caught))
       prefsForm.refuse({}, saveRefusal(caught))
     } finally {
       setPrefsSaving(false)
@@ -408,6 +415,7 @@ export function SettingsScreen() {
             : "Could not change the passphrase",
         text: describeVaultError(caught),
         open: caught instanceof RekeyError && caught.open,
+        conflict: isConflict(caught) ? saveRefusal(caught) : undefined,
       }
       if (!isUnlocked()) {
         // This page is gone; which passphrase opens the vault still counts.
@@ -425,11 +433,10 @@ export function SettingsScreen() {
         !isSessionEnded(caught)
       ) {
         setRekeyError(null)
-        setRekeyFieldErrors({ current: { text: "Incorrect passphrase" } })
+        setRekeyFieldErrors({ current: { text: "Wrong passphrase" } })
         rekeyWrongRef.current = true
         requestAnimationFrame(() => curPassRef.current?.focus())
       } else {
-        tellConflict(caught)
         setRekeyFieldErrors({})
         setRekeyError(error)
       }
@@ -489,7 +496,7 @@ export function SettingsScreen() {
     if (importReadSessionRef.current !== session) return
     setImportFileName(file.name)
     setImportJson(text)
-    setImportError(problem)
+    setImportError(problem ? { reasons: [problem], conflict: false } : null)
     setImportRawOpen(Boolean(problem))
   }
 
@@ -509,8 +516,10 @@ export function SettingsScreen() {
       setImportPass("")
       setImportOpen(false)
     } catch (caught) {
-      tellConflict(caught)
-      setImportError(describeVaultError(caught))
+      setImportError({
+        reasons: [describeVaultError(caught)],
+        conflict: isConflict(caught),
+      })
     } finally {
       setImportBusy(false)
     }
@@ -551,7 +560,7 @@ export function SettingsScreen() {
         !isSessionEnded(caught)
       ) {
         setResetServerError(null)
-        setResetPassError({ text: "Incorrect passphrase" })
+        setResetPassError({ text: "Wrong passphrase" })
         requestAnimationFrame(() => resetPassRef.current?.focus())
       } else {
         setResetPassError(null)
@@ -600,7 +609,10 @@ export function SettingsScreen() {
                 </CardHeader>
                 <CardContent>
                   <div className="grid gap-4">
-                    <DialogError errors={prefsForm.otherErrors} />
+                    <SaveRefused
+                      reasons={prefsForm.otherErrors}
+                      conflict={prefsConflict}
+                    />
                     <ChangedElsewhere fields={latestPrefs.changedOnBothSides} />
                     <FieldRow>
                       <FormField
@@ -806,7 +818,13 @@ export function SettingsScreen() {
                   </DefinitionList>
 
                   <form method="dialog" ref={rekeyFormRef} onSubmit={handleRekey} noValidate className="grid gap-4">
-                {rekeyError ? (
+                {rekeyError?.conflict ? (
+                  <SaveRefused
+                    reasons={rekeyError.conflict}
+                    conflict
+                    onReloaded={() => setRekeyError(null)}
+                  />
+                ) : rekeyError ? (
                   <Alert variant="destructive">
                     <AlertCircleIcon aria-hidden />
                     <AlertTitle>{rekeyError.title}</AlertTitle>
@@ -942,7 +960,7 @@ export function SettingsScreen() {
       />
 
       {/* Last on the page and full width, so it never unbalances the columns */}
-      <Card className="border border-danger-edge bg-danger-bg ring-0">
+      <Card className="bg-danger-bg ring-danger-edge">
         <CardHeader>
           <CardTitle as="h2" className="flex items-center gap-2">
             <AlertTriangleIcon
@@ -1004,8 +1022,9 @@ export function SettingsScreen() {
           try {
             await restoreRevision(restoreTarget.id)
           } catch (caught) {
-            tellConflict(caught)
-            throw caught
+            if (!isConflict(caught)) throw caught
+            // The question closes and has no place for the way out.
+            return tellConflict(caught)
           }
           toast.add({
             title: `Restored snapshot v${targetVer}`,
@@ -1154,7 +1173,12 @@ export function SettingsScreen() {
                   {kept}
                 </p>
 
-                <DialogError message={importError} />
+                {importError ? (
+                  <SaveRefused
+                    {...importError}
+                    onReloaded={() => setImportError(null)}
+                  />
+                ) : null}
 
                 <Field>
                   <FieldLabel htmlFor={`${id}-import-file`}>
@@ -1255,7 +1279,7 @@ export function SettingsScreen() {
                     }}
                   />
                   <FieldDescription>
-                    The one you had when you made it.
+                    The one you had when you made it
                   </FieldDescription>
                 </Field>
               </FieldGroup>

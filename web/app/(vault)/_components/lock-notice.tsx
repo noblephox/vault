@@ -22,7 +22,7 @@ const LOST: Record<Exclude<LostWork, null>, string> = {
  * no entry. A lock by hand that lost nothing says nothing.
  */
 export function LockNotice() {
-  const { status, lockedReason, lostWork, lastAutoLockMinutes } = useVault()
+  const { status, lockedReason, lostWork } = useVault()
   if (!lostWork && lockedReason !== "idle" && lockedReason !== "replaced")
     return null
 
@@ -30,9 +30,6 @@ export function LockNotice() {
   let why = ""
   if (lockedReason === "idle") {
     title = "Locked after inactivity"
-    why = `Your vault locked automatically after ${lastAutoLockMinutes} ${
-      lastAutoLockMinutes === 1 ? "minute" : "minutes"
-    } idle.`
   } else if (lockedReason === "replaced") {
     title = "Vault changed somewhere else"
     why =
@@ -41,13 +38,12 @@ export function LockNotice() {
         : "The passphrase was changed or the vault was reset somewhere else. Unlock with the new passphrase."
   }
   const plain = lockedReason === "idle" && !lostWork
+  const text = [why, lostWork && LOST[lostWork]].filter(Boolean).join(" ")
   return (
     <Alert variant={plain ? "info" : "warn"}>
       {plain ? <InfoIcon aria-hidden /> : <AlertTriangleIcon aria-hidden />}
       <AlertTitle>{title}</AlertTitle>
-      <AlertDescription>
-        {[why, lostWork && LOST[lostWork]].filter(Boolean).join(" ")}
-      </AlertDescription>
+      {text ? <AlertDescription>{text}</AlertDescription> : null}
     </Alert>
   )
 }

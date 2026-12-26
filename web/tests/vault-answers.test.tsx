@@ -318,9 +318,14 @@ describe("the server is away (N8)", () => {
     type("Passphrase", "master")
     fireEvent.submit(screen.getByLabelText("Passphrase").closest("form")!)
     await reads("The server does not answer, so your passphrase was not checked.")
+    vi.mocked(vaultApi.status).mockRejectedValueOnce(new ApiError(408, "slow"))
     await act(() => vault().refreshStatus())
     expect(vault().statusError).toBe(
-      "The server does not answer as it should. Try again in a moment."
+      "The server took too long to answer. Try again, or check the server."
+    )
+    await act(() => vault().refreshStatus())
+    expect(vault().statusError).toBe(
+      "The server is down or failing. Try again, or check the server."
     )
     expect(page()).not.toMatch(/backend/i)
   })
