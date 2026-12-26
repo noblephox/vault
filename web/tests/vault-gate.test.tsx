@@ -71,7 +71,7 @@ describe("unlock", () => {
     await enter()
 
     const first = screen
-      .getByText("Incorrect passphrase")
+      .getByText("Wrong passphrase")
       .closest("[role=alert]")!
     expect(field().closest("[data-slot=field]")).toContainElement(
       first as HTMLElement
@@ -81,14 +81,28 @@ describe("unlock", () => {
     expect(screen.getByText("Locked after inactivity")).toBeInTheDocument()
 
     type(field(), "other words")
-    expect(screen.getByText("Incorrect passphrase")).toBeInTheDocument()
+    expect(screen.getByText("Wrong passphrase")).toBeInTheDocument()
     expect(field()).not.toBeInvalid()
 
     // The same answer twice is a new alert, so it is read out again.
     await enter()
     expect(first).not.toBeInTheDocument()
-    expect(screen.getByText("Incorrect passphrase")).toBeInTheDocument()
+    expect(screen.getByText("Wrong passphrase")).toBeInTheDocument()
     expect(screen.getByText("Locked after inactivity")).toBeInTheDocument()
+  })
+
+  it("has its title only, and a way to ask again when the server gave no answer", () => {
+    const ask = () =>
+      screen.queryByRole("button", { name: "Ask the server again" })
+    vault.value.refreshStatus = vi.fn(async () => {})
+    const { container, rerender } = render(<VaultGate />)
+    expect(container.querySelector("[data-slot=badge]")).toBeNull()
+    expect(container.textContent).not.toMatch(/KB|\bv\d/)
+    expect(ask()).toBeNull()
+    vault.value = { ...vault.value, statusError: "No answer" }
+    rerender(<VaultGate />)
+    fireEvent.click(ask()!)
+    expect(vault.value.refreshStatus).toHaveBeenCalledTimes(1)
   })
 
   it("counts a wait down in the button only", async () => {
@@ -154,9 +168,9 @@ describe("create", () => {
       />
     )
     const { rerender, container } = render(line(""))
-    expect(container).toHaveTextContent("Type the same passphrase again.")
+    expect(container).toHaveTextContent("Type the same passphrase again")
     rerender(line("four ran"))
-    expect(container).toHaveTextContent("Type the same passphrase again.")
+    expect(container).toHaveTextContent("Type the same passphrase again")
     rerender(line("four rax"))
     expect(container).toHaveTextContent("Does not match")
     rerender(line("four random words"))

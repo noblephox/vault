@@ -14,7 +14,6 @@ import { ActionButton } from "@/components/kit/action-button"
 import { GateShell } from "@/components/kit/gate-shell"
 import { SelectField } from "@/components/kit/select-field"
 import { ErrorState, LoadingState } from "@/components/kit/states"
-import { StatusBadge, defineStatuses } from "@/components/kit/status-badge"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import {
@@ -50,7 +49,6 @@ import {
   samePassphrase,
   tryBothForms,
 } from "@/lib/crypto/passphrase-forms"
-import { bytes } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import { VaultExistsError } from "@/lib/vault-answers"
 import { describeVaultError, useVault } from "@/lib/vault-store"
@@ -61,10 +59,6 @@ import {
   PassphraseMatchIndicator,
   PasswordStrength,
 } from "./password-strength"
-
-const VAULT_META_STATUS = defineStatuses({
-  locked: { tone: "neutral", label: "Locked", icon: LockIcon },
-})
 
 export function VaultGate() {
   const {
@@ -112,8 +106,6 @@ export function VaultGate() {
         />
       ) : status && status.initialized ? (
         <UnlockVaultForm
-          version={status.version}
-          blobBytes={status.blob_bytes}
           exists={exists}
           statusLoading={statusLoading}
           statusError={statusError}
@@ -333,16 +325,12 @@ function InitVaultForm({
 }
 
 function UnlockVaultForm({
-  version,
-  blobBytes,
   exists,
   statusLoading,
   statusError,
   onUnlock,
   onRefresh,
 }: {
-  version: number
-  blobBytes: number
   exists: Exists | null
   statusLoading: boolean
   statusError: string | null
@@ -421,7 +409,7 @@ function UnlockVaultForm({
       } else {
         const refused = caught instanceof ApiError && caught.status === 401
         refuse(
-          refused ? "Incorrect passphrase" : describeVaultError(caught),
+          refused ? "Wrong passphrase" : describeVaultError(caught),
           refused
         )
       }
@@ -437,15 +425,8 @@ function UnlockVaultForm({
     <Card>
       <CardHeader>
         <CardTitle as="h2">Unlock vault</CardTitle>
-        <CardAction>
-          <div className="flex items-center gap-1.5">
-            <StatusBadge
-              look={VAULT_META_STATUS.locked}
-              title={`Locked · v${version} · ${bytes(blobBytes)}`}
-              className="tabular-nums"
-            >
-              v{version} · {bytes(blobBytes)}
-            </StatusBadge>
+        {statusError ? (
+          <CardAction>
             <Tooltip>
               <TooltipTrigger
                 render={
@@ -454,7 +435,7 @@ function UnlockVaultForm({
                     variant="ghost"
                     size="icon-xs"
                     className="text-muted-foreground hover:text-foreground"
-                    aria-label="Refresh vault status"
+                    aria-label="Ask the server again"
                     disabled={busy || statusLoading}
                     onClick={onRefresh}
                   >
@@ -465,10 +446,10 @@ function UnlockVaultForm({
                   </Button>
                 }
               />
-              <TooltipContent>Refresh vault status</TooltipContent>
+              <TooltipContent>Ask the server again</TooltipContent>
             </Tooltip>
-          </div>
-        </CardAction>
+          </CardAction>
+        ) : null}
       </CardHeader>
       <CardContent>
         <form method="dialog" onSubmit={handleSubmit} noValidate className="grid gap-4">
@@ -504,7 +485,7 @@ function UnlockVaultForm({
               ) : statusError ? (
                 <FieldError>{statusError}</FieldError>
               ) : (
-                <FieldDescription>It never leaves this browser.</FieldDescription>
+                <FieldDescription>It never leaves this browser</FieldDescription>
               )}
             </div>
           </Field>

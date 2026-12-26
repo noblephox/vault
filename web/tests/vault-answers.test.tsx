@@ -114,12 +114,12 @@ describe("a save without an answer (T5)", () => {
     const full =
       "The server's disk is full. The change was not saved. Free some space on the server, then try again."
     server.faults.push("disk-full")
-    await press("Save changes")
+    await press("Save")
     await reads(full)
     expect(screen.getByLabelText(/^Notes/)).toHaveValue("long typed text")
     // The server has said it all: nothing is asked.
     expect(server.calls.at(-1)).toBe("update")
-    await press("Save changes")
+    await press("Save")
     await reads("Saved credential")
     expect(server.payload.credentials[0].notes).toBe("long typed text")
   })
@@ -148,12 +148,12 @@ describe("a 401 while saving (T3, S8)", () => {
     await menu("Airline", "Edit")
     type(/^Notes/, "long typed text")
     server.signedOut = true
-    await press("Save changes")
+    await press("Save")
     await reads(/Not saved\. What you typed is still here\./)
     await reads(/Your session has ended\. Sign in again, then save\./)
     expect(screen.getByLabelText(/^Notes/)).toHaveValue("long typed text")
     server.signedOut = false
-    await press("Save changes")
+    await press("Save")
     await reads("Saved credential")
     expect(server.payload.credentials[0].notes).toBe("long typed text")
   })
@@ -164,11 +164,11 @@ describe("a 401 while saving (T3, S8)", () => {
     await menu("Airline", "Edit")
     type(/^Notes/, "long typed text")
     server.faults = ["refused"]
-    await press("Save changes")
+    await press("Save")
     await reads(/Not saved\. What you typed is still here\./)
     expect(page()).not.toMatch(/The passphrase was changed/)
     expect(screen.getByLabelText(/^Notes/)).toHaveValue("long typed text")
-    await press("Save changes")
+    await press("Save")
     await reads("Saved credential")
   })
 
@@ -178,7 +178,7 @@ describe("a 401 while saving (T3, S8)", () => {
     await menu("Airline", "Edit")
     type(/^Notes/, "long typed text")
     server.rekeyElsewhere("newpass")
-    await press("Save changes")
+    await press("Save")
     await reads(/The passphrase was changed or the vault was reset/)
     await reads(/Your last change was not saved\./)
     expect(page()).not.toMatch(/Airline|long typed text/)
@@ -186,7 +186,7 @@ describe("a 401 while saving (T3, S8)", () => {
     // A failed try does not take the reason away; opening does.
     type("Passphrase", "master")
     await press("Unlock vault")
-    await reads(/Incorrect passphrase/)
+    await reads(/Wrong passphrase/)
     await reads(/The passphrase was changed or the vault was reset/)
     await unlock("newpass")
     expect(page()).not.toMatch(/The passphrase was changed/)
@@ -375,14 +375,16 @@ describe("two browsers (T2)", () => {
     server.elsewhere((now) => ({
       credentials: [{ ...now.credentials[0], password: "changed-by-A" }],
     }))
-    await press("Save changes")
-    await reads("Vault changed somewhere else")
+    await press("Save")
+    await reads("so this was not saved. Reload the latest version")
+    // Told once, in the form.
+    expect(page()).not.toMatch(/Vault changed somewhere else/)
     await press("Reload latest")
     await waitFor(() =>
       expect(screen.getByLabelText("Password")).toHaveValue("changed-by-A")
     )
     expect(screen.queryByText(/changed somewhere else/)).toBeNull()
-    await press("Save changes")
+    await press("Save")
     await reads("Saved credential")
     expect(server.payload.credentials[0]).toMatchObject({
       password: "changed-by-A",
@@ -398,12 +400,14 @@ describe("two browsers (T2)", () => {
     server.elsewhere((now) => ({
       totps: [{ ...now.totps[0], notes: "theirs", period: 60 }],
     }))
-    await press("Save changes")
-    await reads("Vault changed somewhere else")
+    await press("Save")
+    await reads("so this was not saved. Reload the latest version")
+    // Told once, in the form.
+    expect(page()).not.toMatch(/Vault changed somewhere else/)
     await press("Reload latest")
     await reads("Also changed somewhere else: Notes")
     expect(screen.getByLabelText(/^Notes/)).toHaveValue("mine")
-    await press("Save changes")
+    await press("Save")
     await reads("Saved one-time code")
     expect(server.payload.totps[0]).toMatchObject({ notes: "mine", period: 60 })
   })
@@ -414,15 +418,95 @@ describe("two browsers (T2)", () => {
     await menu("Airline", "Edit")
     type(/^Notes/, "mine")
     server.elsewhere(() => ({ credentials: [] }))
-    await press("Save changes")
-    await reads("Vault changed somewhere else")
+    await press("Save")
+    await reads("so this was not saved. Reload the latest version")
+    // Told once, in the form.
+    expect(page()).not.toMatch(/Vault changed somewhere else/)
     await press("Reload latest")
     await reads("Deleted somewhere else")
-    await press("Save changes")
+    await press("Save")
     await reads("Saved credential")
     expect(server.payload.credentials).toMatchObject([
       { id: "Airline", notes: "mine", password: "old-password-1" },
     ])
+  })
+
+  it("tells of a delete that was refused in the form, with the way out in it", async () => {
+    const server = fakeServer({ credentials: [AIRLINE] })
+    await show(server, <CredentialsScreen />)
+    await menu("Airline", "Edit")
+    server.elsewhere((now) => ({
+      credentials: [{ ...now.credentials[0], notes: "theirs" }],
+    }))
+    await press("Delete")
+    await press("Delete credential")
+    await reads("so this was not deleted. Reload the latest version")
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull())
+    expect(page()).not.toMatch(/Vault changed somewhere else|Deleted/)
+    // Reloading that fails says why, and can be tried again.
+    server.down = true
+    await press("Reload latest")
+    await reads("Could not reload the vault.")
+    server.down = false
+    await press("Reload latest")
+    await waitFor(() =>
+      expect(screen.getByLabelText(/^Notes/)).toHaveValue("theirs")
+    )
+    expect(page()).not.toMatch(/Could not reload|was not deleted/)
+    await press("Delete")
+    await press("Delete credential")
+    await reads('Deleted "Airline"')
+    expect(server.payload.credentials).toEqual([])
+  })
+
+  it("never takes the dialog's own delete or save for somebody else's change", async () => {
+    const server = fakeServer({
+      credentials: [AIRLINE],
+      totps: [totp("Beta")],
+    })
+    const seen = new Set<string>()
+    const look = () => {
+      const dialog = document.querySelector("[data-slot=dialog-content]")
+      if (!dialog) return
+      const foot = dialog.querySelector("[data-slot=dialog-footer]")!
+      seen.add(
+        [
+          /somewhere else/.test(dialog.textContent!) && "elsewhere",
+          /Was /.test(dialog.textContent!) && "was",
+          ...[...foot.querySelectorAll("button")].map((b) => b.textContent),
+        ]
+          .filter(Boolean)
+          .join()
+      )
+    }
+    const watch = new MutationObserver(look)
+    watch.observe(document.body, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+    })
+    const closed = () =>
+      waitFor(() =>
+        expect(document.querySelector("[data-slot=dialog-content]")).toBeNull()
+      )
+    const { rerender } = await show(server, <CredentialsScreen />)
+    await menu("Airline", "Edit")
+    type(/^Notes/, "mine")
+    seen.clear()
+    await press("Save")
+    await reads("Saved credential")
+    await closed()
+    expect([...seen]).toEqual(["was,Delete,Cancel,Save"])
+
+    rerender(<AuthenticatorScreen />)
+    await menu("Beta (me@example.com)", "Edit")
+    seen.clear()
+    await press("Delete")
+    await press("Delete one-time code")
+    await reads('Deleted "Beta')
+    await closed()
+    expect([...seen]).toEqual(["Delete,Cancel,Save"])
+    watch.disconnect()
   })
 
   it("keeps a typed preference and takes the other one from elsewhere", async () => {

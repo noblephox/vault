@@ -105,6 +105,8 @@ export function OverviewScreen() {
     return {
       credCount: creds.length,
       totpCount: totps.length,
+      serviceCount: new Set(totps.map((t) => t.issuer.trim().toLowerCase()))
+        .size,
       veryStrong,
       strong,
       fair,
@@ -142,7 +144,7 @@ export function OverviewScreen() {
         <KpiCard
           label="One-time codes"
           value={stats.totpCount}
-          caption={stats.totpCount === 0 ? "None yet" : "Kept separately"}
+          caption={stats.totpCount === 0 ? "None yet" : `For ${plural(stats.serviceCount, "service")}`}
         />
         <KpiCard
           label="Reused passwords"
@@ -169,7 +171,6 @@ export function OverviewScreen() {
           <ChartCard
             title="Password strength"
             titleAs="h3"
-            description="How hard each is to guess"
           >
             {stats.passwordCount === 0 ? (
               <EmptyState

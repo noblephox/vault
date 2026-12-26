@@ -8,8 +8,7 @@ import { ApiError } from "@/lib/api"
 import { withMinDuration } from "@/lib/min-duration"
 import { describeVaultError, useVault } from "@/lib/vault-store"
 
-const isConflict = (caught: unknown) =>
-  caught instanceof ApiError && caught.status === 409
+import { isConflict } from "./save-refused"
 
 /**
  * How a page tells what became of a change. Nothing is told once the vault is
@@ -18,7 +17,10 @@ const isConflict = (caught: unknown) =>
 export function useVaultNotices() {
   const { isUnlocked, reloadVault } = useVault()
 
-  /** "Vault changed somewhere else" with its way out; nothing for another error. */
+  /**
+   * "Vault changed somewhere else" with its way out, where no form or dialog
+   * is open to say so (SaveRefused does). Nothing for another error.
+   */
   const tellConflict = React.useCallback(
     (caught: unknown) => {
       if (!isConflict(caught) || !isUnlocked()) return

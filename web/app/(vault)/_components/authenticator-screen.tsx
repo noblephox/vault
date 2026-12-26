@@ -3,23 +3,21 @@
 import * as React from "react"
 import { useSearchParams } from "next/navigation"
 import {
-  ArrowUpDownIcon,
   ClockIcon,
+  CopyIcon,
   PencilIcon,
   PlusIcon,
-  QrCodeIcon,
   TagIcon,
   Trash2Icon,
 } from "lucide-react"
 
-import { CardList } from "@/components/kit/card-list"
+import { CardList, type CardSort } from "@/components/kit/card-list"
 import { CutText } from "@/components/kit/cut-text"
 import { FilterBar, FilterField } from "@/components/kit/filter-bar"
 import { MultiSelect } from "@/components/kit/multi-select"
 import { PageHeader } from "@/components/kit/page-header"
 import { RowMenu } from "@/components/kit/row-menu"
 import { SearchInput } from "@/components/kit/search-input"
-import { SelectField } from "@/components/kit/select-field"
 import { EmptyState, NoMatches } from "@/components/kit/states"
 import { Button } from "@/components/ui/button"
 import {
@@ -29,7 +27,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
-import { clearSearchParam, useSearchState } from "@/hooks/use-search-state"
+import { clearSearchParam } from "@/hooks/use-search-state"
 import {
   type TotpAlgorithm,
   buildOtpAuthUri,
@@ -37,11 +35,7 @@ import {
 } from "@/lib/crypto/totp"
 import type { TotpEntry } from "@/lib/crypto/vault-schema"
 import { rankTags } from "@/lib/tag-suggestions"
-import {
-  searchEntries,
-  totpTexts,
-  useVaultFilters,
-} from "@/lib/vault-filters"
+import { searchEntries, totpTexts, useVaultFilters } from "@/lib/vault-filters"
 import { useSecretCopy } from "@/lib/use-clipboard-clear"
 import { type LiveTotpCode, useTotpCodes } from "@/lib/use-totp-codes"
 import { cn } from "@/lib/utils"
@@ -51,12 +45,21 @@ import { CopyStateIcon } from "./copy-state-icon"
 import { EntryFooter } from "./entry-footer"
 import { EntryIcon } from "./entry-icon"
 import { TotpEditorDialog } from "./totp-dialog"
+import { useHeldPlace } from "./use-held-place"
 import { useVaultNotices } from "./use-vault-notices"
 
-const SORT_OPTIONS = [
-  { value: "name", label: "Issuer A-Z" },
-  { value: "updated", label: "Recently updated" },
+/** The list opens by issuer; a choice says what comes first instead. */
+const SORTS: readonly CardSort<TotpEntry>[] = [
+  { id: "issuer", label: "Issuer", value: (entry) => entry.issuer },
+  {
+    id: "updated",
+    label: "Updated",
+    value: (entry) => entry.updated_at,
+    first: "desc",
+  },
 ]
+const byWords = (a: string, b: string) =>
+  a.localeCompare(b, "en", { numeric: true })
 
 function formatAlgorithm(alg: TotpAlgorithm): string {
   switch (alg) {
@@ -82,6 +85,8 @@ function TotpCard({
   onCopy: (value: string, label: string) => Promise<boolean>
   onDelete: (entry: TotpEntry) => Promise<void>
 }) {
+  // A label takes the place of a button's text, so the code describes it.
+  const codeId = React.useId()
   const [copiedTarget, setCopiedTarget] = React.useState<"now" | "next" | null>(
     null
   )
@@ -175,7 +180,7 @@ function TotpCard({
   }
 
   return (
-    <Card className="min-w-0">
+    <Card className="min-w-0" data-entry={entry.id}>
       <CardHeader>
         <div className="flex min-w-0 items-center gap-3">
           <EntryIcon name={entry.issuer} />
@@ -204,12 +209,12 @@ function TotpCard({
                 onSelect: () => onEdit(entry),
               },
               {
-                label: "Copy otpauth URI",
-                icon: QrCodeIcon,
+                label: "Copy setup link",
+                icon: CopyIcon,
                 disabled: invalidSecret,
                 hint: invalidSecret ? "Invalid secret key" : undefined,
                 onSelect: () => {
-                  void onCopy(buildOtpAuthUri(entry), "otpauth URI")
+                  void onCopy(buildOtpAuthUri(entry), "setup link")
                 },
               },
               {
@@ -231,10 +236,12 @@ function TotpCard({
             type="button"
             disabled={!effectiveLive}
             aria-label={`Copy ${labelWithAccount} code`}
+            aria-describedby={codeId}
             onClick={() => void handleCopyCode("now")}
             className="group/code flex w-full cursor-pointer items-center gap-1.5 py-2 pr-1.5 pl-3 text-left transition-colors hover:bg-control-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset disabled:cursor-default disabled:opacity-(--disabled-opacity)"
           >
             <span
+              id={codeId}
               className={cn(
                 "min-w-0 flex-1 font-medium",
                 invalidSecret
@@ -296,6 +303,7 @@ function TotpCard({
             type="button"
             disabled={!effectiveLive?.nextCode}
             aria-label={`Copy next ${labelWithAccount} code`}
+            aria-describedby={`${codeId}-next`}
             onClick={() => void handleCopyCode("next")}
             className="group/next flex w-full cursor-pointer items-center gap-2 py-1 pr-1.5 pl-3 text-left transition-colors hover:bg-control-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset disabled:cursor-default disabled:opacity-(--disabled-opacity)"
           >
@@ -303,6 +311,7 @@ function TotpCard({
               Next
             </span>
             <span
+              id={`${codeId}-next`}
               className={cn(
                 "min-w-0 flex-1 text-sm leading-5 font-medium transition-colors",
                 invalidSecret
@@ -348,10 +357,10 @@ export function AuthenticatorScreen() {
     "/authenticator",
     searchParams.get("show")
   )
-  const [params, setParams] = useSearchState({ sort: "name" })
   const { payload, upsertTotp, deleteTotps, restoreTotp } = useVault()
-  const { tellConflict, tellFailure, tellDeleted } = useVaultNotices()
+  const { tellFailure, tellDeleted } = useVaultNotices()
   const copySecret = useSecretCopy()
+  const place = useHeldPlace()
 
   const totps = React.useMemo(() => payload?.totps ?? [], [payload])
   const liveCodes = useTotpCodes(totps)
@@ -400,26 +409,18 @@ export function AuthenticatorScreen() {
     if (wantNew) clearSearchParam("new")
   }, [wantNew])
 
-  const sortMode = params.sort === "updated" ? "updated" : "name"
-
   const filtered = React.useMemo(() => {
     const list = searchEntries(totps, filters.q, totpTexts).filter(
       (t) =>
         selectedTags.length === 0 ||
         selectedTags.some((tag) => t.tags.includes(tag))
     )
-    return list.sort((a, b) => {
+    return [...list].sort((a, b) => {
       if (a.id === filters.first) return -1
       if (b.id === filters.first) return 1
-      if (sortMode === "updated") {
-        const cmp = b.updated_at.localeCompare(a.updated_at)
-        if (cmp !== 0) return cmp
-      }
-      const byIssuer = a.issuer.localeCompare(b.issuer)
-      if (byIssuer !== 0) return byIssuer
-      return a.account.localeCompare(b.account)
+      return byWords(a.issuer, b.issuer) || byWords(a.account, b.account)
     })
-  }, [totps, filters.q, filters.first, selectedTags, sortMode])
+  }, [totps, filters.q, filters.first, selectedTags])
 
   const activeFilters =
     (filters.q.trim() ? 1 : 0) + (selectedTags.length > 0 ? 1 : 0)
@@ -428,7 +429,9 @@ export function AuthenticatorScreen() {
     entry.account ? `${entry.issuer} (${entry.account})` : entry.issuer
 
   async function remove(target: TotpEntry) {
+    const toNeighbour = place.hold(target.id)
     const [taken = target] = await deleteTotps([target.id])
+    toNeighbour()
     tellDeleted(nameOf(taken), () => restoreTotp(taken))
   }
 
@@ -468,7 +471,7 @@ export function AuthenticatorScreen() {
         <EmptyState
           icon={ClockIcon}
           title="No one-time codes yet"
-          description="Add the secret key or the otpauth:// URI that a service gives you."
+          description="Add the secret key or the setup link that a service gives you."
           action={
             <Button onClick={openCreate}>
               <PlusIcon data-icon="inline-start" aria-hidden />
@@ -478,16 +481,14 @@ export function AuthenticatorScreen() {
         />
       ) : (
         <CardList
+          // Opened afresh, or by a pick in the palette that stands first: at
+          // page 1 and in the opening order.
+          key={filters.opened}
           label="One-time codes"
           rows={filtered}
           getRowId={(entry) => entry.id}
-          filterKey={JSON.stringify([
-            filters.q,
-            selectedTags,
-            sortMode,
-            filters.first,
-            filters.opened,
-          ])}
+          filterKey={JSON.stringify([filters.q, selectedTags, filters.first])}
+          sorts={SORTS}
           pageSizeKey="vault-authenticator"
           noun="one-time code"
           cols={3}
@@ -537,25 +538,6 @@ export function AuthenticatorScreen() {
                   />
                 </FilterField>
               ) : null}
-
-              {/* The order the page opens with is nobody's choice. */}
-              <FilterField
-                id="totp-sort"
-                label="Sort"
-                active={sortMode !== "name"}
-                onClear={() => setParams({ sort: "name" })}
-              >
-                <SelectField
-                  id="totp-sort"
-                  labelledBy="totp-sort-label"
-                  icon={<ArrowUpDownIcon aria-hidden />}
-                  value={sortMode}
-                  options={SORT_OPTIONS}
-                  onValueChange={(val) =>
-                    setParams({ sort: val === "updated" ? "updated" : "name" })
-                  }
-                />
-              </FilterField>
             </FilterBar>
           }
         />
@@ -569,22 +551,9 @@ export function AuthenticatorScreen() {
         existingTags={rankedTags}
         onOpenChange={setEditorOpen}
         onExited={() => setEditingEntry(null)}
-        onSave={async (data) => {
-          try {
-            await upsertTotp(data)
-          } catch (caught) {
-            tellConflict(caught)
-            throw caught
-          }
-        }}
-        onDelete={async (target) => {
-          try {
-            await remove(target)
-          } catch (caught) {
-            tellConflict(caught)
-            throw caught
-          }
-        }}
+        onSave={upsertTotp}
+        onDelete={remove}
+        focusAfterDelete={place.neighbour}
       />
     </>
   )

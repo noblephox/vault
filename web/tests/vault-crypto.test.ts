@@ -348,22 +348,22 @@ describe("TOTP (RFC 6238 vectors + Base32 + otpauth URI + cache)", () => {
       parseOtpAuthUri(
         "otpauth://user:pass@totp/GitHub:alice?secret=JBSWY3DPEHPK3PXP"
       )
-    ).toThrow(/URI components/i)
+    ).toThrow(/damaged/)
     expect(() =>
       parseOtpAuthUri(
         "otpauth://totp:8080/GitHub:alice?secret=JBSWY3DPEHPK3PXP"
       )
-    ).toThrow(/URI components/i)
+    ).toThrow(/damaged/)
     expect(() =>
       parseOtpAuthUri(
         "otpauth://totp/GitHub:alice?secret=JBSWY3DPEHPK3PXP#frag"
       )
-    ).toThrow(/URI components/i)
+    ).toThrow(/damaged/)
     expect(() =>
       parseOtpAuthUri(
         "otpauth://totp/GitHub:alice%0Abob?secret=JBSWY3DPEHPK3PXP"
       )
-    ).toThrow(/control characters/i)
+    ).toThrow(/damaged/)
     expect(() =>
       parseOtpAuthUri(
         `otpauth://totp/${"A".repeat(257)}:alice?secret=JBSWY3DPEHPK3PXP`

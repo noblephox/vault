@@ -176,39 +176,41 @@ export type ParsedOtpAuth = {
   period: number
 }
 
+const NO_LINK =
+  "This is not a setup link. Copy the whole link, it starts with otpauth://"
+const DAMAGED_LINK = "This setup link is damaged. Copy the whole link again"
+
 /**
- * Parse a standard `otpauth://totp/...` URI into TOTP fields.
+ * Parse a standard `otpauth://totp/...` URI into TOTP fields. What it throws is
+ * shown under the field, where the URI is called a setup link.
  */
 export function parseOtpAuthUri(rawUri: string): ParsedOtpAuth {
   let url: URL
   try {
     url = new URL(rawUri.trim())
   } catch {
-    throw new Error("Invalid otpauth URI format.")
+    throw new Error(NO_LINK)
   }
 
   if (url.protocol !== "otpauth:") {
-    throw new Error("URI must start with otpauth://.")
+    throw new Error(NO_LINK)
   }
   if (url.username || url.password || url.port || url.hash) {
-    throw new Error("Unsupported URI components in otpauth URI.")
+    throw new Error(DAMAGED_LINK)
   }
   const otpType = url.hostname.toLowerCase()
   if (otpType !== "totp") {
-    throw new Error(`Only TOTP URIs are supported (received '${otpType}').`)
+    throw new Error(
+      "This link is for another kind of code. Ask the service for codes that change with time"
+    )
   }
 
   const secretRaw = url.searchParams.get("secret") ?? ""
   const secret = normalizeBase32Secret(secretRaw)
-  const decodedSecret = decodeBase32(secret)
-  try {
-    if (decodedSecret.byteLength < 10) {
-      throw new Error(
-        "TOTP secret must decode to at least 10 bytes (16 Base32 characters)."
-      )
-    }
-  } finally {
-    decodedSecret.fill(0)
+  if (!isValidBase32Secret(secret)) {
+    throw new Error(
+      "The secret key in this link is missing or not complete. Copy the whole link again"
+    )
   }
 
   const rawPath = url.pathname.replace(/^\/+/, "")
@@ -242,20 +244,20 @@ export function parseOtpAuthUri(rawUri: string): ParsedOtpAuth {
       }
     }
   } catch {
-    throw new Error("Invalid URL encoding in otpauth label.")
+    throw new Error(DAMAGED_LINK)
   }
 
   const issuer = (queryIssuer || labelIssuer || "Authenticator").trim()
 
   if (CONTROL_CHARS_RE.test(issuer) || CONTROL_CHARS_RE.test(account)) {
-    throw new Error("TOTP issuer and account must not contain control characters.")
+    throw new Error(DAMAGED_LINK)
   }
   if (
     issuer.length > MAX_LABEL_FIELD_LENGTH ||
     account.length > MAX_LABEL_FIELD_LENGTH
   ) {
     throw new Error(
-      `TOTP issuer and account must be ${MAX_LABEL_FIELD_LENGTH} characters or fewer.`
+      `A name in this link is longer than ${MAX_LABEL_FIELD_LENGTH} characters. Fill in the fields by hand`
     )
   }
 
@@ -263,7 +265,7 @@ export function parseOtpAuthUri(rawUri: string): ParsedOtpAuth {
   const algRaw = (algParam ?? "SHA1").toUpperCase().replace("-", "")
   if (algRaw !== "SHA1" && algRaw !== "SHA256" && algRaw !== "SHA512") {
     throw new Error(
-      `Unsupported TOTP algorithm '${algParam}'. Supported: SHA1, SHA256, SHA512.`
+      "Vault needs a link with SHA-1, SHA-256 or SHA-512. Ask the service for another one"
     )
   }
   const algorithm: TotpAlgorithm = algRaw
@@ -272,7 +274,7 @@ export function parseOtpAuthUri(rawUri: string): ParsedOtpAuth {
   const digitsRaw = digitsParam === null ? 6 : Number(digitsParam)
   if (digitsRaw !== 6 && digitsRaw !== 8) {
     throw new Error(
-      `Unsupported TOTP digits '${digitsParam}'. Only 6 or 8 digits are supported.`
+      "Vault needs a link for 6 or 8 digits. Ask the service for another one"
     )
   }
   const digits: TotpDigits = digitsRaw
@@ -281,7 +283,7 @@ export function parseOtpAuthUri(rawUri: string): ParsedOtpAuth {
   const periodRaw = periodParam === null ? 30 : Number(periodParam)
   if (!Number.isInteger(periodRaw) || periodRaw < 15 || periodRaw > 120) {
     throw new Error(
-      `Unsupported TOTP period '${periodParam}'. Period must be an integer between 15 and 120 seconds.`
+      "Vault needs a link with a period of 15 to 120 seconds. Ask the service for another one"
     )
   }
   const period = periodRaw
