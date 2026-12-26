@@ -359,9 +359,15 @@ describe("Iteration 2: vault-store reliability & session guards", () => {
 })
 
 describe("Iteration 2: TOTP cache generation & preview secret cleanup", () => {
+  beforeEach(() => {
+    // The clock stands still: with each new second the codes are computed again.
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-20T12:00:10Z") })
+  })
+
   afterEach(() => {
     clearTotpCache()
     vi.restoreAllMocks()
+    vi.useRealTimers()
   })
 
   it("does not repopulate TOTP hmacCache when clearTotpCache() runs while WebCrypto is in flight", async () => {
