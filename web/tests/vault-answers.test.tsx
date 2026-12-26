@@ -247,6 +247,100 @@ describe("a passphrase change without an answer (T4, S2)", () => {
   })
 })
 
+describe("a lock while a passphrase change is still open (R3)", () => {
+  /** Locked with the change open; `stored`: the server did it. */
+  const lockedOpen = async (stored: boolean) => {
+    const server = fakeServer()
+    const shown = await show(server, <SettingsScreen />)
+    type("Current passphrase", "master")
+    type("New passphrase", "quiet river stone")
+    type("Confirm new passphrase", "quiet river stone")
+    const { vaultApi } = await import("@/lib/vault-api")
+    const rekey = vi.mocked(vaultApi.rekey)
+    const store = rekey.getMockImplementation()!
+    rekey.mockImplementationOnce(async (sent) => {
+      if (stored) await store(sent)
+      server.down = true
+      throw lost()
+    })
+    await press("Change passphrase")
+    await reads("Not known whether the passphrase changed")
+    return { server, ...shown }
+  }
+
+  it("says that either may be right, then which one is", async () => {
+    const { server, vault, unlock } = await lockedOpen(true)
+    act(() => vault().lockVault())
+    await reads(/Either passphrase may be the right one now\. Try the new one/)
+    server.down = false
+    await act(() =>
+      vault()
+        .unlockVault("master")
+        .then(() => expect.fail("opened"), () => undefined)
+    )
+    await reads("Your passphrase was changed. Unlock with the new one.")
+    expect(page()).not.toMatch(/Either passphrase/)
+    await unlock("quiet river stone")
+    act(() => vault().lockVault())
+    expect(page()).not.toMatch(/passphrase was changed/)
+  })
+
+  it.each([
+    [true, "Your passphrase was changed. Unlock with the new one."],
+    [false, "Your passphrase was not changed. Unlock with the old one."],
+  ])("asks at the lock (stored: %s)", async (stored, words) => {
+    const { server, vault } = await lockedOpen(stored)
+    server.down = false
+    act(() => vault().lockVault())
+    await reads(words)
+  })
+
+  it("does not say so when a third passphrase is in force", async () => {
+    const { server, vault } = await lockedOpen(false)
+    server.down = false
+    server.rekeyElsewhere()
+    act(() => vault().lockVault())
+    await reads("Vault changed somewhere else")
+    expect(page()).not.toMatch(/Either passphrase|the old one/)
+  })
+})
+
+describe("the server is away (N8)", () => {
+  it("speaks of the server, and clears the passphrase of blame", async () => {
+    const server = fakeServer()
+    const { vault } = await show(server, <p>open</p>)
+    act(() => vault().lockVault())
+    const { vaultApi } = await import("@/lib/vault-api")
+    const { ApiError } = await import("@/lib/api")
+    vi.mocked(vaultApi.status).mockRejectedValue(
+      new ApiError(502, "The backend is unreachable.")
+    )
+    type("Passphrase", "master")
+    fireEvent.submit(screen.getByLabelText("Passphrase").closest("form")!)
+    await reads("The server does not answer, so your passphrase was not checked.")
+    await act(() => vault().refreshStatus())
+    expect(vault().statusError).toBe(
+      "The server does not answer as it should. Try again in a moment."
+    )
+    expect(page()).not.toMatch(/backend/i)
+  })
+
+  it("does the same where a question shows the reason itself", async () => {
+    const server = fakeServer({ credentials: [AIRLINE] })
+    await show(server, <CredentialsScreen />)
+    const { vaultApi } = await import("@/lib/vault-api")
+    const { ApiError } = await import("@/lib/api")
+    vi.mocked(vaultApi.update).mockRejectedValue(
+      new ApiError(502, "The backend is unreachable.")
+    )
+    await menu("Airline", "Delete")
+    const ask = screen.queryByRole("alertdialog")
+    if (ask) await press("Delete")
+    await reads(/The server had a problem, so this was not saved\./)
+    expect(page()).not.toMatch(/backend/i)
+  })
+})
+
 describe("a change nobody could tell about", () => {
   it("is asked about until the server tells", async () => {
     const server = fakeServer()

@@ -52,6 +52,7 @@ import {
 } from "@/lib/crypto/passphrase-forms"
 import { bytes } from "@/lib/format"
 import { cn } from "@/lib/utils"
+import { VaultExistsError } from "@/lib/vault-answers"
 import { describeVaultError, useVault } from "@/lib/vault-store"
 
 import { LockNotice } from "./lock-notice"
@@ -74,8 +75,8 @@ export function VaultGate() {
     initializeVault,
     unlockVault,
   } = useVault()
-  // Somebody else created the vault while this form stood open.
-  const [createdElsewhere, setCreatedElsewhere] = React.useState(false)
+  // There was a vault already when this page wanted to create one.
+  const [exists, setExists] = React.useState<Exists | null>(null)
 
   return (
     <GateShell
@@ -104,8 +105,8 @@ export function VaultGate() {
       ) : status && !status.initialized ? (
         <InitVaultForm
           onInit={initializeVault}
-          onExists={async () => {
-            setCreatedElsewhere(true)
+          onExists={async (by) => {
+            setExists(by)
             await refreshStatus()
           }}
         />
@@ -113,7 +114,7 @@ export function VaultGate() {
         <UnlockVaultForm
           version={status.version}
           blobBytes={status.blob_bytes}
-          createdElsewhere={createdElsewhere}
+          exists={exists}
           statusLoading={statusLoading}
           statusError={statusError}
           onUnlock={(passphrase) =>
@@ -142,6 +143,16 @@ export function VaultGate() {
   )
 }
 
+/** Who created it: somebody else, or an earlier try of this page. */
+type Exists = "elsewhere" | "earlier"
+
+const EXISTS: Record<Exists, string> = {
+  elsewhere:
+    "It was created elsewhere a moment ago. The passphrase you just typed was not used.",
+  earlier:
+    "Your earlier try did create it. Unlock it with the passphrase you typed then.",
+}
+
 function InitVaultForm({
   onInit,
   onExists,
@@ -150,7 +161,7 @@ function InitVaultForm({
     passphrase: string,
     params: ReturnType<typeof getKdfPreset>["params"]
   ) => Promise<{ durationMs: number }>
-  onExists: () => Promise<void>
+  onExists: (by: Exists) => Promise<void>
 }) {
   const id = React.useId()
   const [passphrase, setPassphrase] = React.useState("")
@@ -158,7 +169,10 @@ function InitVaultForm({
   const [showPass, setShowPass] = React.useState(false)
   const [presetId, setPresetId] = React.useState<KdfPresetId>(DEFAULT_KDF_PRESET)
   const [busy, setBusy] = React.useState(false)
-  const [error, setError] = React.useState<string | null>(null)
+  const [error, setError] = React.useState<{
+    title: string
+    text: string
+  } | null>(null)
   const [passError, setPassError] = React.useState<string | null>(null)
   const [confirmError, setConfirmError] = React.useState<string | null>(null)
 
@@ -197,14 +211,17 @@ function InitVaultForm({
       await onInit(joinLetters(passphrase), preset.params)
     } catch (caught) {
       if (caught instanceof ApiError && caught.status === 409) {
-        await onExists()
-        if (mountedRef.current) {
-          setError(describeVaultError(caught))
-        }
-        return
+        const mine = caught instanceof VaultExistsError && caught.mine
+        await onExists(mine ? "earlier" : "elsewhere")
       }
       if (mountedRef.current) {
-        setError(describeVaultError(caught))
+        const unknown = caught instanceof ApiError && caught.outcomeUnknown
+        setError({
+          title: unknown
+            ? "Not known whether the vault was created"
+            : "Could not create the vault",
+          text: describeVaultError(caught),
+        })
       }
     } finally {
       if (mountedRef.current) {
@@ -227,8 +244,8 @@ function InitVaultForm({
           {error ? (
             <Alert variant="destructive">
               <AlertCircleIcon aria-hidden />
-              <AlertTitle>Could not create the vault</AlertTitle>
-              <AlertDescription>{error}</AlertDescription>
+              <AlertTitle>{error.title}</AlertTitle>
+              <AlertDescription>{error.text}</AlertDescription>
             </Alert>
           ) : null}
 
@@ -318,7 +335,7 @@ function InitVaultForm({
 function UnlockVaultForm({
   version,
   blobBytes,
-  createdElsewhere,
+  exists,
   statusLoading,
   statusError,
   onUnlock,
@@ -326,7 +343,7 @@ function UnlockVaultForm({
 }: {
   version: number
   blobBytes: number
-  createdElsewhere: boolean
+  exists: Exists | null
   statusLoading: boolean
   statusError: string | null
   onUnlock: (passphrase: string) => Promise<{ durationMs: number }>
@@ -455,14 +472,11 @@ function UnlockVaultForm({
       </CardHeader>
       <CardContent>
         <form method="dialog" onSubmit={handleSubmit} noValidate className="grid gap-4">
-          {createdElsewhere ? (
+          {exists ? (
             <Alert variant="info">
               <InfoIcon aria-hidden />
               <AlertTitle>This vault already exists</AlertTitle>
-              <AlertDescription>
-                It was created elsewhere a moment ago. The passphrase you just
-                typed was not used.
-              </AlertDescription>
+              <AlertDescription>{EXISTS[exists]}</AlertDescription>
             </Alert>
           ) : (
             <LockNotice />

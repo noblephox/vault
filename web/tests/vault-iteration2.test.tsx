@@ -163,7 +163,9 @@ describe("Iteration 2: vault-store reliability & session guards", () => {
     await act(async () => {
       await getCtx().refreshStatus()
     })
-    expect(screen.getByTestId("error").textContent).toMatch(/backend/i)
+    expect(screen.getByTestId("error").textContent).toBe(
+      "The server does not answer as it should. Try again in a moment."
+    )
 
     const nextReq = deferred<VaultStatusResponse>()
     statusSpy.mockReturnValueOnce(nextReq.promise)
@@ -175,7 +177,9 @@ describe("Iteration 2: vault-store reliability & session guards", () => {
 
     // While retry is in flight, statusLoading is true AND statusError stays mounted!
     expect(screen.getByTestId("loading").textContent).toBe("true")
-    expect(screen.getByTestId("error").textContent).toMatch(/backend/i)
+    expect(screen.getByTestId("error").textContent).toBe(
+      "The server does not answer as it should. Try again in a moment."
+    )
 
     await act(async () => {
       nextReq.resolve({ initialized: false })
@@ -569,15 +573,15 @@ describe("Iteration 2: clipboard clear race, unfocused success & keydown retry",
     expect(writeText).toHaveBeenCalledTimes(1)
 
     // User copies unrelated text while blank is still in flight.
-    document.dispatchEvent(new Event("copy"))
-
-    // Stale blank rejects late -> must NOT attach deferred listeners or retry on focus!
-    pendingBlank.reject(new Error("Stale failure"))
     const elsewhere = document.body.appendChild(document.createElement("p"))
     elsewhere.textContent = "unrelated"
     document.getSelection()!.selectAllChildren(elsewhere)
-    await Promise.resolve()
+    document.dispatchEvent(new Event("copy"))
     elsewhere.remove()
+
+    // Stale blank rejects late -> must NOT attach deferred listeners or retry on focus!
+    pendingBlank.reject(new Error("Stale failure"))
+    await Promise.resolve()
     await Promise.resolve()
 
     window.dispatchEvent(new Event("focus"))

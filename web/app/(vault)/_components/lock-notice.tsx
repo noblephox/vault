@@ -10,6 +10,11 @@ const LOST: Record<Exclude<LostWork, null>, string> = {
   refused: "Your last change was not saved.",
   unsure:
     "Your last change may not have been saved. Check it after you unlock.",
+  "rekey-unsure":
+    "Your passphrase change got no answer. Either passphrase may be the right one now. Try the new one first, then the old one.",
+  "rekey-done": "Your passphrase was changed. Unlock with the new one.",
+  "rekey-not-done":
+    "Your passphrase was not changed. Unlock with the old one.",
 }
 
 /**

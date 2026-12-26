@@ -173,6 +173,19 @@ export function fakeServer(start: Partial<VaultPayload> = {}) {
     gate_seed: bytes32((seeds += 1)),
     expires_at: AT,
   }))
+  vi.spyOn(vaultApi, "initVault").mockImplementation((sent) =>
+    reach("init", () => {
+      if (server.initialized)
+        throw new ApiError(409, "Vault is already initialized.")
+      server.initialized = true
+      server.version = 1
+      server.salt = sent.kdf_salt
+      server.seed = sent.gate_seed
+      server.proof = sent.gate_proof
+      server.blob = sent.encrypted_blob
+      return { ...stored(), created_at: AT }
+    })
+  )
   vi.spyOn(vaultApi, "unlock").mockImplementation((proof) =>
     reach("unlock", () => {
       check(proof)

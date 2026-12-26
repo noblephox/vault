@@ -1,7 +1,7 @@
 "use client"
 
 import { ErrorState } from "@/components/kit/states"
-import { describeError } from "@/lib/api"
+import { describeVaultError } from "@/lib/vault-store"
 
 export default function VaultError({
   error,
@@ -13,7 +13,7 @@ export default function VaultError({
   return (
     <ErrorState
       title="Something went wrong"
-      message={describeError(error)}
+      message={describeVaultError(error)}
       reference={error.digest}
       onRetry={reset}
     />

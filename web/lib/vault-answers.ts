@@ -71,6 +71,56 @@ export class VaultConflictError extends ApiError {
   }
 }
 
+/** There is a vault already: `mine` when an earlier try of this page made it. */
+export class VaultExistsError extends ApiError {
+  constructor(readonly mine: boolean) {
+    super(409, "There is a vault already.")
+  }
+}
+
+/** The connection broke, and the server says that there is no vault. */
+export const createNotDone = () =>
+  new VaultClientError(
+    "The connection broke before the vault was created. Try again."
+  )
+
+/** No answer, and the server cannot be asked either. */
+export const createUnknown = () =>
+  new ApiError(
+    0,
+    "The server did not answer. Try again in a moment with the same passphrase.",
+    undefined,
+    true
+  )
+
+export const resetNotDone = () =>
+  new VaultClientError(
+    "The connection broke before the vault was reset. Try again."
+  )
+export const resetUnknown = () =>
+  new ApiError(
+    0,
+    "The server did not answer, so it is not known whether the vault was reset. Check your connection, then try again.",
+    undefined,
+    true
+  )
+
+/** For every fault of the server that says nothing a person can use. */
+export const SERVER_AWAY =
+  "The server does not answer as it should. Try again in a moment."
+
+/** The passphrase was not the reason, so nobody goes looking for another one. */
+export const notChecked = () =>
+  new VaultClientError(
+    "The server does not answer, so your passphrase was not checked. Try again in a moment."
+  )
+
+/** The server says that it failed, and that nothing was stored. */
+export const serverFailed = () =>
+  new VaultClientError(
+    "The server had a problem, so this was not saved. Try again in a moment."
+  )
+
 /** The connection broke, and the server says that nothing was stored. */
 export const notStored = () =>
   new VaultClientError(
