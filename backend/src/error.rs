@@ -180,3 +180,18 @@ impl From<rusqlite::Error> for ApiError {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use http_body_util::BodyExt;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn an_internal_error_keeps_its_cause_out_of_the_answer() {
+        let answer = ApiError::Internal("no such table: vault_state".to_string()).into_response();
+        assert_eq!(answer.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let body = answer.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(&body[..], br#"{"detail":"Internal server error."}"#);
+    }
+}

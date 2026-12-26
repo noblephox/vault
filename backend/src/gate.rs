@@ -242,6 +242,35 @@ mod tests {
     }
 
     #[test]
+    fn kdf_settings_outside_the_bounds_are_refused() {
+        let accepts = |memory_kib, iterations, parallelism| {
+            KdfParams {
+                algorithm: "argon2id".to_string(),
+                memory_kib,
+                iterations,
+                parallelism,
+            }
+            .validate()
+            .is_ok()
+        };
+        // 32 MiB is a security invariant; the numbers are written out so that a changed
+        // constant fails here.
+        for (memory, passes, lanes) in [(32_768, 2, 1), (524_288, 32, 4)] {
+            assert!(accepts(memory, passes, lanes));
+        }
+        for (memory, passes, lanes) in [
+            (32_767, 2, 1),
+            (524_289, 2, 1),
+            (32_768, 1, 1),
+            (32_768, 33, 1),
+            (32_768, 2, 0),
+            (32_768, 2, 5),
+        ] {
+            assert!(!accepts(memory, passes, lanes), "{memory} {passes} {lanes}");
+        }
+    }
+
+    #[test]
     fn encrypted_blob_rejects_oversized_pre_decode() {
         let oversized = "A".repeat(2000);
         assert!(matches!(

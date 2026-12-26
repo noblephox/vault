@@ -288,6 +288,21 @@ mod tests {
     use tempfile::TempDir;
     use tower::ServiceExt;
 
+    /// A body of which nothing ever arrives.
+    struct Never;
+
+    impl axum::body::HttpBody for Never {
+        type Data = axum::body::Bytes;
+        type Error = std::convert::Infallible;
+
+        fn poll_frame(
+            self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Option<Result<hyper::body::Frame<Self::Data>, Self::Error>>> {
+            std::task::Poll::Pending
+        }
+    }
+
     fn test_app(rate_limit: bool, api_token: Option<&str>) -> (Router, TempDir) {
         let dir = TempDir::new().expect("tempdir");
         let db_path = dir.path().join("vault.db");
@@ -536,6 +551,22 @@ mod tests {
         let (st, after) = send_json(&app, "GET", "/v1/vault/status", None, None).await;
         assert_eq!(st, StatusCode::OK);
         assert_eq!(after["initialized"], false);
+    }
+
+    // The clock is paused: it jumps ahead when everything waits.
+    #[tokio::test(start_paused = true)]
+    async fn a_body_that_never_comes_ends_in_a_timeout() {
+        let (app, _dir) = test_app(true, None);
+        let req = Request::builder()
+            .method("POST")
+            .uri("/v1/vault/unlock")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::new(Never))
+            .unwrap();
+        let begin = tokio::time::Instant::now();
+        let res = app.oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::REQUEST_TIMEOUT);
+        assert!(begin.elapsed() < Duration::from_secs(60));
     }
 
     #[tokio::test]

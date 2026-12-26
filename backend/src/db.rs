@@ -1212,8 +1212,73 @@ pub(crate) mod tests {
         drop(db);
         let db = reopen(&path, 3);
         assert!(wait_of(db.unlock(&proof(1)).map(drop)) <= 5);
-        end_wait(&db);
-        assert_eq!(wait_of(db.unlock(&proof(7)).map(drop)), 15);
+        for wait in [15, 30, 60, 300, 300] {
+            end_wait(&db);
+            assert_eq!(wait_of(db.unlock(&proof(7)).map(drop)), wait);
+        }
+    }
+
+    #[test]
+    fn a_commit_waits_for_the_disk() {
+        let (db, _path, _dir) = open(3);
+        let conn = db.conn.lock().unwrap();
+        let level: i64 = conn
+            .query_row("PRAGMA synchronous", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(
+            level, 2,
+            "FULL: a save that was confirmed outlives a power cut"
+        );
+    }
+
+    #[test]
+    fn status_tells_what_the_browser_needs_to_make_the_key_again() {
+        let (db, _path, _dir) = open(3);
+        let seed = db.issue_challenge().unwrap().gate_seed;
+        db.init_vault(&seed, &proof(1), &proof(9), &kdf(), &blob(1))
+            .unwrap();
+        let unlocked = db.unlock(&proof(1)).unwrap();
+        let status = db.status().unwrap();
+        for (salt, params, gate_seed) in [
+            (unlocked.kdf_salt, unlocked.kdf_params, unlocked.gate_seed),
+            (
+                status.kdf_salt.unwrap(),
+                status.kdf_params.unwrap(),
+                status.gate_seed.unwrap(),
+            ),
+        ] {
+            assert_eq!((salt, params, gate_seed), (proof(9), kdf(), seed.clone()));
+        }
+    }
+
+    #[test]
+    fn a_reset_needs_the_word_and_a_new_vault_needs_an_empty_place() {
+        let (db, _path, _dir) = open(3);
+        create_vault(&db);
+        for word in ["", "reset_vault", "RESET"] {
+            let refused = db.reset_vault(&proof(1), word);
+            assert!(matches!(refused, Err(ApiError::BadRequest(_))), "{word}");
+        }
+        let seed = db.issue_challenge().unwrap().gate_seed;
+        let refused = db.init_vault(&seed, &proof(2), &proof(9), &kdf(), &blob(2));
+        assert!(matches!(refused, Err(ApiError::Conflict(_))));
+        assert_eq!(db.unlock(&proof(1)).unwrap().encrypted_blob, blob(1));
+    }
+
+    #[test]
+    fn a_snapshot_is_the_one_that_was_asked_for() {
+        let (db, _path, _dir) = open(2);
+        create_vault(&db);
+        for v in 1..=3 {
+            db.update_blob(&proof(1), v, &blob(v as u8 + 1)).unwrap();
+        }
+        for id in [2, 3] {
+            let snapshot = db.fetch_revision(id, &proof(1)).unwrap();
+            assert_eq!((snapshot.id, snapshot.encrypted_blob), (id, blob(id as u8)));
+        }
+        // The first one is no longer kept, and no other one stands in for it.
+        let gone = db.fetch_revision(1, &proof(1));
+        assert!(matches!(gone, Err(ApiError::NotFound(_))));
     }
 
     #[test]
@@ -1288,6 +1353,8 @@ pub(crate) mod tests {
         std::fs::rename(&away, &path).unwrap();
         db.health_check().unwrap();
         db.update_blob(&proof(1), 1, &blob(2)).unwrap();
+        sql(&db, "DROP TABLE vault_state");
+        assert!(db.health_check().is_err());
     }
 
     #[test]
@@ -1305,6 +1372,14 @@ pub(crate) mod tests {
         let refused = rekey(&db, 1, 1, &seed);
         assert!(matches!(refused, Err(ApiError::BadRequest(_))));
         assert_eq!(db.unlock(&proof(1)).unwrap().version, 1);
+
+        // A seed is good for one passphrase, and so are those handed out before it.
+        let seeds = [(); 2].map(|()| db.issue_challenge().unwrap().gate_seed);
+        rekey(&db, 1, 1, &seeds[0]).unwrap();
+        for seed in &seeds {
+            let refused = rekey(&db, 3, 2, seed);
+            assert!(matches!(refused, Err(ApiError::BadRequest(_))));
+        }
     }
 
     #[test]
@@ -1347,6 +1422,17 @@ pub(crate) mod tests {
         db.checkpoint_truncate();
         drop(db);
         assert_eq!(wal_len(&path), 0);
+    }
+
+    #[test]
+    fn old_ciphertext_that_a_killed_server_left_in_the_wal_file_is_wiped_by_the_next() {
+        let (db, path, _dir) = open(0);
+        create_vault(&db);
+        db.update_blob(&proof(1), 1, &blob(2)).unwrap();
+        drop(db);
+        assert!(pieces_on_disk(&path, &blob(1)) > 200);
+        reopen(&path, 0).health_check().unwrap();
+        assert_eq!(pieces_on_disk(&path, &blob(1)), 0);
     }
 
     /// How many pieces of `text` can be found in the database's files.

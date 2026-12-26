@@ -80,7 +80,7 @@ mod tests {
         client.write_all(HALF_A_HEADER.as_bytes()).await.unwrap();
         let begin = Instant::now();
         let _ = client.read_to_end(&mut Vec::new()).await;
-        assert!(begin.elapsed() < HEADER_TIMEOUT + Duration::from_secs(1));
+        assert!(begin.elapsed() < Duration::from_secs(15));
     }
 
     #[tokio::test(start_paused = true)]
@@ -92,7 +92,8 @@ mod tests {
             stop.send(()).unwrap();
             let begin = Instant::now();
             server.await.unwrap();
-            assert!(begin.elapsed() < STOP_LIMIT + Duration::from_secs(1));
+            // Docker kills after 10 s, and the WAL file is still to be emptied.
+            assert!(begin.elapsed() < Duration::from_secs(6));
         }
     }
 
@@ -103,6 +104,7 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(100)).await;
         stop.send(()).unwrap();
         tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(!server.is_finished());
         client.write_all(b" done").await.unwrap();
         let mut answer = String::new();
         client.read_to_string(&mut answer).await.unwrap();

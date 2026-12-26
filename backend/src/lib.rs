@@ -383,7 +383,7 @@ mod security_tests {
     fn sqlite_files_and_newly_created_dir_have_restricted_permissions() {
         use std::os::unix::fs::PermissionsExt;
 
-        let (_app, db, db_path, _dir) = make_app(false, None, 1024 * 1024);
+        let (app, db, db_path, _dir) = make_app(false, None, 1024 * 1024);
         let parent_mode = std::fs::metadata(db_path.parent().unwrap())
             .unwrap()
             .permissions()
@@ -394,6 +394,14 @@ mod security_tests {
         let db_mode = std::fs::metadata(&db_path).unwrap().permissions().mode() & 0o777;
         assert_eq!(db_mode, 0o600);
 
-        db.checkpoint_truncate();
+        // The files beside it hold the same data. Those that are there already are put right.
+        drop((app, db));
+        let wal = db_path.with_extension("db-wal");
+        std::fs::set_permissions(&wal, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let _db = VaultDb::open(&db_path, 1024 * 1024, 3, 600, false).unwrap();
+        for file in [wal, db_path.with_extension("db-shm")] {
+            let mode = file.metadata().unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "{}", file.display());
+        }
     }
 }

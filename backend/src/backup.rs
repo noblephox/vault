@@ -308,7 +308,7 @@ impl Drop for NewFile {
 mod tests {
     use super::*;
     use crate::db::VaultDb;
-    use crate::db::tests::{blob, create_vault, open, proof, wal_len};
+    use crate::db::tests::{blob, create_vault, open, pieces_on_disk, proof, wal_len};
     use crate::error::ApiError;
 
     #[cfg(unix)]
@@ -330,7 +330,9 @@ mod tests {
         assert_eq!(std::fs::read(&file).unwrap(), first);
 
         // The running server serves the restored vault, and so does the next one.
+        assert!(pieces_on_disk(&path, &blob(3)) > 200);
         restore(&path, &file).unwrap();
+        assert_eq!(pieces_on_disk(&path, &blob(3)), 0);
         let after_restart = VaultDb::open(&path, 1024 * 1024, 3, 600, true).unwrap();
         for db in [&db, &after_restart] {
             let vault = db.unlock(&proof(1)).unwrap();
@@ -347,6 +349,28 @@ mod tests {
         assert!(wal_len(&path) > 0);
         backup(&path, &dir.path().join("backup.db")).unwrap();
         assert_eq!(wal_len(&path), 0);
+    }
+
+    #[test]
+    fn only_the_working_files_of_a_killed_backup_or_restore_are_removed() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("vault.db");
+        let left = working_file(&path);
+        let others = [
+            "vault.db",
+            "vault.db-wal",
+            "vault-2026.db",
+            "other.db.copying-1",
+        ];
+        for name in others {
+            std::fs::write(dir.path().join(name), "x").unwrap();
+        }
+        for suffix in ["", "-wal"] {
+            std::fs::write(with_suffix(&left, suffix), "x").unwrap();
+        }
+        remove_leftovers(&path);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), others.len());
+        assert!(!left.exists());
     }
 
     #[test]
@@ -379,12 +403,11 @@ mod tests {
         }
     }
 
-    /// The backup `file` with one other letter in the middle of `vault`.
-    fn damaged(file: &[u8], vault: &str) -> Vec<u8> {
-        let piece = &vault.as_bytes()[2000..2040];
+    /// The backup `file` with one other letter in the first place that holds `text`.
+    fn damaged(file: &[u8], text: &str) -> Vec<u8> {
         let mut file = file.to_vec();
-        let at = file.windows(40).position(|w| w == piece).unwrap();
-        file[at] ^= 1;
+        let at = file.windows(40).position(|w| w == &text.as_bytes()[..40]);
+        file[at.unwrap() + 20] ^= 1;
         file
     }
 
@@ -392,6 +415,7 @@ mod tests {
     fn a_backup_without_a_checksum_is_restored_and_says_that_it_was_not_checked() {
         let (db, path, dir) = open(3);
         create_vault(&db);
+        let seed = db.issue_challenge().unwrap().gate_seed;
         let file = dir.path().join("backup.db");
         backup(&path, &file).unwrap();
         assert!(!restore(&path, &file).unwrap().contains("no checksum"));
@@ -402,10 +426,8 @@ mod tests {
         assert!(restore(&path, &file).unwrap().contains("no checksum"));
         assert_eq!(db.unlock(&proof(1)).unwrap().encrypted_blob, blob(1));
 
-        // What SQLite itself can tell still counts: here a wrong number of free pages.
-        let mut bad = old.to_vec();
-        bad[39] = 7;
-        std::fs::write(&file, bad).unwrap();
+        // What SQLite itself can tell still counts: here a row that differs from its index.
+        std::fs::write(&file, damaged(old, &seed)).unwrap();
         assert!(restore(&path, &file).is_err());
     }
 
