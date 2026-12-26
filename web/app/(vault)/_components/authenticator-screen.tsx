@@ -20,13 +20,6 @@ import { RowMenu } from "@/components/kit/row-menu"
 import { SearchInput } from "@/components/kit/search-input"
 import { EmptyState, NoMatches } from "@/components/kit/states"
 import { Button } from "@/components/ui/button"
-import {
-  Card,
-  CardAction,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
 import { clearSearchParam } from "@/hooks/use-search-state"
 import {
   type TotpAlgorithm,
@@ -41,9 +34,7 @@ import { type LiveTotpCode, useTotpCodes } from "@/lib/use-totp-codes"
 import { cn } from "@/lib/utils"
 import { useVault } from "@/lib/vault-store"
 
-import { CopyStateIcon } from "./copy-state-icon"
-import { EntryFooter } from "./entry-footer"
-import { EntryIcon } from "./entry-icon"
+import { ENTRY_HALF, EntryCard, EntryLine, HalfCopyIcon } from "./entry-card"
 import { TotpEditorDialog } from "./totp-dialog"
 import { useHeldPlace } from "./use-held-place"
 import { useVaultNotices } from "./use-vault-notices"
@@ -108,12 +99,11 @@ function TotpCard({
     : 0
   const isDanger = Boolean(effectiveLive) && remaining <= 3
   const isWarn = Boolean(effectiveLive) && !isDanger && remaining <= 5
-  const isNextSoon = Boolean(effectiveLive?.nextCode) && remaining <= 10
   const barFillClass = isDanger
-    ? "bg-chart-danger"
+    ? "bg-danger-label dark:bg-chart-danger"
     : isWarn
-      ? "bg-chart-warn"
-      : "bg-chart-value"
+      ? "bg-warn-label dark:bg-chart-warn"
+      : "bg-chart-2"
   const timerToneClass = isDanger
     ? "text-danger-label"
     : isWarn
@@ -123,7 +113,7 @@ function TotpCard({
     ? `${entry.issuer} (${entry.account})`
     : entry.issuer
 
-  // Non-default RFC 6238 parameters moved to footer so headers never crush.
+  // Only what is not usual: SHA-1, 6 digits, 30 seconds go without saying.
   const paramsLabel = [
     entry.algorithm !== "SHA1" ? formatAlgorithm(entry.algorithm) : null,
     entry.digits !== 6 ? `${entry.digits} digits` : null,
@@ -180,174 +170,158 @@ function TotpCard({
   }
 
   return (
-    <Card className="min-w-0" data-entry={entry.id}>
-      <CardHeader>
-        <div className="flex min-w-0 items-center gap-3">
-          <EntryIcon name={entry.issuer} />
-          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <CardTitle as="h2" className="min-w-0">
-              <CutText className="block">{entry.issuer}</CutText>
-            </CardTitle>
-            <div className="min-w-0 text-xs leading-4 text-muted-foreground">
-              <CutText
-                className="block"
-                translate={entry.account ? "no" : undefined}
-              >
-                {entry.account || "Single account"}
-              </CutText>
-            </div>
-          </div>
-        </div>
-        <CardAction className="-mr-1.5">
-          <RowMenu
-            size="icon"
-            label={`Actions for ${labelWithAccount}`}
-            items={[
-              {
-                label: "Edit",
-                icon: PencilIcon,
-                onSelect: () => onEdit(entry),
+    <EntryCard
+      id={entry.id}
+      name={entry.issuer}
+      facts={[
+        <CutText
+          key="account"
+          className="block"
+          translate={entry.account ? "no" : undefined}
+        >
+          {entry.account || "Single account"}
+        </CutText>,
+      ]}
+      actions={
+        <RowMenu
+          size="icon"
+          label={`Actions for ${labelWithAccount}`}
+          items={[
+            {
+              label: "Edit",
+              icon: PencilIcon,
+              onSelect: () => onEdit(entry),
+            },
+            {
+              label: "Copy setup link",
+              icon: CopyIcon,
+              disabled: invalidSecret,
+              hint: invalidSecret ? "Invalid secret key" : undefined,
+              onSelect: () => {
+                void onCopy(buildOtpAuthUri(entry), "setup link")
               },
-              {
-                label: "Copy setup link",
-                icon: CopyIcon,
-                disabled: invalidSecret,
-                hint: invalidSecret ? "Invalid secret key" : undefined,
-                onSelect: () => {
-                  void onCopy(buildOtpAuthUri(entry), "setup link")
-                },
-              },
-              {
-                label: "Delete",
-                icon: Trash2Icon,
-                destructive: "dialog",
-                onSelect: () => onDelete(entry),
-              },
-            ]}
+            },
+            {
+              label: "Delete",
+              icon: Trash2Icon,
+              destructive: "dialog",
+              onSelect: () => onDelete(entry),
+            },
+          ]}
+        />
+      }
+      status={
+        copiedTarget === "now"
+          ? `Copied ${labelWithAccount} code`
+          : copiedTarget === "next"
+            ? `Copied next ${labelWithAccount} code`
+            : ""
+      }
+      line={
+        <EntryLine
+          name={labelWithAccount}
+          updated={entry.updated_at}
+          params={paramsLabel}
+          tags={entry.tags}
+          notes={entry.notes}
+        />
+      }
+      rule={
+        <div
+          role="meter"
+          data-slot="progress-track"
+          aria-label={`${labelWithAccount} code expiry`}
+          aria-valuemin={0}
+          aria-valuemax={entry.period}
+          aria-valuenow={effectiveLive ? remaining : 0}
+          aria-valuetext={
+            effectiveLive
+              ? `${remaining}s remaining of ${entry.period}s`
+              : invalidSecret
+                ? "Invalid secret key"
+                : "Calculating code"
+          }
+          className="h-0.5 w-full overflow-hidden bg-track"
+        >
+          <div
+            className={cn(
+              "h-full motion-reduce:transition-none",
+              !effectiveLive || effectiveLive.justRolled
+                ? "transition-none"
+                : "transition-[width,background-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]",
+              barFillClass
+            )}
+            style={{ width: `${pctRemaining}%` }}
           />
-        </CardAction>
-      </CardHeader>
-
-      <CardContent className="flex flex-1 flex-col gap-2">
-        {/* Well sits on the card's left/right --card-spacing rails, matching
-            the leading icon's left inset. */}
-        <div className="grid overflow-clip rounded-lg border border-border bg-control-readonly">
+        </div>
+      }
+    >
+      {invalidSecret ? (
+        <>
+          <span className="flex min-w-0 items-center px-(--card-spacing) text-sm font-medium text-danger-label">
+            Invalid secret key
+          </span>
+          <span className="flex min-w-0 items-center px-(--card-spacing) text-sm text-muted-foreground">
+            Edit it to fix
+          </span>
+        </>
+      ) : (
+        <>
           <button
             type="button"
             disabled={!effectiveLive}
             aria-label={`Copy ${labelWithAccount} code`}
             aria-describedby={codeId}
             onClick={() => void handleCopyCode("now")}
-            className="group/code flex w-full cursor-pointer items-center gap-1.5 py-2 pr-1.5 pl-3 text-left transition-colors hover:bg-control-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset disabled:cursor-default disabled:opacity-(--disabled-opacity)"
+            className={ENTRY_HALF}
           >
             <span
               id={codeId}
               className={cn(
-                "min-w-0 flex-1 font-medium",
-                invalidSecret
-                  ? "text-sm leading-8 text-danger-fg"
-                  : // Mono by its family, not `font-mono`: in a card the kit
-                    // sizes that class for identifiers (13px).
-                    "[font-family:var(--font-mono)] text-2xl text-foreground slashed-zero"
+                // Mono by its family, not `font-mono`: in a card the kit sizes
+                // that class for identifiers (13px).
+                "[font-family:var(--font-mono)] text-2xl font-medium text-foreground slashed-zero",
+                isEightDigits && "text-xl @min-[22rem]/foot:text-2xl"
               )}
             >
-              {invalidSecret
-                ? "Invalid secret key"
-                : renderSplitCode(effectiveLive?.formatted, "gap-2")}
+              {renderSplitCode(effectiveLive?.formatted, "gap-2")}
             </span>
-            {!invalidSecret ? (
-              <span
-                className={cn(
-                  "shrink-0 text-xs font-medium tabular-nums transition-colors duration-200",
-                  timerToneClass
-                )}
-              >
-                {effectiveLive ? `${remaining}s` : "--"}
-              </span>
-            ) : null}
-            <span className="flex size-7 shrink-0 items-center justify-center text-muted-foreground transition-colors group-hover/code:text-foreground">
-              <CopyStateIcon copied={copiedTarget === "now"} />
-            </span>
+            <HalfCopyIcon copied={copiedTarget === "now"} />
           </button>
-
-          {/* The countdown doubles as the divider under the code it times. */}
-          <div
-            role="meter"
-            data-slot="progress-track"
-            aria-label={`${labelWithAccount} code expiry`}
-            aria-valuemin={0}
-            aria-valuemax={entry.period}
-            aria-valuenow={effectiveLive ? remaining : 0}
-            aria-valuetext={
-              effectiveLive
-                ? `${remaining}s remaining of ${entry.period}s`
-                : invalidSecret
-                  ? "Invalid secret key"
-                  : "Calculating code"
-            }
-            className="h-0.5 w-full overflow-hidden bg-track"
-          >
-            <div
-              className={cn(
-                "h-full motion-reduce:transition-none",
-                !effectiveLive || effectiveLive.justRolled
-                  ? "transition-none"
-                  : "transition-[width,background-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]",
-                barFillClass
-              )}
-              style={{ width: `${pctRemaining}%` }}
-            />
-          </div>
-
           <button
             type="button"
             disabled={!effectiveLive?.nextCode}
             aria-label={`Copy next ${labelWithAccount} code`}
             aria-describedby={`${codeId}-next`}
             onClick={() => void handleCopyCode("next")}
-            className="group/next flex w-full cursor-pointer items-center gap-2 py-1 pr-1.5 pl-3 text-left transition-colors hover:bg-control-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset disabled:cursor-default disabled:opacity-(--disabled-opacity)"
+            className={cn(ENTRY_HALF, "justify-between")}
           >
-            <span className="text-xs leading-4 text-muted-foreground">
-              Next
+            <span className="min-w-0 text-muted-foreground">
+              <span className="block text-xs leading-4">
+                Next in{" "}
+                <span
+                  className={cn(
+                    "font-medium tabular-nums transition-colors duration-200",
+                    timerToneClass
+                  )}
+                >
+                  {effectiveLive ? `${remaining}s` : "--"}
+                </span>
+              </span>
+              <span
+                id={`${codeId}-next`}
+                className="block font-mono text-sm leading-5 font-medium"
+              >
+                {renderSplitCode(effectiveLive?.nextFormatted, "gap-1")}
+              </span>
             </span>
-            <span
-              id={`${codeId}-next`}
-              className={cn(
-                "min-w-0 flex-1 text-sm leading-5 font-medium transition-colors",
-                invalidSecret
-                  ? "text-muted-foreground"
-                  : cn(
-                      "font-mono",
-                      isNextSoon ? "text-foreground" : "text-muted-foreground"
-                    )
-              )}
-            >
-              {invalidSecret
-                ? "Edit it to fix"
-                : renderSplitCode(effectiveLive?.nextFormatted, "gap-1")}
-            </span>
-            <span className="flex size-7 shrink-0 items-center justify-center text-muted-foreground transition-colors group-hover/next:text-foreground">
-              <CopyStateIcon copied={copiedTarget === "next"} />
+            <span className="-mr-1.5 flex size-8 shrink-0 items-center justify-center">
+              <HalfCopyIcon copied={copiedTarget === "next"} />
             </span>
           </button>
-        </div>
-
-        <EntryFooter
-          className="mt-auto -mb-(--card-spacing)"
-          name={labelWithAccount}
-          tags={entry.tags}
-          notes={entry.notes}
-          params={paramsLabel}
-        />
-        <span className="sr-only" aria-live="polite">
-          {copiedTarget === "now"
-            ? `Copied ${labelWithAccount} code`
-            : copiedTarget === "next"
-              ? `Copied next ${labelWithAccount} code`
-              : ""}
-        </span>
-      </CardContent>
-    </Card>
+        </>
+      )}
+    </EntryCard>
   )
 }
 

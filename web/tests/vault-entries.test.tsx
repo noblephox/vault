@@ -172,23 +172,66 @@ describe("cards", () => {
     })
     const [bare, full] = document.querySelectorAll("[data-slot=card]")
     for (const card of [bare, full]) {
-      expect(card.textContent).toContain("Username")
-      expect(card.querySelector("[data-slot=entry-foot]")).not.toBeNull()
+      expect(card.querySelector("[data-slot=entry-age]")).not.toBeNull()
+      expect(
+        card.querySelector("[data-slot=entry-foot] > .grid")!.children
+      ).toHaveLength(2)
     }
-    expect(bare.textContent).toContain("Username\u2014")
+    expect(bare.textContent).toContain("No username")
     expect(screen.queryByLabelText("Copy Bare username")).toBeNull()
     expect(screen.getByLabelText("Copy Full username")).toBeTruthy()
   })
 
-  it("show a dash for a password that is not there, with nothing to press", async () => {
+  it("say so when there is no password, with nothing to press", async () => {
     await openPage(CredentialsScreen, {
       credentials: [credential("Bare", { password: "" }), credential("Full")],
     })
     const [bare, full] = document.querySelectorAll("[data-slot=card]")
-    expect(bare.textContent).toContain("Password\u2014")
-    expect(full.textContent).toContain("Password\u2022")
+    expect(bare.textContent).toContain("No password")
+    expect(full.textContent).not.toContain("No password")
     expect(screen.queryByLabelText(/Bare password/)).toBeNull()
     expect(screen.getAllByLabelText(/Full password/)).toHaveLength(2)
+  })
+
+  it("warn of a weak or reused password, and never of a missing one", async () => {
+    const good = "kV9!x18#Lq7z@Wm4$Tp"
+    await openPage(CredentialsScreen, {
+      credentials: [
+        credential("A", { password: good }),
+        credential("B", { password: "hunter2" }),
+        credential("C", { password: `${good}2` }),
+        credential("D", { password: `${good}2` }),
+        credential("E", { password: "" }),
+        credential("F", { password: "" }),
+      ],
+    })
+    expect(
+      [...document.querySelectorAll("[data-slot=entry-age]")].map(
+        (age) => age.querySelector(".text-warn-label")?.textContent ?? null
+      )
+    ).toEqual([
+      null,
+      "Weak password",
+      "Reused password",
+      "Reused password",
+      null,
+      null,
+    ])
+  })
+
+  it("show a password in place of the quiet line, and take it back", async () => {
+    const password = "kV9!x18#Lq7z@Wm4$Tp"
+    await openPage(CredentialsScreen, {
+      credentials: [credential("Mail", { password, tags: ["work"] })],
+    })
+    const card = document.querySelector("[data-slot=card]")!
+    expect(card.textContent).not.toContain(password)
+    fireEvent.click(screen.getByLabelText("Show Mail password"))
+    expect(card.textContent).toContain(`${password}15s`)
+    expect(card.textContent).not.toContain("work")
+    fireEvent.click(screen.getByLabelText("Hide Mail password"))
+    expect(card.textContent).not.toContain(password)
+    expect(card.textContent).toContain("work")
   })
 
   it("let a screen reader read the username and the codes, never the password", async () => {
@@ -242,9 +285,9 @@ describe("cards", () => {
     await openPage(AuthenticatorScreen, {
       totps: [totp("Eight", { digits: 8, period: 60 }), totp("Six")],
     })
-    const [eight, six] = document.querySelectorAll("[data-slot=entry-foot]")
-    expect(eight.textContent).toBe("8 digits \u00b7 60s")
-    expect(six.textContent).toBe("")
+    const [eight, six] = document.querySelectorAll("[data-slot=entry-age]")
+    expect(eight.textContent).toMatch(/^8 digits \u00b7 60s \u00b7 Updated /)
+    expect(six.textContent).toMatch(/^Updated /)
     const [hit] = await getPaletteSearches()
       .find((s) => s.id === "totps")!
       .search("eight", new AbortController().signal)

@@ -999,7 +999,7 @@ describe("Iteration 2: dialogs, SettingsScreen, AuthenticatorScreen & OverviewSc
     })
   })
 
-  it("uses singular 'credential' in OverviewScreen and disables invalid-secret TotpCard in AuthenticatorScreen", async () => {
+  it("uses singular 'credential' in OverviewScreen and offers no code of an invalid secret in AuthenticatorScreen", async () => {
     const payload: VaultPayload = {
       ...createEmptyVaultPayload("2026-12-20T00:00:00Z"),
       credentials: [
@@ -1076,14 +1076,12 @@ describe("Iteration 2: dialogs, SettingsScreen, AuthenticatorScreen & OverviewSc
     // OverviewScreen says what the figure leaves open
     expect(screen.getByText("Each has a password")).toBeInTheDocument()
 
-    // AuthenticatorScreen invalid secret card: copy buttons disabled & meter at 0
+    // AuthenticatorScreen invalid secret card: nothing to copy & meter at 0
     expect(screen.getByText("Invalid secret key")).toBeInTheDocument()
+    expect(screen.getByText("Edit it to fix")).toBeInTheDocument()
     expect(
-      screen.getByRole("button", { name: /Copy BrokenApp \(ops\) code/i })
-    ).toBeDisabled()
-    expect(
-      screen.getByRole("button", { name: /Copy next BrokenApp \(ops\) code/i })
-    ).toBeDisabled()
+      screen.queryByRole("button", { name: /Copy .*BrokenApp/i })
+    ).toBeNull()
     expect(
       screen.getByRole("meter", { name: /BrokenApp \(ops\) code expiry/i })
     ).toHaveAttribute("aria-valuenow", "0")

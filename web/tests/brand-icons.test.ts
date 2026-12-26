@@ -15,6 +15,16 @@ const index = buildBrandIndex([
   { notAnIcon: true },
 ])
 
+describe("buildBrandIndex", () => {
+  it("takes a colour only when it is one", () => {
+    const of = (hex: unknown) =>
+      buildBrandIndex([{ slug: "a1", title: "A1", path: "M0", hex }]).get("a1")
+    expect(of("F38020")?.hex).toBe("F38020")
+    for (const wrong of ["red", "F38020;}", "#F38020", 7, undefined])
+      expect(of(wrong)).toEqual({ slug: "a1", title: "A1", path: "M0" })
+  })
+})
+
 describe("siteNameOf", () => {
   it("takes the registrable name, not subdomains", () => {
     expect(siteNameOf("https://dash.cloudflare.com/login")).toBe("cloudflare")

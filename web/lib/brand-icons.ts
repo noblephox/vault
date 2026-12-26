@@ -11,7 +11,13 @@ import * as React from "react"
  * services the vault holds.
  */
 
-export type BrandIcon = { slug: string; title: string; path: string }
+export type BrandIcon = {
+  slug: string
+  title: string
+  path: string
+  /** The brand's colour, six hex digits. */
+  hex?: string
+}
 type Index = Map<string, BrandIcon>
 
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "")
@@ -52,8 +58,10 @@ export function buildBrandIndex(icons: Iterable<unknown>): Index {
   const index: Index = new Map()
   for (const value of icons) {
     if (!value || typeof value !== "object" || !("path" in value)) continue
-    const { slug, title, path } = value as BrandIcon
-    const entry = { slug, title, path }
+    const { slug, title, path, hex } = value as BrandIcon
+    const entry: BrandIcon = { slug, title, path }
+    // It goes into a style: digits or nothing.
+    if (typeof hex === "string" && /^[0-9a-f]{6}$/i.test(hex)) entry.hex = hex
     for (const key of [slug, norm(title)])
       if (key && !index.has(key)) index.set(key, entry)
   }
