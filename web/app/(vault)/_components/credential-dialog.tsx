@@ -620,7 +620,7 @@ export function CredentialEditorDialog({
                     {/* As high with the hint as with the strength, so the first
                         letter moves nothing. An error takes its place. */}
                     {hasPassword || !invalid ? (
-                      <div className="flex min-h-5 items-center justify-between gap-2">
+                      <div className="flex min-h-5.25 items-center justify-between gap-2">
                         {hasPassword ? (
                           <>
                             <StatusBadge look={strengthLook} size="compact" />

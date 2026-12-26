@@ -11,10 +11,10 @@ export const metadata: Metadata = { title: "Authenticator" }
 function AuthenticatorFallback() {
   return (
     <PageSkeleton actions filters={1}>
-      <CardGrid cols={3} min="20rem">
-        <SkeletonCard className="h-51" />
-        <SkeletonCard className="h-51" />
-        <SkeletonCard className="h-51" />
+      <CardGrid cols={3} min="20rem" density="entries">
+        <SkeletonCard className="h-54" />
+        <SkeletonCard className="h-54" />
+        <SkeletonCard className="h-54" />
       </CardGrid>
     </PageSkeleton>
   )
