@@ -91,6 +91,14 @@ function parseTags(raw: string): string[] {
   )
 }
 
+/** "github.com/login" is meant as https. What has no dot may be a slip. */
+function wholeUrl(raw: string): string {
+  const trimmed = raw.trim()
+  return /^[^\s/:@?#]+\.[^\s/:@?#]+([:/?#]\S*)?$/.test(trimmed)
+    ? `https://${trimmed}`
+    : trimmed
+}
+
 const SPEC: FormSpec<CredentialDraft> = {
   title: {
     label: "Title",
@@ -106,7 +114,7 @@ const SPEC: FormSpec<CredentialDraft> = {
   url: {
     label: "URL",
     check: (v) => {
-      const trimmed = v.trim()
+      const trimmed = wholeUrl(v)
       if (!trimmed) return null
       if (/[\u0000-\u001f\u007f]/.test(trimmed)) {
         return "The URL holds characters that no address has"
@@ -130,6 +138,11 @@ const SPEC: FormSpec<CredentialDraft> = {
   },
   tags: { label: "Tags" },
   notes: { label: "Notes" },
+}
+/** An entry that came without a password can be changed without one. */
+const SPEC_BARE: FormSpec<CredentialDraft> = {
+  ...SPEC,
+  password: { ...SPEC.password, check: undefined },
 }
 
 function draftFromEntry(entry: CredentialEntry | null): CredentialDraft {
@@ -186,7 +199,7 @@ export function CredentialEditorDialog({
   const copySecret = useSecretCopy()
   const { form, formRef } = useFormState<CredentialDraft>(
     draftFromEntry(entry),
-    SPEC,
+    entry && !entry.password ? SPEC_BARE : SPEC,
     { isNew: !entry }
   )
   const [showPassword, setShowPassword] = React.useState(false)
@@ -345,7 +358,7 @@ export function CredentialEditorDialog({
       title: draft.title.trim(),
       username: draft.username.trim(),
       password: draft.password,
-      url: draft.url.trim(),
+      url: wholeUrl(draft.url),
       notes: draft.notes.trim(),
       tags: parseTags(draft.tags),
       favorite: entry?.favorite ?? false,
@@ -642,14 +655,6 @@ export function CredentialEditorDialog({
                                 </FieldLabel>
                               </FieldContent>
                             </Field>
-                            <Button
-                              type="button"
-                              variant="outline"
-                              onClick={handleGeneratePassword}
-                            >
-                              <DicesIcon data-icon="inline-start" aria-hidden />
-                              Generate
-                            </Button>
                           </PopoverContent>
                         </Popover>
                       </div>
@@ -676,13 +681,7 @@ export function CredentialEditorDialog({
                 )}
               </FormField>
 
-              <FormField
-                form={form}
-                name="url"
-                id={`${id}-url`}
-                hint="Include https:// or http://"
-                optional
-              >
+              <FormField form={form} name="url" id={`${id}-url`} optional>
                 {({ id: fieldId, value, onChange, invalid }) => (
                   <Input
                     id={fieldId}

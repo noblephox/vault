@@ -16,10 +16,10 @@ export default function NotFound() {
         icon={CompassIcon}
         titleAs="h1"
         title="Nothing at this address"
-        description="The page may have moved. The overview links to every section."
+        description="The page may have moved."
         action={
           <Button variant="outline" nativeButton={false} render={<Link href="/" />}>
-            Go to the overview
+            Open the vault
           </Button>
         }
         className="max-w-md"

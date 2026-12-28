@@ -24,8 +24,8 @@ The authoritative boundary of the kit is the file list tracked in `ashy.manifest
 | **Kit hooks & utilities** | `hooks/**`, `lib/**` (excluding project-customized `lib/ashy-meta.ts`) | **Yes** |
 | **Kit styling & tokens** | `app/kit.css`, `scripts/palette/**` (generates `app/themes.css`, `lib/palette.generated.ts`), `app/globals.css`, `components.json` | **Yes** |
 | **Hardened shell, proxy & studio** | `app/layout.tsx`, `app/login/page.tsx`, `app/studio/layout.tsx`, `components/studio/**`, `app/healthz/route.ts`, `app/api/[...path]/route.ts`, `proxy.ts`, `next.config.ts` | **Yes** |
-| **Lint & agent instructions** | `eslint.config.mjs`, `tests/screen-rules.test.ts`, `.agents/skills/ashy/**`, `.agents/skills/ashy-color/**`, `docs/DESIGN_GUIDELINES.md`, `docs/COLOR.md`, `docs/THEMES.md`, `docs/BUILDING_WITH_ASHY.md`, `docs/AUTH.md`, `docs/AGENT_SETUP.md`, `docs/KIT_MAP.md`, `IMPROVE.md` | **Yes** |
-| **Kit versioning & check tooling** | `scripts/ashy.mjs`, `scripts/kit-map.mjs`, `scripts/palette.mjs`, `scripts/studio.mjs` (manifest itself `ashy.manifest.json` & `CHANGELOG.md` live at repo root outside the hashed file list) | **Yes** |
+| **Lint & agent instructions** | `eslint.config.mjs`, `tests/screen-rules.test.ts`, `VISION.md`, `.agents/skills/ashy/**`, `.agents/skills/ashy-align/**`, `.agents/skills/ashy-color/**` and their copies in `.claude/skills/`, `docs/DESIGN_GUIDELINES.md`, `docs/COLOR.md`, `docs/THEMES.md`, `docs/BUILDING_WITH_ASHY.md`, `docs/AUTH.md`, `docs/AGENT_SETUP.md`, `docs/KIT_MAP.md`, `IMPROVE.md` | **Yes** |
+| **Kit versioning & check tooling** | `scripts/ashy.mjs`, `scripts/kit-map.mjs`, `scripts/look.mjs`, `scripts/polish/browser.mjs`, `scripts/palette.mjs`, `scripts/studio.mjs` (manifest itself `ashy.manifest.json` & `CHANGELOG.md` live at repo root outside the hashed file list) | **Yes** |
 | **Project identity & overrides** | `lib/ashy-meta.ts`, `kit.config.ts`, `app/ashy.css` | **No** (customizable per project — only schema changes go upstream) |
 | **Project screens & backend** | `app/(your-app)/**`, project API clients, domain types, domain tests, project E2E | **No** (project-level only) |
 
@@ -38,6 +38,7 @@ The authoritative boundary of the kit is the file list tracked in `ashy.manifest
 | `/api/*` proxy drops a header or mishandles a timeout | **Kit — Code Bug** | Fix in Ashy (`app/api/[...path]/route.ts`), release, pull into project |
 | Agent leaves every table column widthless, creating huge empty gaps | **Kit — Instructions Bug** | Add explicit rule in `.agents/skills/ashy/SKILL.md` + `docs/DESIGN_GUIDELINES.md`, release |
 | Agent uses raw `<select>` or `text-destructive` instead of kit tokens | **Kit — Instructions Bug (+ Lint)** | Strengthen ESLint AST rule in `eslint.config.mjs` + skill guidance, release |
+| The owner sends a screen back for a reason that is not in `VISION.md` | **Kit — Instructions Bug** | Add it to `VISION.md`, marked *(picked)*, and its sign to the list in `.agents/skills/ashy-align/SKILL.md`, release |
 | Your `/orders` endpoint returns `422` because `currency` is required | **Project-Level** | Fix only in your downstream project repo |
 | Your project's Orders page needs a custom invoice PDF download action | **Project-Level** | Implement in your downstream project repo |
 | A component needs a genuinely reusable generic capability (e.g. `DateRangeField` `minDays`) | **Kit — Feature (`minor`)** | Follow **Flow 1**, bump `minor`, release |

@@ -9,8 +9,12 @@
     "app/ashy.css"
   ],
   "files": {
+    ".agents/skills/ashy-align/SKILL.md": "15589d027e929d5c0a7d4c6c138212b77011f5bf8ac538b384883c3d0fc3a5f3",
     ".agents/skills/ashy-color/SKILL.md": "cac0d7716485d2cd075ccc4796102e36ee06651f4acbeb9fa11c809341a778b6",
-    ".agents/skills/ashy/SKILL.md": "c61ce5620f983f97f6b12d60a7b711dac52c7f5e0e6170fec9da06f5e37d240d",
+    ".agents/skills/ashy/SKILL.md": "ac3a4c69c64bd7f2de29f7ce3fb97911ed34aa4360e701b70ad31fab55e12223",
+    ".claude/skills/ashy-align/SKILL.md": "15589d027e929d5c0a7d4c6c138212b77011f5bf8ac538b384883c3d0fc3a5f3",
+    ".claude/skills/ashy-color/SKILL.md": "cac0d7716485d2cd075ccc4796102e36ee06651f4acbeb9fa11c809341a778b6",
+    ".claude/skills/ashy/SKILL.md": "ac3a4c69c64bd7f2de29f7ce3fb97911ed34aa4360e701b70ad31fab55e12223",
     "app/api/[...path]/route.ts": "0d8f7940357d8154aebfe0816bf07bbb3eff5bab30c6e50961bec9f741e9529b",
     "app/globals.css": "9dd6d16a2ba2db321eade71628d427fd40cf06ca7df9398f1621723f66672144",
     "app/healthz/route.ts": "2a29ce02853ed6395dcfd9e9ec5b323a0bbfe19436a20a23d28eee11250d0d5d",
@@ -183,9 +187,9 @@
     "components/widgets/sparkline.tsx": "86539e422fb3aba3ffc6156b0dc59472fe59ac55b7415ae08ea12c6d48eb116f",
     "components/widgets/tree-indent.ts": "895cdb22bee5f7d78b351d0901251790a5dbd43860a6d0fb4d9749e294e1d75b",
     "components/widgets/tree-list.tsx": "9ef6e4c5ede1d252dab79174dc8bcf075efb038d3590ecd34229ccfb648a24bd",
-    "docs/AGENT_SETUP.md": "ac2ca17e7db65c54d4182dd7bb6d6e436175604fa399ab61b84fe83d6c090cac",
+    "docs/AGENT_SETUP.md": "6e91594d2bf40841b4bd23d5a027b285742224b6c754ab7764304568ad57cedd",
     "docs/AUTH.md": "0bc672c1a112ba83b3d837378a560814b7aa07133651188f815be90385f2ec99",
-    "docs/BUILDING_WITH_ASHY.md": "4b5b1b0779831fef25ca53b74f4583703209afcbb154bcb0f21d5792e7459f67",
+    "docs/BUILDING_WITH_ASHY.md": "1af0a5e3ca12a4f6c7371d823380926cf863ace3cd6ef8f1491c94c372c1a1ff",
     "docs/COLOR.md": "284c0575438868c4717dd2b0009ef146e513559aa66c90dca2f32e3b73b1c837",
     "docs/DESIGN_GUIDELINES.md": "8291ee2a97ffc35662d4a524881b38b65bccc48a279c88d912d6bf5a14d607b5",
     "docs/KIT_MAP.md": "09708de940cae937e802ad33c148bb7dac0add63d097cdee7f99e0f19543a2c1",
@@ -211,7 +215,7 @@
     "hooks/use-server-table.ts": "d38919447ee15bbfcd89e76757154c55cc1a3e9702b9a669c69b1e05f5d1c556",
     "hooks/use-table-column-budget.ts": "0b71862da27c1936fe920d4d2d98e2795d9d6b49d2144191d64b487915357937",
     "hooks/use-value-store.ts": "6b7b278ab49fb5d267e3813b5bc6c65f9bd2724e27fce048dad1e43773129538",
-    "IMPROVE.md": "493f3be5b4a8bc658e237ee82a1c9bf818e6f1afe5bd43fd572d649f835ead31",
+    "IMPROVE.md": "43f2946ecefb751feb018bfb85f0772d90fdb97c9befd300692936e7f3883ff8",
     "lib/api.ts": "ae477ae63f27493448d9b8f112136f48af4ac3b8900863a46a6eabf933f058e6",
     "lib/auth.ts": "7289b0d03ff100aaccc0f601c423828f8b0f86941a0e05545b4e720df6b31cbe",
     "lib/body-limit.ts": "0c0913ddfb40e8346ed0815c4eec5c055ba0a97e1a45bef7b49ad3246bc82336",
@@ -257,8 +261,9 @@
     "lib/visible-text.ts": "1987e9734941c88ed2475ff43fac0690ac41b544b618e1f3ab7510dd5e0f99b4",
     "next.config.ts": "1f037411cb2b6f6a7d919b2080355147623cd64b3661859a0f7b864d294cedd3",
     "proxy.ts": "e580dc7b71908fe634eef4a259df2e10772fa9737ed5efabda2296691ac46b2e",
-    "scripts/ashy.mjs": "f8baefd15bbc3274e8770725b032d50554ab2f54bbf9819850bdcb6851926edd",
+    "scripts/ashy.mjs": "f7edca8306e01490be845edc29ce6dd337561baa15df7bdaa804ac968d51f1ea",
     "scripts/kit-map.mjs": "3c43592639bc2c1dd88663bacddfd5f456d0f69da46fa2651b10dc106dd53d46",
+    "scripts/look.mjs": "774d44a2a4aa6ae06e8436c8901a7c54ea6d04f91498e8e7167cc21f9d955284",
     "scripts/palette.mjs": "b6c1f4cda0c9feb6f16c7def0c53c2b6f3d72cf9bad560aeebfe8998d390a02b",
     "scripts/palette/build.mjs": "6977c32b363ce74bfd91c1991b4a4bea606ebf7a01caf2eca249beb6a53f7cc6",
     "scripts/palette/color.mjs": "fb49bc838af8fc7f3c55620453f0aa2bb5c2cf0f28d6a15dc8c1141fc1b9013f",
@@ -266,7 +271,9 @@
     "scripts/palette/rules.mjs": "de58c0b3f9d0bfaf24d6d9f46b1a68f784e3dfa5c61560317f623143136306aa",
     "scripts/palette/spec.mjs": "48f0ab7d24b0f58c37048bf688c4029f585c00ef844fc114b948f075bc48b534",
     "scripts/palette/tailwind.mjs": "baa608266f7829965de397249e1a7e73e9afe2ec21807039bb07ea673fbebb3c",
+    "scripts/polish/browser.mjs": "3c084453d7c53898d332f6cf1cd80e9e10fb56b2dd900f5ef3a395d11be77d20",
     "scripts/studio.mjs": "e2af3bbaf0afe79a591162202cb092a71a83115599e51b51cb1c5d883660e342",
-    "tests/screen-rules.test.ts": "d534fbbf593d9ff3a0b5656fb7eadbc7a8ef025a812a3fe6a73058e6c8186cf2"
+    "tests/screen-rules.test.ts": "d534fbbf593d9ff3a0b5656fb7eadbc7a8ef025a812a3fe6a73058e6c8186cf2",
+    "VISION.md": "d7d4fdf91858588fc6d44b8c639e6d344e5728575bb89a5a5d55d4b5e12228f2"
   }
 }

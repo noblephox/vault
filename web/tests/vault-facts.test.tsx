@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
 
-import { OverviewScreen } from "@/app/(vault)/_components/overview-screen"
+import { VaultFacts } from "@/app/(vault)/_components/vault-facts"
 import {
   type CredentialEntry,
   createEmptyVaultPayload,
@@ -52,35 +52,32 @@ function show(passwords: string[]) {
       lastKdfDurationMs: 900,
     },
   }
-  return render(<OverviewScreen />).container.textContent!
+  render(<VaultFacts />)
 }
 
-describe("Overview", () => {
-  it("counts no strength for an entry without a password", () => {
-    const text = show([
-      "Summer2024",
-      "Summer2024",
-      "kV9!xQ#Lq7z@Wm4$Tp",
-      "",
-      "",
-    ])
-    expect(text).toContain("1 very strong, 0 strong, 0 fair, 2 weak")
-    expect(text).toContain("2 without a password")
+/** The figure under a label; a screen reader hears "warning" after an orange one. */
+const figure = (label: string) =>
+  screen.getByText(label).nextElementSibling!.textContent
+
+describe("Vault figures in Settings", () => {
+  it("counts weak and reused passwords, and none for an entry without one", () => {
+    show(["Summer2024", "Summer2024", "kV9!xQ#Lq7z@Wm4$Tp", "", ""])
+    expect(figure("Credentials")).toBe("5")
+    expect(figure("One-time codes")).toBe("0")
+    expect(figure("Weak passwords")).toMatch(/^2\D*warning/)
+    expect(figure("Reused passwords")).toMatch(/^2\D*warning/)
   })
 
-  it("shows the empty state when no entry has a password", () => {
-    show(["", ""])
-    expect(
-      screen.getByText("No passwords yet", { selector: "h3" })
-    ).toBeVisible()
-    expect(screen.queryByText(/%/)).toBeNull()
+  it("warns of nothing when nothing is wrong", () => {
+    show(["kV9!xQ#Lq7z@Wm4$Tp", ""])
+    expect(figure("Weak passwords")).toBe("0")
+    expect(figure("Reused passwords")).toBe("0")
   })
 
-  it("says each thing once, says why a figure is orange, and leaves key settings out", () => {
-    const text = show(["Summer2024", "Summer2024", "hunter2", "hunter22"])
-    expect(text.match(/reused/gi)).toHaveLength(1)
-    expect(text).toContain("In several entries")
-    expect(text.match(/untagged/g)).toHaveLength(1)
-    expect(text).not.toMatch(/argon2id|hmac|schema|the-vault-id|2fa/i)
+  it("leaves key settings out", () => {
+    show(["hunter2"])
+    expect(document.body.textContent).not.toMatch(
+      /argon2id|hmac|schema|the-vault-id|2fa/i
+    )
   })
 })

@@ -91,9 +91,13 @@ export function VaultGate() {
           </CardContent>
         </Card>
       ) : statusLoading && !status ? (
+        // As high as the unlock form that follows, so the logo stays put.
         <Card>
           <CardContent>
-            <LoadingState label="Connecting to the server..." />
+            <LoadingState
+              label="Connecting to the server..."
+              className="h-42 justify-center pointer-coarse:h-45"
+            />
           </CardContent>
         </Card>
       ) : status && !status.initialized ? (

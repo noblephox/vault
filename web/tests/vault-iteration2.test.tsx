@@ -36,7 +36,6 @@ import {
 } from "@/lib/vault-store"
 import { AuthenticatorScreen } from "@/app/(vault)/_components/authenticator-screen"
 import { CredentialEditorDialog } from "@/app/(vault)/_components/credential-dialog"
-import { OverviewScreen } from "@/app/(vault)/_components/overview-screen"
 import { SettingsScreen } from "@/app/(vault)/_components/settings-screen"
 import { TotpEditorDialog } from "@/app/(vault)/_components/totp-dialog"
 
@@ -596,7 +595,7 @@ describe("Iteration 2: clipboard clear race, unfocused success & keydown retry",
   })
 })
 
-describe("Iteration 2: dialogs, SettingsScreen, AuthenticatorScreen & OverviewScreen", () => {
+describe("Iteration 2: dialogs, SettingsScreen & AuthenticatorScreen", () => {
   beforeEach(() => {
     window.history.replaceState(null, "", "/settings")
   })
@@ -924,6 +923,7 @@ describe("Iteration 2: dialogs, SettingsScreen, AuthenticatorScreen & OverviewSc
       kdf_params: VALID_KDF,
       encrypted_blob: toBase64Url(new Uint8Array(40)),
     })
+    fireEvent.click(screen.getByRole("button", { name: "Backup as text" }))
     fireEvent.change(screen.getByLabelText("Paste the backup here"), {
       target: { value: backupJson },
     })
@@ -1006,7 +1006,7 @@ describe("Iteration 2: dialogs, SettingsScreen, AuthenticatorScreen & OverviewSc
     // Six forms in one go: over half of the usual 5 s even on a quiet machine.
   }, 20_000)
 
-  it("uses singular 'credential' in OverviewScreen and offers no code of an invalid secret in AuthenticatorScreen", async () => {
+  it("offers no code of an invalid secret in AuthenticatorScreen", async () => {
     const payload: VaultPayload = {
       ...createEmptyVaultPayload("2026-12-20T00:00:00Z"),
       credentials: [
@@ -1062,12 +1062,7 @@ describe("Iteration 2: dialogs, SettingsScreen, AuthenticatorScreen & OverviewSc
     function Harness() {
       vaultCtx = useVault()
       if (!vaultCtx.unlocked) return null
-      return (
-        <>
-          <OverviewScreen />
-          <AuthenticatorScreen />
-        </>
-      )
+      return <AuthenticatorScreen />
     }
 
     render(
@@ -1079,9 +1074,6 @@ describe("Iteration 2: dialogs, SettingsScreen, AuthenticatorScreen & OverviewSc
     await act(async () => {
       await vaultCtx.unlockVault("master-pass-123")
     })
-
-    // OverviewScreen says what the figure leaves open
-    expect(screen.getByText("Each has a password")).toBeInTheDocument()
 
     // AuthenticatorScreen invalid secret card: nothing to copy & meter at 0
     expect(screen.getByText("Invalid secret key")).toBeInTheDocument()

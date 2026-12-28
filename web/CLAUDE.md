@@ -6,6 +6,14 @@ with dynamic shadcn OKLCH themes, a live showcase, and a multi-layer Operations 
 `AGENTS.md`, `CLAUDE.md`, and `GEMINI.md` are three identical real files in this git repo:
 when editing one, copy the exact change to the other two in the same commit.
 
+## Before You Call a Screen Done
+
+Passing checks is not enough: screens that passed all of them were sent back. For every new or changed screen,
+card, form, dialog or layout, use **[.agents/skills/ashy-align/SKILL.md](./.agents/skills/ashy-align/SKILL.md)**:
+read `VISION.md`, start from the nearest approved screen, build only what was asked for, look at pictures beside
+the approved one (`node scripts/look.mjs`), and have an agent that did not build it judge them. Repeat until it
+says **ready**. Without that, say "not aligned yet", not "done".
+
 ## Read First
 
 - **[VISION.md](./VISION.md)** — Where the project is going and how to decide what the rulebooks leave open.
@@ -87,4 +95,5 @@ when editing one, copy the exact change to the other two in the same commit.
 
 - `npm run typecheck`, `npm run lint`, `npm test`, `npm run studio:check`, `npm run palette:check`, `npm run ashy:verify`, and `NEXT_DIST_DIR=.next-check npx next build` pass with 0 errors/warnings (in the `ashy` kit repo itself, also run `npm run kit:check`).
 - `cmp AGENTS.md CLAUDE.md && cmp AGENTS.md GEMINI.md` passes.
+- UI changes went through `ashy-align`, and the reviewer's last word was **ready** (say the mark, the rounds and what is left).
 - UI changes checked in a real browser across desktop/tablet/mobile and multiple themes in light & dark mode, plus `npm run e2e`.

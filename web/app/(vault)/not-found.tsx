@@ -11,8 +11,8 @@ export default function VaultNotFound() {
       title="Page not found"
       description="The vault page you requested does not exist."
       action={
-        <Button render={<Link href="/" />} nativeButton={false}>
-          Back to overview
+        <Button render={<Link href="/credentials" />} nativeButton={false}>
+          Back to credentials
         </Button>
       }
     />

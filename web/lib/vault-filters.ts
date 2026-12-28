@@ -102,6 +102,8 @@ const plain = (text: string) =>
 /**
  * The one way entries are searched, on the pages and in the command palette:
  * every typed word stands somewhere in the entry, in any field and order.
+ * What is called so comes first ("git": GitHub before DigitalOcean), else the
+ * order stays. The first of `textsOf` is the name.
  * Never hand it a password or a one-time code's secret.
  */
 export function searchEntries<T>(
@@ -111,10 +113,17 @@ export function searchEntries<T>(
 ): readonly T[] {
   const words = plain(q).split(/\s+/).filter(Boolean)
   if (words.length === 0) return entries
-  return entries.filter((entry) => {
+  const named: T[] = []
+  const others: T[] = []
+  for (const entry of entries) {
     const texts = textsOf(entry).map(plain)
-    return words.every((word) => texts.some((text) => text.includes(word)))
-  })
+    if (!words.every((word) => texts.some((text) => text.includes(word))))
+      continue
+    const parts = texts[0].split(/[^\p{L}\p{N}]+/u)
+    const called = words.some((word) => parts.some((p) => p.startsWith(word)))
+    ;(called ? named : others).push(entry)
+  }
+  return [...named, ...others]
 }
 
 export const credentialTexts = (c: CredentialEntry) => [

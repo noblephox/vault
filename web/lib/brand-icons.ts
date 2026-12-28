@@ -83,6 +83,9 @@ export function matchBrand(
 const RETRY_COOLDOWN_MS = 30_000
 let indexPromise: Promise<Index> | null = null
 let loadedIndex: Index | null = null
+/** The set did not come: entries have letters until it does. */
+let failed = false
+const NONE: Index = new Map()
 let retryAfterMs = 0
 let onlineListenerAttached = false
 const listeners = new Set<() => void>()
@@ -98,6 +101,7 @@ export function loadBrandIcons() {
     .then((mod) => buildBrandIndex(Object.values(mod)))
     .then((index) => {
       loadedIndex = index
+      failed = false
       retryAfterMs = 0
       for (const fn of listeners) fn()
       return index
@@ -106,6 +110,8 @@ export function loadBrandIcons() {
       // Offline or chunk failure: entries keep their letter tiles.
       // Hold a cooldown and retry once connectivity returns instead of storming.
       indexPromise = null
+      failed = true
+      for (const fn of listeners) fn()
       retryAfterMs = Date.now() + RETRY_COOLDOWN_MS
       if (typeof window !== "undefined" && !onlineListenerAttached) {
         onlineListenerAttached = true
@@ -131,15 +137,18 @@ function subscribe(listener: () => void) {
   }
 }
 
-/** Brand icon for an entry, or null while loading or when nothing matches. */
-export function useBrandIcon(name: string, url?: string): BrandIcon | null {
+/** Brand icon for an entry: null when it has none, undefined while loading. */
+export function useBrandIcon(
+  name: string,
+  url?: string
+): BrandIcon | null | undefined {
   const index = React.useSyncExternalStore(
     subscribe,
-    () => loadedIndex,
+    () => loadedIndex ?? (failed ? NONE : null),
     () => null
   )
   return React.useMemo(
-    () => (index ? matchBrand(index, name, url) : null),
+    () => (index ? matchBrand(index, name, url) : undefined),
     [index, name, url]
   )
 }

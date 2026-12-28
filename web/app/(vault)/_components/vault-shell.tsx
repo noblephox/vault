@@ -4,7 +4,6 @@ import * as React from "react"
 import {
   ClockIcon,
   KeyRoundIcon,
-  LayoutDashboardIcon,
   LockIcon,
   PlusIcon,
   SettingsIcon,
@@ -30,12 +29,6 @@ const NAV_GROUPS: NavGroup[] = [
     label: "Vault",
     items: [
       {
-        href: "/",
-        label: "Overview",
-        icon: <LayoutDashboardIcon aria-hidden />,
-        keywords: ["home", "dashboard", "summary"],
-      },
-      {
         href: "/credentials",
         label: "Credentials",
         icon: <KeyRoundIcon aria-hidden />,
@@ -56,7 +49,15 @@ const NAV_GROUPS: NavGroup[] = [
         href: "/settings",
         label: "Settings",
         icon: <SettingsIcon aria-hidden />,
-        keywords: ["passphrase", "rekey", "backup", "reset", "argon2"],
+        keywords: [
+          "passphrase",
+          "rekey",
+          "backup",
+          "reset",
+          "argon2",
+          "weak",
+          "reused",
+        ],
       },
     ],
   },
@@ -67,14 +68,6 @@ export function VaultPaletteEffects() {
 
   const commands = React.useMemo(
     () => [
-      {
-        id: "vault-lock",
-        label: "Lock vault now",
-        group: "Vault actions",
-        icon: <LockIcon aria-hidden />,
-        keywords: ["lock", "sign out", "clear"],
-        run: () => lockVault("manual"),
-      },
       {
         id: "vault-new-credential",
         label: "New credential",
@@ -90,6 +83,14 @@ export function VaultPaletteEffects() {
         icon: <PlusIcon aria-hidden />,
         keywords: ["add", "create", "2fa", "mfa", "totp", "otp", "authenticator"],
         href: "/authenticator?new=1",
+      },
+      {
+        id: "vault-lock",
+        label: "Lock vault now",
+        group: "Vault actions",
+        icon: <LockIcon aria-hidden />,
+        keywords: ["lock", "sign out", "clear"],
+        run: () => lockVault("manual"),
       },
     ],
     [lockVault]
@@ -181,11 +182,11 @@ export function VaultShell({
       product={kitConfig.productName}
       icon={kitConfig.icon}
       logo={kitConfig.logo}
-      home="/"
+      home="/credentials"
       nav={NAV_GROUPS}
       defaultOpen={defaultOpen}
       commandPalette
-      breadcrumb={<AshyBreadcrumb groups={NAV_GROUPS} home="/" />}
+      breadcrumb={<AshyBreadcrumb groups={NAV_GROUPS} home="/credentials" />}
       effects={<VaultPaletteEffects />}
     >
       {children}

@@ -1,9 +1,6 @@
-import type { Metadata } from "next"
+import { redirect } from "next/navigation"
 
-import { OverviewScreen } from "./_components/overview-screen"
-
-export const metadata: Metadata = { title: "Overview" }
-
+/** The vault opens on its credentials; there is no page of its own here. */
 export default function VaultHomePage() {
-  return <OverviewScreen />
+  redirect("/credentials")
 }

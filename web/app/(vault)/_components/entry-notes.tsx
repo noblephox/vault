@@ -83,7 +83,8 @@ export function EntryNotes({ name, notes }: { name: string; notes: string }) {
           tabIndex={-1}
           className="min-h-0 px-0.5 outline-none"
         >
-          <FadeScroll label={`${name} notes`} contain className="max-h-56">
+          {/* Ends inside a line, so a long note is seen to go on. */}
+          <FadeScroll label={`${name} notes`} contain className="max-h-59">
             <p className="text-sm break-words whitespace-pre-wrap text-foreground">
               {notes}
             </p>

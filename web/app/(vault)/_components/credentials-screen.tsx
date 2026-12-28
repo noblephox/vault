@@ -32,6 +32,7 @@ import { useIsomorphicLayoutEffect } from "@/hooks/use-isomorphic-layout-effect"
 import { clearSearchParam } from "@/hooks/use-search-state"
 import { assessPassphraseStrength } from "@/lib/crypto/password"
 import type { CredentialEntry } from "@/lib/crypto/vault-schema"
+import { NBSP } from "@/lib/format"
 import { safeExternalUrl } from "@/lib/safe-href"
 import { rankTags } from "@/lib/tag-suggestions"
 import {
@@ -43,8 +44,9 @@ import { useSecretCopy } from "@/lib/use-clipboard-clear"
 import { cn } from "@/lib/utils"
 import { useVault } from "@/lib/vault-store"
 
+import { CopyStateIcon } from "./copy-state-icon"
 import { CredentialEditorDialog } from "./credential-dialog"
-import { ENTRY_HALF, EntryCard, EntryLine, HalfCopyIcon } from "./entry-card"
+import { ENTRY_LIST, EntryCard } from "./entry-card"
 import { useHeldPlace } from "./use-held-place"
 import { useVaultNotices } from "./use-vault-notices"
 
@@ -167,18 +169,11 @@ function CredentialCard({
     }, 1600)
   }
 
-  const label = (id: "user" | "pass", text: string) => (
-    <>
-      <span className="truncate text-sm font-medium">{text}</span>
-      <span className="flex shrink-0 @max-[19rem]/foot:hidden">
-        <HalfCopyIcon copied={copiedField === id} />
-      </span>
-    </>
-  )
+  // Nothing to press, so no outline.
   const none = (text: string) => (
-    <div className="flex min-w-0 items-center px-(--card-spacing) text-sm text-muted-foreground">
-      <span className="truncate">{text}</span>
-    </div>
+    <span className="flex items-center justify-center text-sm text-muted-foreground">
+      {text}
+    </span>
   )
 
   return (
@@ -216,7 +211,8 @@ function CredentialCard({
                   ]
                 : []),
             ]
-          : ["No username"]
+          : // Its button says so; the line keeps its height.
+            [NBSP]
       }
       actions={
         <>
@@ -282,7 +278,20 @@ function CredentialCard({
             ? `Copied ${entry.title} password`
             : ""
       }
-      line={
+      tags={entry.tags}
+      notes={entry.notes}
+      note={
+        !entry.password ? null : reused || weak ? (
+          <span className="text-warn-label">
+            {!weak
+              ? "Reused password"
+              : reused
+                ? "Weak, reused"
+                : "Weak password"}
+          </span>
+        ) : null
+      }
+      secret={
         revealed ? (
           <>
             <span
@@ -294,7 +303,7 @@ function CredentialCard({
             </span>
             <span
               className={cn(
-                "shrink-0 font-medium tabular-nums",
+                "shrink-0 text-xs font-medium text-muted-foreground tabular-nums",
                 revealSecondsLeft <= 5 && "text-warn-label"
               )}
             >
@@ -302,58 +311,42 @@ function CredentialCard({
               {revealSecondsLeft}s
             </span>
           </>
-        ) : (
-          <EntryLine
-            name={entry.title}
-            updated={entry.updated_at}
-            warning={
-              !entry.password
-                ? null
-                : reused
-                  ? "Reused password"
-                  : weak
-                    ? "Weak password"
-                    : null
-            }
-            tags={entry.tags}
-            notes={entry.notes}
-          />
-        )
+        ) : undefined
       }
     >
-      {entry.username ? (
-        <button
-          type="button"
-          aria-label={`Copy ${entry.title} username`}
-          aria-describedby={usernameId}
-          onClick={() => void handleCopy("user", entry.username, "username")}
-          className={ENTRY_HALF}
-        >
-          {label("user", "Username")}
-        </button>
-      ) : (
-        none("No username")
-      )}
-      {entry.password ? (
-        <div className="relative min-w-0">
-          <button
-            type="button"
-            aria-label={`Copy ${entry.title} password`}
-            onClick={() => void handleCopy("pass", entry.password, "password")}
-            className={cn(ENTRY_HALF, "rounded-br-xl pr-13")}
+      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_2rem] gap-2 pointer-coarse:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_2.5rem]">
+        {entry.username ? (
+          <Button
+            variant="outline"
+            aria-label={`Copy ${entry.title} username`}
+            aria-describedby={usernameId}
+            onClick={() => void handleCopy("user", entry.username, "username")}
           >
-            {label("pass", "Password")}
-          </button>
-          <div className="absolute top-1/2 right-(--card-spacing) -mr-1.5 -translate-y-1/2">
+            <CopyStateIcon copied={copiedField === "user"} />
+            Username
+          </Button>
+        ) : (
+          none("No username")
+        )}
+        {entry.password ? (
+          <>
+            <Button
+              variant="outline"
+              aria-label={`Copy ${entry.title} password`}
+              onClick={() =>
+                void handleCopy("pass", entry.password, "password")
+              }
+            >
+              <CopyStateIcon copied={copiedField === "pass"} />
+              Password
+            </Button>
             <Tooltip>
               <TooltipTrigger
                 closeOnClick={false}
                 render={
                   <Button
-                    type="button"
-                    variant="ghost"
+                    variant="outline"
                     size="icon"
-                    className="text-muted-foreground hover:text-foreground"
                     aria-label={
                       revealed
                         ? `Hide ${entry.title} password`
@@ -370,16 +363,15 @@ function CredentialCard({
                   </Button>
                 }
               />
-              {/* Under the foot: over it stands the password. */}
               <TooltipContent side="bottom">
                 {revealed ? "Hide password" : "Show password (15s)"}
               </TooltipContent>
             </Tooltip>
-          </div>
-        </div>
-      ) : (
-        none("No password")
-      )}
+          </>
+        ) : (
+          none("No password")
+        )}
+      </div>
     </EntryCard>
   )
 }
@@ -454,16 +446,18 @@ export function CredentialsScreen() {
   }, [wantNew])
 
   const filtered = React.useMemo(() => {
-    const list = searchEntries(credentials, filters.q, credentialTexts).filter(
-      (c) =>
-        selectedTags.length === 0 ||
-        selectedTags.some((t) => c.tags.includes(t))
+    const sorted = [...credentials].sort(
+      (a, b) => byWords(a.title, b.title) || byWords(a.username, b.username)
     )
-    return [...list].sort((a, b) => {
-      if (a.id === filters.first) return -1
-      if (b.id === filters.first) return 1
-      return byWords(a.title, b.title) || byWords(a.username, b.username)
-    })
+    const list = searchEntries(sorted, filters.q, credentialTexts).filter(
+      (entry) =>
+        selectedTags.length === 0 ||
+        selectedTags.some((tag) => entry.tags.includes(tag))
+    )
+    const picked = list.filter((entry) => entry.id === filters.first)
+    return picked.length === 0
+      ? list
+      : [...picked, ...list.filter((entry) => entry.id !== filters.first)]
   }, [credentials, filters.q, filters.first, selectedTags])
 
   const activeFilters =
@@ -535,6 +529,7 @@ export function CredentialsScreen() {
           pageSizeKey="vault-credentials"
           noun="credential"
           steady={false}
+          className={ENTRY_LIST}
           cols={3}
           min="20rem"
           empty={<NoMatches what="credentials" />}

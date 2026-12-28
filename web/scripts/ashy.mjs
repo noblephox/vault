@@ -13,7 +13,7 @@
 
 import { createHash } from "node:crypto"
 import { execFileSync } from "node:child_process"
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
+import { cpSync, existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -45,7 +45,11 @@ export const KIT_DIRECTORIES = [
   "hooks",
   "lib",
   ".agents/skills/ashy",
+  ".agents/skills/ashy-align",
   ".agents/skills/ashy-color",
+  ".claude/skills/ashy",
+  ".claude/skills/ashy-align",
+  ".claude/skills/ashy-color",
   "components/studio",
   "scripts/palette",
 ]
@@ -66,6 +70,7 @@ export const KIT_FILES = [
   "eslint.config.mjs",
   "next.config.ts",
   "components.json",
+  "VISION.md",
   "docs/DESIGN_GUIDELINES.md",
   "docs/THEMES.md",
   "docs/COLOR.md",
@@ -76,6 +81,8 @@ export const KIT_FILES = [
   "IMPROVE.md",
   "scripts/ashy.mjs",
   "scripts/kit-map.mjs",
+  "scripts/look.mjs",
+  "scripts/polish/browser.mjs",
   "scripts/studio.mjs",
   "scripts/palette.mjs",
   "app/studio/layout.tsx",
@@ -122,6 +129,34 @@ export function collectKitFiles(rootDir) {
     }
   }
   return [...files].sort((a, b) => a.localeCompare(b))
+}
+
+/** Claude Code reads .claude/skills, everybody else .agents/skills: the same files stand in both. */
+const SKILLS = ".agents/skills"
+const SKILL_COPIES = ".claude/skills"
+
+function ownSkills(rootDir, dir) {
+  const full = path.join(rootDir, dir)
+  if (!existsSync(full)) return []
+  return readdirSync(full).filter((name) => /^ashy(-|$)/.test(name)).sort()
+}
+
+export function copySkills(rootDir) {
+  for (const name of ownSkills(rootDir, SKILL_COPIES))
+    rmSync(path.join(rootDir, SKILL_COPIES, name), { recursive: true })
+  for (const name of ownSkills(rootDir, SKILLS))
+    cpSync(path.join(rootDir, SKILLS, name), path.join(rootDir, SKILL_COPIES, name), { recursive: true })
+}
+
+/** Skill files that are missing, left over or different under .claude/skills. */
+export function skillCopyProblems(rootDir) {
+  const list = (dir) => {
+    const files = []
+    for (const name of ownSkills(rootDir, dir)) walkDir(rootDir, `${dir}/${name}`, files)
+    return new Map(files.map((rel) => [rel.slice(dir.length + 1), hashFile(path.join(rootDir, rel))]))
+  }
+  const [from, to] = [list(SKILLS), list(SKILL_COPIES)]
+  return [...new Set([...from.keys(), ...to.keys()])].filter((rel) => from.get(rel) !== to.get(rel)).sort()
 }
 
 export function hashFile(absPath) {
@@ -346,7 +381,8 @@ function main(argv) {
         "ashy — kit versioning and drift CLI",
         "",
         "Commands:",
-        "  manifest           Recompute ashy.manifest.json from kit-owned files",
+        "  manifest           Copy the skills and recompute ashy.manifest.json",
+        "  skills             Copy .agents/skills/ashy* to .claude/skills",
         "  verify             Verify ashy.manifest.json matches package.json & files",
         "  check [--offline]  Check local kit drift and latest GitHub Release",
         "  diff [git-ref]     Show kit drift vs manifest, or git diff vs <git-ref>",
@@ -357,6 +393,7 @@ function main(argv) {
   }
 
   if (command === "manifest") {
+    copySkills(rootDir)
     const manifest = buildManifest(rootDir)
     const outPath = path.join(rootDir, MANIFEST_FILE)
     writeFileSync(outPath, JSON.stringify(manifest, null, 2) + "\n", "utf8")
@@ -368,6 +405,13 @@ function main(argv) {
 
   if (command === "verify") {
     const result = verifyManifest(rootDir)
+    const copies = skillCopyProblems(rootDir)
+    if (copies.length > 0) {
+      console.error(`${SKILL_COPIES} differs from ${SKILLS}, so Claude Code reads other rules than the rest:`)
+      for (const rel of copies) console.error(`    ${rel}`)
+      console.error("Edit the one in .agents/skills, then run `node scripts/ashy.mjs skills`.")
+      return 1
+    }
     if (result.ok) {
       console.log(
         `ashy.manifest.json is valid (v${result.manifestVersion}).`
@@ -383,6 +427,12 @@ function main(argv) {
     printDiffSummary(result.diff)
     console.error("Run `npm run ashy:manifest` to update ashy.manifest.json.")
     return 1
+  }
+
+  if (command === "skills") {
+    copySkills(rootDir)
+    console.log(`Copied ${ownSkills(rootDir, SKILLS).join(", ")} to ${SKILL_COPIES}.`)
+    return 0
   }
 
   if (command === "init-downstream") {

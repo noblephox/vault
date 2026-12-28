@@ -61,7 +61,7 @@ export function PasswordStrength({
       <div className="flex h-5.5 items-center text-xs text-muted-foreground">
         {hasValue ? (
           <StatusBadge look={look} size="compact" />
-        ) : (
+        ) : error ? null : (
           <span>At least 10 characters</span>
         )}
       </div>

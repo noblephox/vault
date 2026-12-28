@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { AuthenticatorScreen } from "@/app/(vault)/_components/authenticator-screen"
 import { CredentialsScreen } from "@/app/(vault)/_components/credentials-screen"
-import { OverviewScreen } from "@/app/(vault)/_components/overview-screen"
 import { SettingsScreen } from "@/app/(vault)/_components/settings-screen"
 import { VaultGate } from "@/app/(vault)/_components/vault-gate"
 import { VaultProvider } from "@/lib/vault-store"
@@ -102,15 +101,13 @@ describe("no text field is kept in the browser's form history", () => {
     check()
   })
 
-  it("Overview and Settings with its dialogs", async () => {
-    const over = await unlocked(data(), <OverviewScreen />)
-    check()
-    over.unmount()
+  it("Settings with its dialogs", async () => {
     for (const name of ["Import backup", "Reset vault"]) {
       const { unmount } = await unlocked(data(), <SettingsScreen />)
       expect(check()).toBeGreaterThan(3)
       await press(name)
       await dialog()
+      if (name === "Import backup") await press("Backup as text")
       check()
       unmount()
     }

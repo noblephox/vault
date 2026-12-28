@@ -34,7 +34,8 @@ import { type LiveTotpCode, useTotpCodes } from "@/lib/use-totp-codes"
 import { cn } from "@/lib/utils"
 import { useVault } from "@/lib/vault-store"
 
-import { ENTRY_HALF, EntryCard, EntryLine, HalfCopyIcon } from "./entry-card"
+import { CopyStateIcon } from "./copy-state-icon"
+import { ENTRY_LIST, EntryCard } from "./entry-card"
 import { TotpEditorDialog } from "./totp-dialog"
 import { useHeldPlace } from "./use-held-place"
 import { useVaultNotices } from "./use-vault-notices"
@@ -217,15 +218,10 @@ function TotpCard({
             ? `Copied next ${labelWithAccount} code`
             : ""
       }
-      line={
-        <EntryLine
-          name={labelWithAccount}
-          updated={entry.updated_at}
-          params={paramsLabel}
-          tags={entry.tags}
-          notes={entry.notes}
-        />
-      }
+      label={labelWithAccount}
+      tags={entry.tags}
+      notes={entry.notes}
+      note={paramsLabel ? <span translate="no">{paramsLabel}</span> : null}
       rule={
         <div
           role="meter"
@@ -241,7 +237,7 @@ function TotpCard({
                 ? "Invalid secret key"
                 : "Calculating code"
           }
-          className="h-0.5 w-full overflow-hidden bg-track"
+          className="absolute inset-x-0 bottom-0 h-0.5 overflow-hidden bg-track"
         >
           <div
             className={cn(
@@ -257,69 +253,60 @@ function TotpCard({
       }
     >
       {invalidSecret ? (
-        <>
-          <span className="flex min-w-0 items-center px-(--card-spacing) text-sm font-medium text-danger-label">
+        <p className="flex h-12 items-center gap-2 text-sm">
+          <span className="font-medium text-danger-label">
             Invalid secret key
           </span>
-          <span className="flex min-w-0 items-center px-(--card-spacing) text-sm text-muted-foreground">
-            Edit it to fix
-          </span>
-        </>
+          <span className="text-muted-foreground">Edit it to fix</span>
+        </p>
       ) : (
-        <>
-          <button
-            type="button"
+        <div className="grid grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] gap-2">
+          <Button
+            variant="outline"
             disabled={!effectiveLive}
             aria-label={`Copy ${labelWithAccount} code`}
             aria-describedby={codeId}
             onClick={() => void handleCopyCode("now")}
-            className={ENTRY_HALF}
+            className="h-12 justify-between"
           >
             <span
               id={codeId}
               className={cn(
                 // Mono by its family, not `font-mono`: in a card the kit sizes
                 // that class for identifiers (13px).
-                "[font-family:var(--font-mono)] text-2xl font-medium text-foreground slashed-zero",
+                "[font-family:var(--font-mono)] text-2xl font-medium slashed-zero",
                 isEightDigits && "text-xl @min-[22rem]/foot:text-2xl"
               )}
             >
               {renderSplitCode(effectiveLive?.formatted, "gap-2")}
             </span>
-            <HalfCopyIcon copied={copiedTarget === "now"} />
-          </button>
-          <button
-            type="button"
+            <CopyStateIcon copied={copiedTarget === "now"} />
+          </Button>
+          <Button
+            variant="outline"
             disabled={!effectiveLive?.nextCode}
             aria-label={`Copy next ${labelWithAccount} code`}
             aria-describedby={`${codeId}-next`}
             onClick={() => void handleCopyCode("next")}
-            className={cn(ENTRY_HALF, "justify-between")}
+            className="h-12 justify-between"
           >
-            <span className="min-w-0 text-muted-foreground">
+            <span className="min-w-0 text-left text-muted-foreground">
               <span className="block text-xs leading-4">
                 Next in{" "}
-                <span
-                  className={cn(
-                    "font-medium tabular-nums transition-colors duration-200",
-                    timerToneClass
-                  )}
-                >
+                <span className={cn("tabular-nums", timerToneClass)}>
                   {effectiveLive ? `${remaining}s` : "--"}
                 </span>
               </span>
               <span
                 id={`${codeId}-next`}
-                className="block font-mono text-sm leading-5 font-medium"
+                className="block font-mono text-sm leading-5"
               >
                 {renderSplitCode(effectiveLive?.nextFormatted, "gap-1")}
               </span>
             </span>
-            <span className="-mr-1.5 flex size-8 shrink-0 items-center justify-center">
-              <HalfCopyIcon copied={copiedTarget === "next"} />
-            </span>
-          </button>
-        </>
+            <CopyStateIcon copied={copiedTarget === "next"} />
+          </Button>
+        </div>
       )}
     </EntryCard>
   )
@@ -384,16 +371,18 @@ export function AuthenticatorScreen() {
   }, [wantNew])
 
   const filtered = React.useMemo(() => {
-    const list = searchEntries(totps, filters.q, totpTexts).filter(
-      (t) =>
-        selectedTags.length === 0 ||
-        selectedTags.some((tag) => t.tags.includes(tag))
+    const sorted = [...totps].sort(
+      (a, b) => byWords(a.issuer, b.issuer) || byWords(a.account, b.account)
     )
-    return [...list].sort((a, b) => {
-      if (a.id === filters.first) return -1
-      if (b.id === filters.first) return 1
-      return byWords(a.issuer, b.issuer) || byWords(a.account, b.account)
-    })
+    const list = searchEntries(sorted, filters.q, totpTexts).filter(
+      (entry) =>
+        selectedTags.length === 0 ||
+        selectedTags.some((tag) => entry.tags.includes(tag))
+    )
+    const picked = list.filter((entry) => entry.id === filters.first)
+    return picked.length === 0
+      ? list
+      : [...picked, ...list.filter((entry) => entry.id !== filters.first)]
   }, [totps, filters.q, filters.first, selectedTags])
 
   const activeFilters =
@@ -466,6 +455,7 @@ export function AuthenticatorScreen() {
           pageSizeKey="vault-authenticator"
           noun="one-time code"
           steady={false}
+          className={ENTRY_LIST}
           cols={3}
           min="20rem"
           empty={<NoMatches what="one-time codes" />}

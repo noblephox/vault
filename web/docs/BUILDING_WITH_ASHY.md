@@ -40,8 +40,16 @@ This repository is a **self-contained GitHub template**. Start a new admin panel
      - Update `package.json` `dev` and `serve:start` scripts so `BACKEND_URL` points to your real backend (removing the `/mock-backend` fallback and `SHOWCASE_MOCK=1`), and remove `shiki` if unused.
      - Snapshot your kit version with `node scripts/ashy.mjs init-downstream` (creates `.ashy-version.json` so `npm run ashy:check` tracks upstream kit releases, and `npm run kit:check` no longer asks that every kit part is used).
 7. **Embedding Ashy inside a monorepo / subdirectory (e.g. `panel/web/`)**:
-   - Keep `.agents/skills/ashy/SKILL.md`, `docs/DESIGN_GUIDELINES.md`, `eslint.config.mjs`, `tests/screen-rules.test.ts`, and `.ashy-version.json` inside the panel directory.
-   - Add a pointer in the monorepo's root `AGENTS.md` / `CLAUDE.md` / `GEMINI.md` directing agents editing `panel/web/` to read `panel/web/.agents/skills/ashy/SKILL.md` and `panel/web/docs/DESIGN_GUIDELINES.md` (agents opened at the repo root only auto-discover root-level skills unless pointed down into the subdirectory).
+   - Keep `VISION.md`, `.agents/skills/ashy*`, `.claude/skills/ashy*`, `scripts/look.mjs`, `docs/DESIGN_GUIDELINES.md`, `eslint.config.mjs`, `tests/screen-rules.test.ts`, and `.ashy-version.json` inside the panel directory.
+   - Put this in the root `AGENTS.md` / `CLAUDE.md` / `GEMINI.md` (agents opened at the repo root do not find the skills of a subdirectory by themselves):
+     ```md
+     ## UI (`panel/web/`)
+
+     Built with Ashy. Before building: read `panel/web/VISION.md` (what the owner wants) and
+     `panel/web/.agents/skills/ashy/SKILL.md` (which parts to use). Before calling a new or changed screen
+     done: go through `panel/web/.agents/skills/ashy-align/SKILL.md` until a reviewer that did not build it
+     says ready. Without that say "not aligned yet", not "done".
+     ```
 8. **Deploy with `deploy/Dockerfile` + `deploy/compose.yml`**:
    - Standalone Node 24 alpine image running as `nobody` (`65534:65534`), `read_only: true`, `cap_drop: [ALL]`, `/healthz` healthcheck decoupled from backend uptime.
 

@@ -14,6 +14,8 @@ Use when adding or modifying screens, forms, tables, dialogs, or kit primitives 
 
 > **Precedence:** This skill and `docs/DESIGN_GUIDELINES.md` override the generic `shadcn` skill. Always prefer `components/kit/*` and `components/widgets/*` over raw `components/ui/*`.
 
+> **This file tells you which parts to use. Whether the screen is any good is decided by `VISION.md` and `.agents/skills/ashy-align/SKILL.md`.** Read `VISION.md` before you build, and go through `ashy-align` before you say done: pictures beside an approved screen, a fresh reviewer, again until it says ready. Following every rule below and skipping that is how screens get sent back.
+
 ---
 
 ## 1. Component Routing (Kit & Widgets First)
@@ -135,6 +137,8 @@ Cell geometry & cursor rules: `docs/DESIGN_GUIDELINES.md` §6.
 ---
 
 ## 7. Verification Loop
+
+First `ashy-align`: the checks below cannot see whether a screen looks right.
 
 ```bash
 npm run palette:check

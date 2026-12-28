@@ -1,6 +1,9 @@
 "use client"
 
-import { useBrandIcon } from "@/lib/brand-icons"
+import * as React from "react"
+
+import { useIsomorphicLayoutEffect } from "@/hooks/use-isomorphic-layout-effect"
+import { type BrandIcon, useBrandIcon } from "@/lib/brand-icons"
 
 const letters = new Intl.Segmenter()
 
@@ -36,52 +39,106 @@ function isGrey(hex: string): boolean {
   return Math.max(...parts) - Math.min(...parts) < 24
 }
 
+/** On the card, for `useEntryLook`: the limits its colours keep, in Light and Dark. */
+export const ENTRY_TINT =
+  "[--entry-hi:0.608] [--entry-letter:0.5] [--entry-lo:0.3] [--entry-mix:8%] [--entry-warm:0.02] [--entry-wash:0.62] dark:[--entry-hi:0.93] dark:[--entry-letter:0.8] dark:[--entry-lo:0.66] dark:[--entry-mix:10%] dark:[--entry-warm:0] dark:[--entry-wash:0.78]"
+
 /**
- * A logo in its brand's own colour, or initials in a hue of their own, on a
- * tile that takes the hue alone, so every tile is as heavy as the next. The
- * logo keeps its lightness between `--lo` and `--hi`: over all of simple-icons
- * and every base that is 3:1 on the tile and up, letters 4.5:1. Do not raise
- * `--hi` or `--mix` in Light: there is no room left. A browser without relative
- * colours shows the grey tile.
+ * Who an entry is, by colour: its brand's own, or a hue of its own for a name
+ * without a logo. The ground takes the hue alone, so every card is as heavy as
+ * the next. The logo keeps its lightness between `--entry-lo` and `--entry-hi`: over all of
+ * simple-icons and every base that is 3:1 on the ground and up, letters 4.5:1.
+ * Do not raise `--entry-hi` or `--entry-mix` in Light: there is no room left. A browser
+ * without relative colours shows the grey ground.
  */
-export function EntryIcon({ name, url }: { name: string; url?: string }) {
+export function useEntryLook(name: string, url?: string) {
   const brand = useBrandIcon(name, url)
-  const from = brand
-    ? brand.hex && !isGrey(brand.hex)
-      ? `from #${brand.hex}`
-      : null
-    : ""
+  // Not known yet: grey and empty, never a face it does not keep.
+  const from =
+    brand === undefined
+      ? null
+      : brand
+        ? brand.hex && !isGrey(brand.hex)
+          ? `from #${brand.hex}`
+          : null
+        : ""
   const hue = hueOf(name)
   const ink =
     from === null
       ? undefined
       : from
-        ? `oklch(${from} clamp(var(--lo), l, var(--hi) + var(--warm) * cos((h - 20) * 1deg)) min(c, 0.2) h)`
-        : `oklch(var(--letter) 0.1 ${hue})`
+        ? `oklch(${from} clamp(var(--entry-lo), l, var(--entry-hi) + var(--entry-warm) * cos((h - 20) * 1deg)) min(c, 0.15) h)`
+        : `oklch(var(--entry-letter) 0.1 ${hue})`
   const wash =
     from === null
-      ? "oklch(var(--wash) 0 0)"
+      ? "oklch(var(--entry-wash) 0 0)"
       : from
-        ? `oklch(${from} var(--wash) min(c, 0.15) h)`
-        : `oklch(var(--wash) 0.1 ${hue})`
+        ? `oklch(${from} var(--entry-wash) min(c, 0.15) h)`
+        : `oklch(var(--entry-wash) 0.1 ${hue})`
+  return {
+    brand,
+    ink,
+    edge: ink
+      ? `color-mix(in oklab, ${ink} 15%, var(--border))`
+      : "var(--border)",
+    ground: `color-mix(in oklab, ${wash} var(--entry-mix), var(--card))`,
+  }
+}
+
+/** The drawings of wide logos, by slug: measured once. */
+const crops = new Map<string, { box: string; width: number; height: number }>()
+
+/**
+ * A word as a logo ("zoom") is a thin line in the square simple-icons draws
+ * every logo in. It is cut to its own size and gets the band's width instead.
+ */
+function Logo({ brand }: { brand: BrandIcon }) {
+  const pathRef = React.useRef<SVGPathElement>(null)
+  const [, measured] = React.useReducer((n: number) => n + 1, 0)
+  useIsomorphicLayoutEffect(() => {
+    const path = pathRef.current
+    if (!path?.getBBox || crops.has(brand.slug)) return
+    const { x, y, width, height } = path.getBBox()
+    if (!height || width / height <= 2.5) return
+    const wide = Math.min(64, (width / height) * 16)
+    crops.set(brand.slug, {
+      box: `${x} ${y} ${width} ${height}`,
+      width: wide,
+      height: (wide * height) / width,
+    })
+    measured()
+  }, [brand])
+  const crop = crops.get(brand.slug)
+  return (
+    <svg
+      viewBox={crop?.box ?? "0 0 24 24"}
+      width={crop?.width ?? 24}
+      height={crop?.height ?? 24}
+      fill="currentColor"
+    >
+      <path ref={pathRef} d={brand.path} />
+    </svg>
+  )
+}
+
+/** The logo, or initials, in the colour `useEntryLook` gave. */
+export function EntryMark({
+  name,
+  look: { brand, ink },
+}: {
+  name: string
+  look: ReturnType<typeof useEntryLook>
+}) {
   return (
     <span
       aria-hidden
       data-slot="entry-icon"
       data-brand={brand?.slug}
-      style={{
-        color: ink,
-        backgroundColor: `color-mix(in oklab, ${wash} var(--mix), var(--card))`,
-      }}
-      className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted text-sm font-medium text-foreground [--hi:0.608] [--letter:0.5] [--lo:0.3] [--mix:12%] [--warm:0.02] [--wash:0.62] dark:[--hi:0.93] dark:[--letter:0.8] dark:[--lo:0.66] dark:[--mix:16%] dark:[--warm:0] dark:[--wash:0.78]"
+      style={{ color: ink }}
+      className="flex h-6 min-w-6 shrink-0 items-center text-lg leading-6 font-medium text-foreground"
     >
-      {brand ? (
-        <svg viewBox="0 0 24 24" className="size-5.5" fill="currentColor">
-          <path d={brand.path} />
-        </svg>
-      ) : (
-        initialsOf(name)
-      )}
+      {brand ? <Logo key={brand.slug} brand={brand} /> : null}
+      {brand === null ? initialsOf(name) : null}
     </span>
   )
 }

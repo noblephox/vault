@@ -11,6 +11,7 @@ Every tool below was installed and tested against this repo (`Next.js 16.4.6`, `
 | Instrument | Verdict | Why |
 |---|---|---|
 | **Repo skill (`.agents/skills/ashy/`)** | **Keep (committed)** | Teaches `components/kit/*` routing, overrides generic shadcn defaults where `ashy` is stricter, and encodes anti-slop UI rules. |
+| **Alignment skill (`.agents/skills/ashy-align/`)** | **Keep (committed)** | Rules and lint do not tell whether a screen looks right. This one has every screen looked at beside an approved one and judged by an agent that did not build it. |
 | **`shadcn` CLI v4 (`npx shadcn@latest`)** | **Keep (always use)** | Zero always-on context cost. `info --json`, `docs`, `search`, `view`, `add --dry-run`, `add --diff`, and `preset decode` all work cleanly against `components.json`. |
 | **Upstream `shadcn` skill (`shadcn-ui/ui`)** | **Keep (pinned in `skills-lock.json`)** | High-signal `base-vs-radix.md`, `styling.md`, `forms.md`, `composition.md`, and `icons.md` rules. Eliminates Radix `asChild` / `Select` / `ToggleGroup` / `Slider` / `Accordion` mistakes. |
 | **TanStack Table v9 skills (`npx skills sync`)** | **Keep (sync from `node_modules`)** | `@tanstack/react-table` already bundles official v9 skills (`getting-started`, `table-state`) in `node_modules` — prevents agents from writing broken v8 code. |
@@ -50,15 +51,9 @@ npx --yes skills@1.12.2 sync \
   --include '@tanstack/react-table#getting-started' \
   --include '@tanstack/react-table#table-state' \
   -a claude-code --copy -y
-
-# 3. Optional: copy repo-owned ashy skills if your client doesn't scan .agents/skills/
-mkdir -p .claude/skills
-cp -R .agents/skills/ashy .claude/skills/ashy
-cp -R .agents/skills/ashy-color .claude/skills/ashy-color
-# Also mirror maintainer-only skills if maintaining the kit itself:
-# cp -R .agents/skills/ashy-fix .claude/skills/ashy-fix
-# cp -R .agents/skills/ashy-iterate .claude/skills/ashy-iterate
 ```
+
+Ashy's own skills need no step: they are committed under `.claude/skills/` too, as exact copies of `.agents/skills/ashy*`. Edit the original, then run `node scripts/ashy.mjs skills`; `npm run ashy:verify` fails when the two differ.
 
 > **Why `--copy`?** Keeps real files instead of symlinks (matches repo hygiene rules and avoids broken links across worktrees). Restored upstream/vendor skills and client-specific mirrors are listed in `.gitignore` so running setup never dirties `git status`.
 
@@ -71,6 +66,8 @@ cp -R .agents/skills/ashy-color .claude/skills/ashy-color
 └── skills/
     ├── README.md           # Committed: directory conventions
     ├── ashy/               # Committed: repo-owned skill for operating this template
+    │   └── SKILL.md
+    ├── ashy-align/         # Committed: pictures, a fresh reviewer, repeat, for every screen
     │   └── SKILL.md
     ├── ashy-color/         # Committed: colour designer skill (docs/COLOR.md)
     │   └── SKILL.md

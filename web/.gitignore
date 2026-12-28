@@ -50,11 +50,15 @@ next-env.d.ts
 /.next-check/
 /.next-preview/
 
+# Pictures of scripts/look.mjs
+/.look/
+
 # Local agent tooling restored from skills-lock.json / node_modules / optional MCP init
 /.mcp.json
 /.agents/skills/shadcn/
 /.agents/skills/getting-started/
 /.agents/skills/table-state/
 /.agents/skills/migrate-v8-to-v9/
-/.claude/skills/
+/.claude/skills/*
+!/.claude/skills/ashy*/
 /.cursor/skills/

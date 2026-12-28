@@ -76,6 +76,15 @@ describe("search", () => {
     }
   })
 
+  it("puts what is called so before what only holds the letters", async () => {
+    await openPage(CredentialsScreen, {
+      credentials: [credential("DigitalOcean"), credential("My GitLab")],
+    })
+    await search("Search credentials", "git")
+    expect(titles()).toEqual(["My GitLab", "DigitalOcean"])
+    expect(await inPalette("credentials", "git")).toEqual(titles())
+  })
+
   it("does so for one-time codes too", async () => {
     await openPage(AuthenticatorScreen, {
       totps: [
@@ -174,10 +183,11 @@ describe("cards", () => {
     })
     const [bare, full] = document.querySelectorAll("[data-slot=card]")
     for (const card of [bare, full]) {
-      expect(card.querySelector("[data-slot=entry-age]")).not.toBeNull()
+      expect(card.querySelector("[data-slot=entry-band]")).not.toBeNull()
+      expect(card.querySelector("[data-slot=fact-line]")).not.toBeNull()
       expect(
         card.querySelector("[data-slot=entry-foot] > .grid")!.children
-      ).toHaveLength(2)
+      ).toHaveLength(3)
     }
     expect(bare.textContent).toContain("No username")
     expect(screen.queryByLabelText("Copy Bare username")).toBeNull()
@@ -205,11 +215,13 @@ describe("cards", () => {
         credential("D", { password: `${good}2` }),
         credential("E", { password: "" }),
         credential("F", { password: "" }),
+        credential("G", { password: "hunter3" }),
+        credential("H", { password: "hunter3" }),
       ],
     })
     expect(
-      [...document.querySelectorAll("[data-slot=entry-age]")].map(
-        (age) => age.querySelector(".text-warn-label")?.textContent ?? null
+      [...document.querySelectorAll("[data-slot=card]")].map(
+        (card) => card.querySelector(".text-warn-label")?.textContent ?? null
       )
     ).toEqual([
       null,
@@ -218,19 +230,26 @@ describe("cards", () => {
       "Reused password",
       null,
       null,
+      // Both, so what Settings counts can be found here.
+      "Weak, reused",
+      "Weak, reused",
     ])
   })
 
-  it("show a password in place of the quiet line, and take it back", async () => {
+  it("show a password in place of the tags, and take it back", async () => {
     const password = "kV9!x18#Lq7z@Wm4$Tp"
     await openPage(CredentialsScreen, {
-      credentials: [credential("Mail", { password, tags: ["work"] })],
+      credentials: [
+        credential("Mail", { username: "alice-36", password, tags: ["work"] }),
+      ],
     })
     const card = document.querySelector("[data-slot=card]")!
     expect(card.textContent).not.toContain(password)
     fireEvent.click(screen.getByLabelText("Show Mail password"))
     expect(card.textContent).toContain(`${password}15s`)
     expect(card.textContent).not.toContain("work")
+    // Who it belongs to stays: both are read together.
+    expect(card.textContent).toContain("alice-36")
     fireEvent.click(screen.getByLabelText("Hide Mail password"))
     expect(card.textContent).not.toContain(password)
     expect(card.textContent).toContain("work")
@@ -287,9 +306,11 @@ describe("cards", () => {
     await openPage(AuthenticatorScreen, {
       totps: [totp("Eight", { digits: 8, period: 60 }), totp("Six")],
     })
-    const [eight, six] = document.querySelectorAll("[data-slot=entry-age]")
-    expect(eight.textContent).toMatch(/^8 digits \u00b7 60s \u00b7 Updated /)
-    expect(six.textContent).toMatch(/^Updated /)
+    const [eight, six] = document.querySelectorAll("[data-slot=card]")
+    const note = (card: Element) =>
+      card.querySelector("[data-slot=entry-note]")?.textContent
+    expect(note(eight)).toBe("8 digits \u00b7 60s")
+    expect(note(six)).toBeUndefined()
     const [hit] = await getPaletteSearches()
       .find((s) => s.id === "totps")!
       .search("eight", new AbortController().signal)
@@ -300,6 +321,22 @@ describe("cards", () => {
 describe("dialogs", () => {
   beforeEach(() => {
     Element.prototype.scrollIntoView = vi.fn()
+  })
+
+  it("save an entry that came without a password, and a URL without https", async () => {
+    await openPage(CredentialsScreen, {
+      credentials: [credential("Bare", { password: "" })],
+    })
+    fireEvent.click(screen.getByRole("button", { name: "Actions for Bare" }))
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Edit" }))
+    fireEvent.change(await screen.findByLabelText(/^URL/), {
+      target: { value: "github.com/login" },
+    })
+    fireEvent.click(screen.getByRole("button", { name: /^Save/ }))
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    expect(
+      screen.getByRole("link", { name: "Open github.com in new tab" })
+    ).toHaveAttribute("href", "https://github.com/login")
   })
 
   it("say what is wrong once, without a full stop", async () => {

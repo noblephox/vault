@@ -85,6 +85,7 @@ import { PasswordInput } from "./password-input"
 import { PassphraseMatchIndicator, PasswordStrength } from "./password-strength"
 import { SaveRefused, isConflict } from "./save-refused"
 import { useVaultNotices } from "./use-vault-notices"
+import { VaultFacts } from "./vault-facts"
 
 type PrefsDraft = {
   auto_lock_minutes: number
@@ -241,7 +242,7 @@ export function SettingsScreen() {
   const [importFileName, setImportFileName] = React.useState<string | null>(
     null
   )
-  const [importRawOpen, setImportRawOpen] = React.useState(true)
+  const [importRawOpen, setImportRawOpen] = React.useState(false)
   const [importPass, setImportPass] = React.useState("")
   const [importBusy, setImportBusy] = React.useState(false)
   const [importError, setImportError] = React.useState<{
@@ -581,6 +582,7 @@ export function SettingsScreen() {
       />
 
       <CardStack>
+        <VaultFacts />
         <FormGrid
           left={
             <>
@@ -692,7 +694,7 @@ export function SettingsScreen() {
                   <div className="flex flex-1 flex-col gap-4">
                     <div className="flex flex-wrap items-center gap-2">
                       <ActionButton
-                        variant="secondary"
+                        variant="outline"
                         icon={<DownloadIcon />}
                         onAction={handleDownloadBackup}
                       >
@@ -701,7 +703,7 @@ export function SettingsScreen() {
                       <Button
                         variant="outline"
                         onClick={() => {
-                          setImportRawOpen(true)
+                          setImportRawOpen(false)
                           setImportOpen(true)
                         }}
                       >
@@ -963,37 +965,36 @@ export function SettingsScreen() {
                   </FieldGroup>
                 </CardContent>
               </Card>
+
+              <Card className="bg-danger-bg ring-danger-edge">
+                <CardHeader>
+                  <CardTitle as="h2" className="flex items-center gap-2">
+                    <AlertTriangleIcon
+                      className="size-4 shrink-0 text-danger-icon"
+                      aria-hidden
+                    />
+                    <span>Danger zone</span>
+                  </CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-xs text-danger-fg">
+                      Deletes the vault and all its snapshots for good.
+                    </span>
+                    <Button
+                      type="button"
+                      variant="destructive"
+                      onClick={() => setResetOpen(true)}
+                    >
+                      <Trash2Icon data-icon="inline-start" aria-hidden />
+                      Reset vault
+                    </Button>
+                  </div>
+                </CardContent>
+              </Card>
             </>
           }
         />
-
-        {/* Last on the page and full width, so it never unbalances the columns */}
-        <Card className="bg-danger-bg ring-danger-edge">
-          <CardHeader>
-            <CardTitle as="h2" className="flex items-center gap-2">
-              <AlertTriangleIcon
-                className="size-4 shrink-0 text-danger-icon"
-                aria-hidden
-              />
-              <span>Danger zone</span>
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="flex items-center justify-between gap-3">
-              <span className="text-xs text-danger-fg">
-                Deletes the vault and all its snapshots for good.
-              </span>
-              <Button
-                type="button"
-                variant="destructive"
-                onClick={() => setResetOpen(true)}
-              >
-                <Trash2Icon data-icon="inline-start" aria-hidden />
-                Reset vault
-              </Button>
-            </div>
-          </CardContent>
-        </Card>
       </CardStack>
 
       <LeaveGuardDialog
@@ -1171,7 +1172,7 @@ export function SettingsScreen() {
             importReadSessionRef.current += 1
             setImportJson("")
             setImportFileName(null)
-            setImportRawOpen(true)
+            setImportRawOpen(false)
             setImportPass("")
             setImportError(null)
           }

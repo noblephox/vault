@@ -14,10 +14,12 @@ Zero-knowledge encrypted credentials and TOTP vault with a Rust (`axum` + `rusql
 
 ## Frontend Guidelines (`web/`)
 
-Before editing any UI or component in `web/`, read:
-- `web/.agents/skills/ashy/SKILL.md`
-- `web/docs/DESIGN_GUIDELINES.md`
-- `web/docs/BUILDING_WITH_ASHY.md`
+Built with Ashy. Before building: read `web/VISION.md` (what the owner wants) and
+`web/.agents/skills/ashy/SKILL.md` (which parts to use). Before calling a new or changed screen
+done: go through `web/.agents/skills/ashy-align/SKILL.md` until a reviewer that did not build it
+says ready. Without that say "not aligned yet", not "done".
+
+Details: `web/docs/DESIGN_GUIDELINES.md`, `web/docs/COLOR.md`, `web/docs/BUILDING_WITH_ASHY.md`.
 
 ## Security Invariants
 
