@@ -22,6 +22,7 @@ import {
 } from "@/lib/vault-filters"
 import { useVault } from "@/lib/vault-store"
 
+import { type Account, AccountBadge } from "./account"
 import { VaultGate } from "./vault-gate"
 
 const NAV_GROUPS: NavGroup[] = [
@@ -150,9 +151,12 @@ export function VaultPaletteEffects() {
 
 export function VaultShell({
   defaultOpen,
+  account = null,
   children,
 }: {
   defaultOpen: boolean
+  /** Null when nobody signs in at all (`AUTH_MODE=public`). */
+  account?: Account | null
   children: React.ReactNode
 }) {
   const { unlocked } = useVault()
@@ -174,7 +178,7 @@ export function VaultShell({
   }, [unlocked])
 
   if (!unlocked) {
-    return <VaultGate />
+    return <VaultGate account={account} />
   }
 
   return (
@@ -188,6 +192,7 @@ export function VaultShell({
       commandPalette
       breadcrumb={<AshyBreadcrumb groups={NAV_GROUPS} home="/credentials" />}
       effects={<VaultPaletteEffects />}
+      footer={account ? <AccountBadge account={account} /> : undefined}
     >
       {children}
     </AppShell>

@@ -54,13 +54,14 @@ import { VaultExistsError } from "@/lib/vault-answers"
 import { describeVaultError, useVault } from "@/lib/vault-store"
 
 import { LockNotice } from "./lock-notice"
+import { type Account, AccountLine } from "./account"
 import { PasswordInput } from "./password-input"
 import {
   PassphraseMatchIndicator,
   PasswordStrength,
 } from "./password-strength"
 
-export function VaultGate() {
+export function VaultGate({ account = null }: { account?: Account | null }) {
   const {
     status,
     statusLoading,
@@ -135,6 +136,7 @@ export function VaultGate() {
           </CardContent>
         </Card>
       )}
+      {account ? <AccountLine account={account} /> : null}
     </GateShell>
   )
 }

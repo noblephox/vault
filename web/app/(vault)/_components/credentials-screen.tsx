@@ -170,8 +170,13 @@ function CredentialCard({
   }
 
   // Nothing to press, so no outline.
-  const none = (text: string) => (
-    <span className="flex items-center justify-center text-sm text-muted-foreground">
+  const none = (text: string, className?: string) => (
+    <span
+      className={cn(
+        "flex items-center justify-center text-sm text-muted-foreground",
+        className
+      )}
+    >
       {text}
     </span>
   )
@@ -369,7 +374,7 @@ function CredentialCard({
             </Tooltip>
           </>
         ) : (
-          none("No password")
+          none("No password", "col-span-2")
         )}
       </div>
     </EntryCard>

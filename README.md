@@ -57,6 +57,8 @@ sudo aegis projects add vault \
 
 Copy the printed `PROXY_SECRET` (and `AUTH_MODE` / `AUTH_LOGIN_URL` if using SSO) into `/opt/vault/.env`.
 
+Who came in through SSO can sign out: in the account menu at the foot of the side menu, or under the lock screen. The vault locks with it. With Aegis's SSO portal one session is good for all sites of the domain; set `AUTH_SCOPE=*.example.com`, and Sign out says that it ends on all of them. A client certificate has no session, so there is nothing to sign out of.
+
 With your own proxy, make a secret with `openssl rand -hex 32`, set it as `PROXY_SECRET` in `/opt/vault/.env`, and have the proxy send it with every request as `X-Proxy-Secret`. Without it Vault answers `Forbidden`. The proxy must also sign people in: Vault has no users of its own, so anybody it lets through sees the lock screen. For example with Caddy, which gets the certificate itself:
 
 ```
