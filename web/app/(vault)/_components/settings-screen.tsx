@@ -226,8 +226,10 @@ export function SettingsScreen() {
     setRekeyError({ title, text: message, open: false })
   }
 
+  // Not the current passphrase: a browser that has saved it fills it in by itself,
+  // and alone it changes nothing. The same in the two dialogs below.
   const rekeyDirty = Boolean(
-    currentPass || newPass || confirmNewPass || presetId !== activePresetId
+    newPass || confirmNewPass || presetId !== activePresetId
   )
   const leaveGuard = useLeaveGuard(prefsForm.dirty || rekeyDirty || rekeyBusy)
 
@@ -271,7 +273,7 @@ export function SettingsScreen() {
   const importCloseGuard = useCloseGuard({
     open: importOpen,
     onOpenChange: guardedImportOpenChange,
-    dirty: Boolean(importJson.trim() || importPass),
+    dirty: Boolean(importJson.trim()),
   })
 
   // Unified Reset modal state with separate per-field error attribution
@@ -297,7 +299,7 @@ export function SettingsScreen() {
   const resetCloseGuard = useCloseGuard({
     open: resetOpen,
     onOpenChange: guardedResetOpenChange,
-    dirty: Boolean(resetPass || resetWord),
+    dirty: Boolean(resetWord),
   })
 
   if (!payload || !meta) return null

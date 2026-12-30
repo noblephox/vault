@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { SettingsScreen } from "@/app/(vault)/_components/settings-screen"
 import { VaultGate } from "@/app/(vault)/_components/vault-gate"
 import { Toaster, toast } from "@/components/ui/toast"
+import { askBeforeLeaving } from "@/components/kit/leave-guard"
 import * as cipher from "@/lib/crypto/cipher"
 import { toBase64Url } from "@/lib/crypto/encoding"
 import { NewerVaultError, parseVaultPayload } from "@/lib/crypto/vault-schema"
@@ -274,5 +275,32 @@ describe("plain words (L4, L5, L15)", () => {
     type("New passphrase", "short")
     change()
     expect(page().match(/at least 10 characters/g)).toHaveLength(1)
+  })
+})
+
+describe("a passphrase the browser filled in by itself", () => {
+  it("is no change to leave Settings with", async () => {
+    await settings(0)
+    type("Current passphrase", "master")
+    expect(askBeforeLeaving(() => {})).toBe(false)
+    type("New passphrase", "some new words")
+    let asks = false
+    act(() => void (asks = askBeforeLeaving(() => {})))
+    expect(asks).toBe(true)
+  })
+
+  it.each([
+    ["Import backup", "Passphrase of this backup"],
+    ["Reset vault", "Current passphrase"],
+  ])("is none in %s", async (name, label) => {
+    await settings(0)
+    fireEvent.click(screen.getAllByRole("button", { name })[0])
+    const dialog = await screen.findByRole("dialog")
+    fireEvent.change(within(dialog).getByLabelText(label), {
+      target: { value: "master" },
+    })
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }))
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    expect(screen.queryByText("Leave without saving?")).toBeNull()
   })
 })

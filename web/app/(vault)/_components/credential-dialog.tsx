@@ -492,9 +492,7 @@ export function CredentialEditorDialog({
                     <div className="grid grid-cols-1 gap-1.5 @[26rem]/password:grid-cols-[minmax(0,1fr)_auto]">
                       <PasswordInput
                         id={fieldId}
-                        // The browser's password manager notes the text typed beside a password
-                        // on disk, also when nobody saves it there. It leaves this kind alone.
-                        autoComplete="one-time-code"
+                        ofEntry
                         mono
                         busy={saving}
                         invalid={invalid}

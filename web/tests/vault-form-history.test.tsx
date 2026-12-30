@@ -33,7 +33,7 @@ function check() {
   // it, also while it is shown as text.
   const kept = fields.filter(
     (field) =>
-      !/^(off|one-time-code|(new|current)-password)$/.test(
+      !/^(off|(new|current)-password)$/.test(
         field.getAttribute("autocomplete") ?? ""
       )
   )
@@ -85,9 +85,9 @@ describe("no text field is kept in the browser's form history", () => {
         await act(async () => void fireEvent.click(more))
       expect(check()).toBeGreaterThan(4)
       expect([...seen].join()).toMatch(first)
-      // Any other kind of password field, and Chromium notes the username.
-      const secret = document.querySelector("[id$=-password], [id$=-secret]")
-      expect(secret).toHaveAttribute("autocomplete", "one-time-code")
+      // Beside a password field a browser notes the username, fills in the saved
+      // passphrase, and offers to save the entry's password in its place.
+      expect(document.querySelector("[type=password]")).toBeNull()
       expect([...seen].join()).toMatch(/Tags.*Notes/)
       unmount()
     }
@@ -125,4 +125,22 @@ describe("no text field is kept in the browser's form history", () => {
       unmount()
     }
   })
+})
+
+it.each([
+  [CredentialsScreen, "New credential", "[id$=-password]", "password"],
+  [AuthenticatorScreen, "New one-time code", "[id$=-secret]", "secret key"],
+] as const)("%o hides a secret without a password field", async (...row) => {
+  const [Page, create, at, name] = row
+  await unlocked(data(), <Page />)
+  await press(create)
+  await dialog()
+  const field = document.querySelector<HTMLInputElement>(at)!
+  const dots = "[-webkit-text-security:disc]"
+  expect(field).toHaveClass(dots)
+  await press(`Show ${name}`)
+  expect(field).not.toHaveClass(dots)
+  await press(`Hide ${name}`)
+  expect(field).toHaveClass(dots)
+  expect(field.type).toBe("text")
 })

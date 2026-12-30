@@ -27,6 +27,13 @@ export type PasswordInputProps = {
   disabled?: boolean
   /** Masks the value and disables the toggle while an async crypto/submit op is running. */
   busy?: boolean
+  /**
+   * The secret of an entry, not the vault's passphrase. To a browser a password
+   * field is a login of this site: it fills the saved passphrase into it, and offers
+   * to save an entry's password in the passphrase's place. So this one is a text
+   * field that shows dots.
+   */
+  ofEntry?: boolean
   invalid?: boolean
   mono?: boolean
   showLabel?: string
@@ -51,6 +58,7 @@ export function PasswordInput({
   autoFocus,
   disabled = false,
   busy = false,
+  ofEntry = false,
   invalid = false,
   mono = false,
   showLabel = "Show passphrase",
@@ -101,12 +109,12 @@ export function PasswordInput({
         ref={ownRef}
         id={id}
         name={name}
-        type={isRevealed ? "text" : "password"}
+        type={isRevealed || ofEntry ? "text" : "password"}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={onKeyDown}
         placeholder={placeholder}
-        autoComplete={autoComplete}
+        autoComplete={ofEntry ? "off" : autoComplete}
         autoFocus={autoFocus}
         disabled={disabled || busy}
         aria-invalid={invalid || undefined}
@@ -118,7 +126,10 @@ export function PasswordInput({
         data-bwignore="true"
         data-form-type="other"
         translate="no"
-        className={mono ? "font-mono text-xs leading-5" : undefined}
+        className={cn(
+          mono && "font-mono text-xs leading-5",
+          ofEntry && !isRevealed && "[-webkit-text-security:disc]"
+        )}
       />
       <InputGroupAddon align="inline-end">
         <Tooltip>
